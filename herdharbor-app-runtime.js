@@ -316,23 +316,27 @@
   let lastDogInput = null, lastDogEngine = null;
   let lastCatInput = null, lastCatEngine = null;
   const geneticIdentityInput = value => (value.animals || []).map(a => [a?.id, a?.species, a?.sireId, a?.damId]);
-  const rabbitInheritanceInput = (value) => JSON.stringify([geneticIdentityInput(value), (value.animals || [])
-    .filter(animal => /^(rabbit|rabbits)$/i.test(String(animal?.species || "").trim()))
-    .map(({ id, species, sex, sireId, damId, sourceBirthId, paternityStatus,
+  // An absent species has no inferred records to retract. Avoid serializing
+  // the entire herd or traversing another species' ancestry for that case.
+  const speciesInheritanceInput=(value,pattern,project)=>{
+    const animals=(value.animals||[]).filter(a=>pattern.test(String(a?.species||"").trim()));
+    return animals.length?JSON.stringify([geneticIdentityInput(value),animals.map(project)]):"[]";
+  };
+  const rabbitInheritanceInput = value => speciesInheritanceInput(value,/^(rabbit|rabbits)$/i,
+    ({ id, species, sex, sireId, damId, sourceBirthId, paternityStatus,
       potentialSireIds, ownerId, userId, accountId, color, variety, genetics, viennaStatus, vienna }) =>
       ({ id, species, sex, sireId, damId, sourceBirthId, paternityStatus,
-        potentialSireIds, ownerId, userId, accountId, color, variety, genetics, viennaStatus, vienna }))]);
-  const cavyInheritanceInput = value => JSON.stringify([geneticIdentityInput(value), (value.animals || [])
-    .filter(a => /^(cavy|cavies|guinea pigs?|guinea-pigs?)$/i.test(String(a?.species || "").trim()))
-    .map(a => [a.id,a.sex,a.ownerId,a.userId,a.accountId,a.sourceBirthId,a.paternityStatus,a.potentialSireIds,
-      a.paternityEvidence,a.parentageEvidenceRef,a.genetics,a.cavy?.genetics])]);
+        potentialSireIds, ownerId, userId, accountId, color, variety, genetics, viennaStatus, vienna }));
+  const cavyInheritanceInput = value => speciesInheritanceInput(value,/^(cavy|cavies|guinea pigs?|guinea-pigs?)$/i,
+    a => [a.id,a.sex,a.ownerId,a.userId,a.accountId,a.sourceBirthId,a.paternityStatus,a.potentialSireIds,
+      a.paternityEvidence,a.parentageEvidenceRef,a.genetics,a.cavy?.genetics]);
 
   function prepareRabbitInheritance(value) {
     const inheritance = window.HerdHarborRabbitInheritance;
     const genetics = window.HerdHarborBreedingIntelligenceCore;
     if (!inheritance?.reconcile || !genetics?.possiblePairsForLocus || !genetics?.crossLocus || !(genetics?.RABBIT_LOCI || genetics?.LOCI)) return value;
     const input = rabbitInheritanceInput(value);
-    if (lastInheritanceEngine === genetics && input === lastInheritanceInput) return value;
+    if (input==="[]" || (lastInheritanceEngine === genetics && input === lastInheritanceInput)) return value;
     const candidate = { ...value, animals: value.animals.map(animal =>
       /^(rabbit|rabbits)$/i.test(String(animal?.species || "").trim()) ? { ...animal } : animal) };
     const update = inheritance.reconcile(candidate, genetics);
@@ -343,29 +347,29 @@
     const genetics = window.HerdHarborCavyGenetics;
     if (!genetics?.reconcile) return value;
     const input = cavyInheritanceInput(value);
-    if (lastCavyEngine === genetics && input === lastCavyInput) return value;
+    if (input==="[]" || (lastCavyEngine === genetics && input === lastCavyInput)) return value;
     const update = genetics.reconcile(value);
     return update?.changed > 0 && update?.state ? update.state : value;
   }
 
-  const canineInheritanceInput = value => JSON.stringify([geneticIdentityInput(value),(value.animals || [])
-    .filter(a=>/^(dog|dogs|canine)$/i.test(String(a?.species || "").trim()))
-    .map(a=>[a.id,a.sex,a.ownerId,a.userId,a.accountId,a.sourceBirthId,a.paternityStatus,a.potentialSireIds,a.canineParentage,a.externalStudId,a.genetics])]);
+  const canineInheritanceInput = value => speciesInheritanceInput(value,/^(dog|dogs|canine)$/i,
+    a=>[a.id,a.sex,a.ownerId,a.userId,a.accountId,a.sourceBirthId,a.paternityStatus,a.potentialSireIds,a.canineParentage,a.externalStudId,a.genetics]);
   function prepareCanineInheritance(value) {
     const genetics = window.HerdHarborCanineGenetics;
     if (!genetics?.reconcile) return value;
-    if (lastDogEngine===genetics && canineInheritanceInput(value)===lastDogInput) return value;
+    const input=canineInheritanceInput(value);
+    if (input==="[]" || (lastDogEngine===genetics && input===lastDogInput)) return value;
     const update = genetics.reconcile(value);
     return update?.changed>0 && update.state ? update.state : value;
   }
 
-  const felineInheritanceInput = value => JSON.stringify([geneticIdentityInput(value),(value.animals || [])
-    .filter(a=>/^(cat|cats|feline)$/i.test(String(a?.species || "").trim()))
-    .map(a=>[a.id,a.sex,a.ownerId,a.userId,a.accountId,a.sourceBirthId,a.paternityStatus,a.potentialSireIds,a.paternityEvidence,a.parentageEvidenceRef,a.genetics])]);
+  const felineInheritanceInput = value => speciesInheritanceInput(value,/^(cat|cats|feline)$/i,
+    a=>[a.id,a.sex,a.ownerId,a.userId,a.accountId,a.sourceBirthId,a.paternityStatus,a.potentialSireIds,a.paternityEvidence,a.parentageEvidenceRef,a.genetics]);
   function prepareFelineInheritance(value) {
     const genetics = window.HerdHarborFelineGenetics;
     if (!genetics?.reconcile) return value;
-    if (lastCatEngine===genetics && felineInheritanceInput(value)===lastCatInput) return value;
+    const input=felineInheritanceInput(value);
+    if (input==="[]" || (lastCatEngine===genetics && input===lastCatInput)) return value;
     const update = genetics.reconcile(value);
     return update?.changed>0 && update.state ? update.state : value;
   }
@@ -394,6 +398,7 @@
   window.addEventListener("herdharbor:genetics-ready", scheduleLoadedGenetics);
 
   function saveState(message = "") {
+    let durable=false;
     try {
       if (localStateLoadError) throw localStateLoadError;
       if (!canonicalStateStore?.commit) {
@@ -434,9 +439,13 @@
         reason: message || "state-save"
       });
       if (!result?.ok) throw result?.error || new Error("The local state commit failed.");
+      durable=true;
       if (nextState !== state) state = nextState;
       lastSavedRaw = result.rawValue || JSON.stringify(state);
-      if (!inferenceFailed && window.HerdHarborBreedingIntelligenceCore?.possiblePairsForLocus) {
+      if (!inferenceFailed && window.HerdHarborRabbitInheritance?.reconcile &&
+          window.HerdHarborBreedingIntelligenceCore?.possiblePairsForLocus &&
+          window.HerdHarborBreedingIntelligenceCore?.crossLocus &&
+          (window.HerdHarborBreedingIntelligenceCore?.RABBIT_LOCI || window.HerdHarborBreedingIntelligenceCore?.LOCI)) {
         lastInheritanceInput = rabbitInheritanceInput(state);
         lastInheritanceEngine = window.HerdHarborBreedingIntelligenceCore;
       }
@@ -455,6 +464,14 @@
       if (message) toast(message, "success");
       return true;
     } catch (error) {
+      // The canonical transaction is authoritative. A post-commit cache
+      // or notification exception cannot turn a durable success into a
+      // failed save (which would roll back the UI or delete attachments).
+      if(durable){
+        lastInheritanceInput=lastCavyInput=lastDogInput=lastCatInput=null;
+        console.warn("Post-save bookkeeping needs another attempt.",error);
+        return true;
+      }
       toast("This device could not durably save the change. Download a safety backup before adding more records or photos.", "error");
       return false;
     }
