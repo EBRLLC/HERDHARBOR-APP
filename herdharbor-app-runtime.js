@@ -495,6 +495,8 @@
 
   const putPedigreeAttachment = (id, document) =>
     attachmentRequest("readwrite", (store) => store.put(document, id));
+  const addPedigreeAttachment = (id, document) =>
+    attachmentRequest("readwrite", (store) => store.add(document, id));
   const getPedigreeAttachment = (id) =>
     attachmentRequest("readonly", (store) => store.get(id));
   const deletePedigreeAttachment = (id) =>
@@ -525,8 +527,10 @@
         // Do not overwrite an existing different document under a legacy ID.
         const existing=await getPedigreeAttachment(key);
         if(!current())throw new Error("Attachment migration state changed.");
-        if(existing?.dataUrl&&existing.dataUrl!==item.document.dataUrl)throw new Error("Conflicting stored attachment. Inline source retained.");
-        if(!existing?.dataUrl)await putPedigreeAttachment(key,item.document);
+        if(existing!==undefined&&existing?.dataUrl!==item.document.dataUrl)throw new Error("Conflicting stored attachment. Inline source retained.");
+        // add() is atomic: another tab winning this key between get and add
+        // rejects the transaction rather than overwriting its document.
+        if(existing===undefined)await addPedigreeAttachment(key,item.document);
         if(!current())throw new Error("Attachment migration state changed.");
         if(item.draft)item.record.sourceDocument={...item.document,dataUrl:"",attachmentStored:true};
         else{item.record.sourceDataUrl="";item.record.attachmentStored=true;}
@@ -2143,10 +2147,14 @@
     const draft = state.pedigreeDrafts.find((item) => item.id === id);
     if (!draft) return;
     if (!confirm(`Delete the unfinished pedigree draft for ${animalName(draft.subjectAnimalId)}?`)) return;
+    const epoch=accountEpoch;
     const candidate={...state,pedigreeDrafts:state.pedigreeDrafts.filter(item=>item.id!==id)};
-    if(window.HerdHarborApp.commitState(candidate,"Pedigree draft deleted.")!==true)return;
-    await deletePedigreeAttachment(id).catch(error=>console.warn("Deleted draft attachment cleanup failed.",error));
-    renderPedigrees();
+    if(window.HerdHarborApp.commitState(candidate,"Pedigree draft deleted.")!==true)return false;
+    if(!(state.pedigrees||[]).some(p=>p.id===id)&&!(state.pedigreeDrafts||[]).some(d=>d.id===id)){
+      await deletePedigreeAttachment(id).catch(error=>console.warn("Deleted draft attachment cleanup failed.",error));
+    }
+    if(accountEpoch===epoch)renderPedigrees();
+    return true;
   }
 
   async function preparePedigreeDocument(file) {
@@ -2480,6 +2488,7 @@
   }
 
   async function openPedigreeRecord(id) {
+    const original=state,epoch=accountEpoch,raw=lastSavedRaw;
     const record = state.pedigrees.find((p) => p.id === id);
     if (!record) return;
     const subject = state.animals.find((a) => a.id === record.subjectAnimalId);
@@ -2491,6 +2500,7 @@
     const storedSource = record.sourceDataUrl || (record.attachmentStored
       ? (await getPedigreeAttachment(record.id).catch(() => null))?.dataUrl || ""
       : "");
+    if(state!==original||accountEpoch!==epoch||lastSavedRaw!==raw)return;
     const sourcePreview = storedSource
       ? record.mimeType === "application/pdf"
         ? `<div class="pedigree-source-action panel-header"><div><strong>PDF source attached</strong><small>${esc(record.fileName || "Pedigree source.pdf")}</small></div><a class="button button-ghost" href="${storedSource}" download="${esc(record.fileName || "pedigree-source.pdf")}">Open or download PDF</a></div>`
@@ -2531,11 +2541,17 @@
     const record = state.pedigrees.find((p) => p.id === id);
     if (!record) return;
     if (!confirm("Delete this imported pedigree and its attached source document? Linked animal records will remain.")) return;
-    state.pedigrees = state.pedigrees.filter((p) => p.id !== id);
-    await deletePedigreeAttachment(id).catch(() => {});
-    recordActivity(`Deleted a pedigree import for ${animalName(record.subjectAnimalId)}.`, "pedigree");
-    saveState("Pedigree import deleted.");
-    renderPedigrees();
+    const epoch=accountEpoch;
+    const candidate={...state,pedigrees:state.pedigrees.filter(p=>p.id!==id),
+      activity:[{id:uid("activity"),text:`Deleted a pedigree import for ${animalName(record.subjectAnimalId)}.`,type:"pedigree",date:new Date().toISOString()},...(state.activity||[])].slice(0,30)};
+    if(window.HerdHarborApp.commitState(candidate,"Pedigree import deleted.")!==true)return false;
+    // A legacy draft may share the same attachment key. Never remove a
+    // document still referenced by another retained record.
+    if(!(state.pedigreeDrafts||[]).some(d=>d.id===id)&&!(state.pedigrees||[]).some(p=>p.id===id)){
+      await deletePedigreeAttachment(id).catch(error=>console.warn("Deleted pedigree attachment cleanup failed.",error));
+    }
+    if(accountEpoch===epoch)renderPedigrees();
+    return true;
   }
 
   function readFileAsDataURL(file) {
@@ -3927,15 +3943,18 @@
   async function importData(event) {
     const file = event.target.files?.[0];
     if (!file) return;
+    const original=state,epoch=accountEpoch,raw=lastSavedRaw;
+    const current=()=>state===original&&accountEpoch===epoch&&lastSavedRaw===raw&&canonicalStateStore?.getRaw?.()===raw;
     try {
       const parsed = JSON.parse(await file.text());
+      if(!current())throw new Error("Account or records changed while reading backup. Import cancelled.");
       const imported = parsed.data || parsed;
       if (!imported.profile || !Array.isArray(imported.animals)) throw new Error("Invalid backup structure.");
       if (!confirm("Replace current local data with this backup?")) return;
       if (!allowsAnimalTransition(state.animals, imported.animals)) {
         throw new Error("This backup would exceed the HerdHarbor Junior limit of 5 active animals. No backup records were imported.");
       }
-      state = {
+      const candidate = {
         ...structuredClone(defaultState),
         ...imported,
         pedigreeDrafts: Array.isArray(imported.pedigreeDrafts) ? imported.pedigreeDrafts : [],
@@ -3952,8 +3971,12 @@
           : {},
         settings: { ...defaultState.settings, ...(imported.settings || {}) }
       };
+      if(!current())throw new Error("Account or records changed. Import cancelled.");
+      // Commit inline backup bytes first. A quota error must preserve the
+      // previously durable account rather than activate a partial restore.
+      if(window.HerdHarborApp.commitState(candidate,"Backup imported.")!==true)throw new Error("Backup could not be saved. Original records retained.");
       await migratePedigreeAttachments();
-      saveState("Backup imported.");
+      if(accountEpoch!==epoch)return;
       applyTheme(state.settings.theme || "system", false);
       applySidebarState(false);
       showApp();
