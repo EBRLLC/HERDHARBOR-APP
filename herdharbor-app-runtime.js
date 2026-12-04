@@ -311,12 +311,19 @@
 
   let lastInheritanceInput = null;
   let lastInheritanceEngine = null;
-  const rabbitInheritanceInput = (value) => JSON.stringify((value.animals || [])
+  let lastCavyInput = null;
+  let lastCavyEngine = null;
+  const geneticIdentityInput = value => (value.animals || []).map(a => [a?.id, a?.species, a?.sireId, a?.damId]);
+  const rabbitInheritanceInput = (value) => JSON.stringify([geneticIdentityInput(value), (value.animals || [])
     .filter(animal => /^(rabbit|rabbits)$/i.test(String(animal?.species || "").trim()))
     .map(({ id, species, sex, sireId, damId, sourceBirthId, paternityStatus,
       potentialSireIds, ownerId, userId, accountId, color, variety, genetics, viennaStatus, vienna }) =>
       ({ id, species, sex, sireId, damId, sourceBirthId, paternityStatus,
-        potentialSireIds, ownerId, userId, accountId, color, variety, genetics, viennaStatus, vienna })));
+        potentialSireIds, ownerId, userId, accountId, color, variety, genetics, viennaStatus, vienna }))]);
+  const cavyInheritanceInput = value => JSON.stringify([geneticIdentityInput(value), (value.animals || [])
+    .filter(a => /^(cavy|cavies|guinea pigs?|guinea-pigs?)$/i.test(String(a?.species || "").trim()))
+    .map(a => [a.id,a.sex,a.ownerId,a.userId,a.accountId,a.sourceBirthId,a.paternityStatus,a.potentialSireIds,
+      a.paternityEvidence,a.parentageEvidenceRef,a.genetics,a.cavy?.genetics])]);
 
   function prepareRabbitInheritance(value) {
     const inheritance = window.HerdHarborRabbitInheritance;
@@ -330,6 +337,15 @@
     return update.changed > 0 ? candidate : value;
   }
 
+  function prepareCavyInheritance(value) {
+    const genetics = window.HerdHarborCavyGenetics;
+    if (!genetics?.reconcile) return value;
+    const input = cavyInheritanceInput(value);
+    if (lastCavyEngine === genetics && input === lastCavyInput) return value;
+    const update = genetics.reconcile(value);
+    return update?.changed > 0 && update?.state ? update.state : value;
+  }
+
   function scheduleLoadedGenetics() {
     const epoch = accountEpoch;
     const loadedState = state;
@@ -338,9 +354,13 @@
       try {
         // Never race a newer durable cloud/local replacement.
         if (canonicalStateStore?.getRaw?.() !== lastSavedRaw) return;
-        const candidate = prepareRabbitInheritance(state);
+        let candidate = state;
+        try { candidate = prepareRabbitInheritance(candidate); }
+        catch (error) { console.warn("Rabbit genetic inference needs another attempt.", error); }
+        try { candidate = prepareCavyInheritance(candidate); }
+        catch (error) { console.warn("Cavy genetic inference needs another attempt.", error); }
         if (candidate !== state && window.HerdHarborApp.commitState(candidate)) renderCurrentView();
-      } catch (error) { console.warn("Rabbit genetic inference needs another attempt.", error); }
+      } catch (error) { console.warn("Loaded genetic reconciliation needs another attempt.", error); }
     }, 0);
   }
   window.addEventListener("herdharbor:genetics-ready", scheduleLoadedGenetics);
@@ -355,6 +375,7 @@
       // private candidate. Never mutate the live in-memory state if storage fails.
       let nextState = state;
       let inferenceFailed = false;
+      let cavyInferenceFailed = false;
       if (Array.isArray(state.animals)) {
         try {
           // Shallow-copy only rabbit records; the reconciler creates new
@@ -367,6 +388,12 @@
           // saving the breeder's primary animal or litter records.
           console.warn("Rabbit genetic inference was skipped for this save.", error);
         }
+        try {
+          nextState = prepareCavyInheritance(nextState);
+        } catch (error) {
+          cavyInferenceFailed = true;
+          console.warn("Cavy genetic inference was skipped for this save.", error);
+        }
       }
       const result = canonicalStateStore.commit(nextState, {
         source: "local",
@@ -378,6 +405,10 @@
       if (!inferenceFailed && window.HerdHarborBreedingIntelligenceCore?.possiblePairsForLocus) {
         lastInheritanceInput = rabbitInheritanceInput(state);
         lastInheritanceEngine = window.HerdHarborBreedingIntelligenceCore;
+      }
+      if (!cavyInferenceFailed && window.HerdHarborCavyGenetics?.reconcile) {
+        lastCavyInput = cavyInheritanceInput(state);
+        lastCavyEngine = window.HerdHarborCavyGenetics;
       }
       if (message) toast(message, "success");
       return true;
@@ -3865,6 +3896,11 @@
     commitState: (next, message = "") => {
       if (!next || typeof next !== "object") return false;
       if (next === state) return saveState(message);
+      const assessment = window.HerdHarborBreedingIntegrity203?.validateMutation?.(state,next);
+      if (!assessment?.ok) {
+        toast(assessment?.errors?.[0]?.detail || "Breeding integrity safeguards are unavailable.", "error");
+        return false;
+      }
       // The canonical store may reject a write (quota/storage failure).
       // A rejected commit must not leave an unpersisted replacement active.
       const previousState = state;

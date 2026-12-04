@@ -427,3 +427,22 @@ test("manual cavy records cannot infer from a disputed or conflicting sire candi
  const confirmed={...child,potentialSireIds:["s","other"],paternityStatus:"breeder-attributed",paternityEvidence:{reference:"breeding evidence"}};
  assert.equal(genetics.reconcile({animals:[sire,dam,confirmed]}).changed,1);
 });
+
+test("canonical save and loaded state reconcile cavy inheritance without touching prior state",()=>{
+ const source=fs.readFileSync(path.join(__dirname,"../herdharbor-app-runtime.js"),"utf8");
+ const block=source.slice(source.indexOf("  let lastInheritanceInput = null;"),source.indexOf("  function scheduleLoadedGenetics()"));
+ const api=new Function("window",block+";return {prepareCavyInheritance,cache(value){lastCavyInput=cavyInheritanceInput(value);lastCavyEngine=window.HerdHarborCavyGenetics;}};")({HerdHarborCavyGenetics:genetics});
+ const sire={id:"s",species:"Cavy",sex:"Male",genetics:{loci:{roan:{alleles:["rn","rn"],source:"breeder-reported",status:"breeder-reported"}}}};
+ const dam={id:"d",species:"Cavy",sex:"Female",genetics:{loci:{roan:{alleles:["rn","rn"],source:"breeder-reported",status:"breeder-reported"}}}};
+ const child={id:"p",species:"Cavy",sireId:"s",damId:"d"};
+ const input={animals:[sire,dam,child]},output=api.prepareCavyInheritance(input);
+ assert.equal(child.genetics,undefined);
+ assert.deepEqual(output.animals[2].genetics.loci.roan.alleles,["rn","rn"]);
+ api.cache(output);
+ assert.equal(api.prepareCavyInheritance(output),output);
+ const changed={...output,animals:output.animals.map(a=>a.id==="p"?{...a,paternityStatus:"disputed"}:a)};
+ assert.equal(api.prepareCavyInheritance(changed).animals[2].genetics.loci.roan,undefined);
+ assert.match(source,/candidate = prepareCavyInheritance\(candidate\)/);
+ assert.match(source,/nextState = prepareCavyInheritance\(nextState\)/);
+ assert.match(source,/validateMutation\?\.\(state,next\)/);
+});

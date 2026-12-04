@@ -176,3 +176,17 @@ test("stale inferred domains cannot sustain themselves after founder evidence is
  }
  assert.equal(Inheritance.reconcile(state,engine).changed,0);
 });
+
+test("canonical rabbit cache invalidates when another species introduces an ambiguous identity",()=>{
+ const source=fs.readFileSync(path.join(__dirname,"../herdharbor-app-runtime.js"),"utf8");
+ const block=source.slice(source.indexOf("  let lastInheritanceInput = null;"),source.indexOf("  function scheduleLoadedGenetics()"));
+ const api=new Function("window",block+";return {prepareRabbitInheritance,rabbitInheritanceInput,cache(value){lastInheritanceInput=rabbitInheritanceInput(value);lastInheritanceEngine=window.HerdHarborBreedingIntelligenceCore;}};")({HerdHarborRabbitInheritance:Inheritance,HerdHarborBreedingIntelligenceCore:engine});
+ const input={animals:[rabbit("s",["B","B"]),rabbit("d",["b","b"]),rabbit("k",null,{sireId:"s",damId:"d"})]};
+ const inferred=api.prepareRabbitInheritance(input);
+ assert.deepEqual(locus(inferred.animals[2]).alleles,["B","b"]);
+ api.cache(inferred);
+ const conflict={...inferred,animals:[...inferred.animals,{id:"s",species:"Dog"}]};
+ const corrected=api.prepareRabbitInheritance(conflict);
+ assert.equal(locus(corrected.animals[2]),undefined);
+ assert.deepEqual(locus(inferred.animals[2]).alleles,["B","b"]);
+});
