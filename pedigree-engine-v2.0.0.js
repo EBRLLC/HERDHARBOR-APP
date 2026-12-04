@@ -87,7 +87,41 @@
       }
       index.set(id, animal);
     }
+    for (const id of duplicateIds) index.delete(id);
     return { index, duplicateIds: [...duplicateIds].sort() };
+  }
+
+  function speciesKey(animal) {
+    const value = clean(animal?.species).toLowerCase();
+    const aliases = { rabbits: "rabbit", dogs: "dog", canine: "dog", cats: "cat", feline: "cat",
+      cavies: "cavy", "guinea pig": "cavy", "guinea pigs": "cavy", "guinea-pig": "cavy", "guinea-pigs": "cavy" };
+    return Object.prototype.hasOwnProperty.call(aliases, value) ? aliases[value] : value;
+  }
+
+  function ownerKey(animal) {
+    return clean(animal?.ownerId || animal?.userId || animal?.accountId);
+  }
+
+  function parentIssue(child, parent, relation) {
+    const a = speciesKey(child), b = speciesKey(parent);
+    if (a && b && a !== b) return "cross-species-parent";
+    const ownerA = ownerKey(child), ownerB = ownerKey(parent);
+    if (ownerA && ownerB && ownerA !== ownerB) return "cross-account-parent";
+    const sex = clean(parent?.sex).toLowerCase();
+    // Historical unknown or absent sex is not proof of a conflicting role.
+    const male = /^(male|buck|boar|bull|ram|stallion|tom)$/.test(sex);
+    const female = /^(female|doe|sow|cow|ewe|mare|queen|bitch)$/.test(sex);
+    if ((relation.key === "sire" && female) || (relation.key === "dam" && male)) return "parent-sex-conflict";
+    return "";
+  }
+
+  function uncertainSire(animal) {
+    const status = clean(animal?.paternityStatus).toLowerCase();
+    if (["unknown", "unresolved", "recorded-unverified", "disputed"].includes(status)) return true;
+    const candidates = [...new Set((Array.isArray(animal?.potentialSireIds) ? animal.potentialSireIds : []).map(clean).filter(Boolean))];
+    // An explicitly attributed sire may coexist with other recorded candidates.
+    return candidates.length > 0 && !["breeder-attributed", "dna-confirmed", "confirmed", "verified"].includes(status)
+      && (candidates.length !== 1 || candidates[0] !== clean(animal?.sireId));
   }
 
   function makeNode({ path, generation, relation, status, animal = null, referenceId = "", repeatOf = "", issue = "" }) {
@@ -123,10 +157,11 @@
       type: "duplicate-id",
       key: "subject",
       referenceId: id,
-      message: `Duplicate animal id "${id}" was ignored after the first record.`
+      message: `Duplicate animal id "${id}" was excluded from pedigree resolution.`
     }));
 
-    const subject = subjectId ? (index.get(subjectId) || options.subject || null) : (options.subject || null);
+    const subject = duplicateIds.includes(subjectId) ? null :
+      (subjectId ? (index.get(subjectId) || (clean(options.subject?.id) === subjectId ? options.subject : null) || null) : (options.subject || null));
     const rootStatus = subject ? "known" : (subjectId ? "missing-reference" : "unknown");
     const root = makeNode({
       path: [],
@@ -178,7 +213,15 @@
         let childAnimal = null;
         let nextBranchIds = new Set(current.branchIds);
 
-        if (parsed.kind === "malformed") {
+        const resolved = parsed.kind === "id" ? index.get(parsed.id) : null;
+        const conflict = parsed.kind === "id" && duplicateIds.includes(parsed.id) ? "ambiguous-parent" :
+          relation.key === "sire" && current.animal && uncertainSire(current.animal) && parsed.kind === "id" ? "uncertain-sire" :
+          resolved ? parentIssue(current.animal || subject, resolved, relation) : "";
+        if (conflict) {
+          child = makeNode({ path: childPath, generation: childPath.length, relation: relationLabel(childPath),
+            status: "malformed-reference", referenceId: parsed.id, issue: conflict });
+          issues.push({ type: conflict, key, referenceId: parsed.id, message: conflict });
+        } else if (parsed.kind === "malformed") {
           child = makeNode({
             path: childPath,
             generation: childPath.length,
@@ -298,7 +341,7 @@
   }
 
   function occurrenceForNode(node) {
-    if (!node || node.generation <= 0 || !node.animal) return null;
+    if (!node || node.generation <= 0 || !node.animal || !["known", "repeat"].includes(node.status)) return null;
     const identity = identityForAnimal(node.animal);
     if (!identity) return null;
     return {
@@ -470,11 +513,20 @@
     const animalA = options.animalA || animals.find((item) => clean(item?.id) === clean(options.animalAId)) || null;
     const animalB = options.animalB || animals.find((item) => clean(item?.id) === clean(options.animalBId)) || null;
     const { index } = buildAnimalIndex(animals);
+    // Use exactly the same edge policy for traversal and matrix construction.
+    const validParent = (animal, relation) => {
+      const parsed = parseReference(animal?.[relation.field]);
+      if (parsed.kind !== "id" || !index.has(parsed.id)) return "";
+      if (relation.key === "sire" && uncertainSire(animal)) return "";
+      if (clean(animal.sireId) && clean(animal.sireId) === clean(animal.damId)) return "";
+      return parentIssue(animal, index.get(parsed.id), relation) ? "" : parsed.id;
+    };
     const included = new Set();
 
     for (const subject of [animalA, animalB]) {
       const subjectId = clean(subject?.id);
       if (!subjectId) continue;
+      if (!index.has(subjectId)) continue;
       included.add(subjectId);
       const graph = buildGraph({ animals, subject, subjectId, generations });
       for (const node of graph.nodes) {
@@ -503,8 +555,9 @@
       if (!animal) return;
       visiting.add(key);
       for (const relation of RELATIONS) {
-        const parsed = parseReference(animal[relation.field]);
-        if (parsed.kind !== "id" || !included.has(parsed.id) || !index.has(parsed.id)) continue;
+        const parentId = validParent(animal, relation);
+        if (!parentId || !included.has(parentId)) continue;
+        const parsed = { id: parentId };
         if (visiting.has(parsed.id)) {
           issues.push({
             type: "cycle",
@@ -531,6 +584,7 @@
       includedIds: [...included].sort(),
       order,
       index,
+      validParent,
       issues
     };
   }
@@ -546,12 +600,10 @@
       const animal = pedigree.index.get(order[i]);
       const sireRef = parseReference(animal?.sireId);
       const damRef = parseReference(animal?.damId);
-      const sireIndex = sireRef.kind === "id" && position.has(sireRef.id) && position.get(sireRef.id) < i
-        ? position.get(sireRef.id)
-        : null;
-      const damIndex = damRef.kind === "id" && position.has(damRef.id) && position.get(damRef.id) < i
-        ? position.get(damRef.id)
-        : null;
+      const sireId = pedigree.validParent(animal, RELATIONS[0]);
+      const damId = pedigree.validParent(animal, RELATIONS[1]);
+      const sireIndex = sireId && position.has(sireId) && position.get(sireId) < i ? position.get(sireId) : null;
+      const damIndex = damId && position.has(damId) && position.get(damId) < i ? position.get(damId) : null;
 
       for (let j = 0; j < i; j += 1) {
         const sireContribution = sireIndex == null ? 0 : matrix[sireIndex][j];
@@ -589,7 +641,11 @@
     const animalBId = clean(calculation.animalB?.id || options.animalBId);
     const indexA = calculation.position.get(animalAId);
     const indexB = calculation.position.get(animalBId);
-    const relationshipCoefficient = indexA == null || indexB == null
+    const speciesA = speciesKey(calculation.animalA), speciesB = speciesKey(calculation.animalB);
+    const ownerA = ownerKey(calculation.animalA), ownerB = ownerKey(calculation.animalB);
+    const pairConflict = speciesA && speciesB && speciesA !== speciesB ? "cross-species-pair" :
+      ownerA && ownerB && ownerA !== ownerB ? "cross-account-pair" : "";
+    const relationshipCoefficient = indexA == null || indexB == null || pairConflict
       ? null
       : coefficientValue(calculation.matrix[indexA][indexB]);
     const kinshipCoefficient = relationshipCoefficient == null
@@ -689,7 +745,8 @@
       issues: [
         ...shared.issues.animalA,
         ...shared.issues.animalB,
-        ...calculation.issues
+        ...calculation.issues,
+        ...(pairConflict ? [{ type: pairConflict, message: "Relationship is unavailable for an incompatible pair." }] : [])
       ],
       assumptions: {
         missingAncestry: "Unrecorded or unavailable ancestors contribute no known coancestry to this recorded-pedigree calculation; pedigree completeness is reported so the result is not presented as complete ancestry.",

@@ -149,3 +149,48 @@ test("B2 code does not implement fixed grandparent point rules", () => {
   assert.doesNotMatch(source, /same grandparent|same great-grandparent|fixed points/i);
   assert.match(source, /tabular-numerator-relationship-matrix/);
 });
+
+
+test("shared core excludes duplicate ancestor identities and ambiguous subjects", () => {
+  const animals = [rabbit("a", {sireId:"dup"}), rabbit("b", {sireId:"dup"}), rabbit("dup"), rabbit("dup")];
+  const result = calc(animals,"a","b");
+  expectPair(result,0,0);
+  assert.equal(result.sharedAncestorCount,0);
+  assert.ok(result.issues.some(i=>i.type==="ambiguous-parent"));
+  assert.equal(calc(animals,"dup","b").relationshipCoefficient,null);
+  assert.equal(Engine.buildGraph({animals,subjectId:"dup",subject:animals[2]}).root.animal,null);
+});
+
+test("shared matrix cannot use incompatible parent edges even if parent is independently included", () => {
+  const animals = [{id:"a",species:"Dog",sireId:"foreign"}, {id:"b",species:"Dog",sireId:"foreign"},
+    {id:"foreign",species:"Rabbit"}];
+  const result = calc(animals,"a","b");
+  expectPair(result,0,0);
+  assert.equal(result.sharedAncestorCount,0);
+  assert.ok(result.issues.some(i=>i.type==="cross-species-parent"));
+  const matrix = Engine.numeratorRelationshipMatrix({animals,animalAId:"a",animalBId:"foreign"});
+  assert.equal(matrix.parentRows.find(r=>r.animalId==="a").sireId,"");
+  assert.equal(calc(animals,"a","foreign").projectedOffspringPedigreeCoi,null);
+});
+
+test("species aliases retain valid ancestry and known conflicting sex/account do not", () => {
+  const animals = [{id:"a",species:"Guinea Pig",ownerId:"one",sireId:"s",damId:"d"},
+    {id:"s",species:"Cavy",sex:"Male",ownerId:"one"},
+    {id:"d",species:"Cavy",sex:"Male",ownerId:"two"}];
+  const graph = Engine.buildGraph({animals,subjectId:"a"});
+  assert.equal(graph.byKey.sire.status,"known");
+  assert.equal(graph.byKey.dam.status,"malformed-reference");
+  assert.ok(graph.issues.some(i=>i.type==="cross-account-parent"));
+  animals[2].ownerId="one";
+  assert.ok(Engine.buildGraph({animals,subjectId:"a"}).issues.some(i=>i.type==="parent-sex-conflict"));
+});
+
+test("unresolved sire and circular paths cannot appear as shared ancestry evidence", () => {
+  const animals = [rabbit("s"),rabbit("a",{sireId:"s",paternityStatus:"disputed"}),rabbit("b",{sireId:"s"})];
+  const result = calc(animals,"a","b");
+  expectPair(result,0,0);
+  assert.ok(result.issues.some(i=>i.type==="uncertain-sire"));
+  const cyclic = [rabbit("a",{sireId:"b"}),rabbit("b",{sireId:"a"})];
+  const profile = Engine.lineageProfile({animals:cyclic,subjectId:"a"});
+  assert.equal(profile.ancestors.some(r=>r.animalId==="a"),false);
+});
