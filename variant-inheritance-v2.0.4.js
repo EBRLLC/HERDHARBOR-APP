@@ -10,7 +10,7 @@ const definitions=config.definitions;
 const LOCI=Object.freeze(Object.fromEntries(definitions.map(([id,label,gene,variant,alt,sourceUrl,kind,note,inheritance="autosomal-recessive",riskCopies=2])=>[id,Object.freeze({label,gene,variant,alleles:Object.freeze(["N",...(Array.isArray(alt)?alt:[alt])]),sourceUrl,kind,note,inheritance,riskCopies})])));
 const record=(a,l)=>a?.genetics?.loci?.[l];
 const locked=r=>["dna-confirmed","test-reported","confirmed"].includes(r?.source)||["dna-confirmed","test-reported","confirmed"].includes(r?.status);
-const pair=(l,p)=>Array.isArray(p)&&p.length===2&&p.every(x=>LOCI[l]?.alleles.includes(x))?p.slice().sort((a,b)=>LOCI[l].alleles.indexOf(a)-LOCI[l].alleles.indexOf(b)):null;
+const pair=(l,p)=>Object.hasOwn(LOCI,l)&&Array.isArray(p)&&p.length===2&&LOCI[l].alleles.includes(p[0])&&LOCI[l].alleles.includes(p[1])?p.slice().sort((a,b)=>LOCI[l].alleles.indexOf(a)-LOCI[l].alleles.indexOf(b)):null;
 const direct=(a,l)=>{const r=record(a,l);return dog(a)&&r&&["breeder-reported","test-reported","dna-confirmed"].includes(r.source)&&clean(r.evidenceRef)?pair(l,r.alleles):null;};
 const options=(a,l)=>{const r=record(a,l),p=direct(a,l);if(p)return [p];if(!dog(a)||r?.source!==SOURCE)return [];
  return [...new Map((Array.isArray(r.possibleGenotypes)?r.possibleGenotypes:[]).map(row=>pair(l,row?.alleles)).filter(Boolean).map(p=>[p.join("/"),p])).values()];};
@@ -55,22 +55,25 @@ function reconcile(state){
  const counts=new Map(),byId=new Map();
  for(const a of state.animals){const id=clean(a?.id);if(id){counts.set(id,(counts.get(id)||0)+1);byId.set(id,a);}}
  for(const [id,n] of counts)if(n!==1)byId.delete(id);
+ // A single topological traversal of the entire identity graph identifies
+ // every acyclic ancestor chain. Cycles and their descendants remain
+ // unresolved, including cycles passing through noneligible parent links.
+ // Work is O(V + E), rather than walking ancestors again for each animal.
  const dependencies=new Map(),children=new Map();
- for(const [id,a] of byId){if(!dog(a))continue;const sire=byId.get(clean(a.sireId)),dam=byId.get(clean(a.damId));
-  if(!eligible(a,sire,dam))continue;
-  dependencies.set(id,2);
-  for(const p of [sire,dam]){const k=clean(p.id);if(!children.has(k))children.set(k,[]);children.get(k).push(id);}
+ for(const [id,a] of byId){
+  const parents=[...new Set([clean(a.sireId),clean(a.damId)].filter(p=>byId.has(p)))];
+  dependencies.set(id,parents.length);
+  for(const p of parents){if(!children.has(p))children.set(p,[]);children.get(p).push(id);}
  }
- // Use the whole recorded graph to detect ancestral cycles, including
- // those outside a valid immediate pair. Unknown ancestors are not invented.
- function cycle(id){const seen=new Set(),active=new Set(),stack=[[id,false]];
-  while(stack.length){const [k,exit]=stack.pop();if(exit){active.delete(k);seen.add(k);continue;}
-   if(active.has(k))return true;if(seen.has(k)||!byId.has(k))continue;
-   if(seen.size+active.size>1024)return true;
-   active.add(k);const a=byId.get(k);stack.push([k,true],[clean(a.sireId),false],[clean(a.damId),false]);
-  }return false;
- }
- const resolved=new Map(),queue=[...byId].filter(([id,a])=>dog(a)&&!dependencies.has(id)).map(([id])=>id);
+ const resolved=new Map(),queue=[...dependencies].filter(([,n])=>n===0).map(([id])=>id);
+ // Finite genotype combinations are reused only within this reconciliation.
+ // Persisted rows always get their own allele arrays.
+ const crosses=new Map();
+ const cachedCross=(l,a,b)=>{
+  const key=JSON.stringify([l,a,b]);
+  if(!crosses.has(key))crosses.set(key,cross(l,a,b));
+  return crosses.get(key);
+ };
  let changed=0;
  function process(id,allow){
   const a=byId.get(id),old=a.genetics?.loci||{},loci={...old};
@@ -79,7 +82,7 @@ function reconcile(state){
    const previous=old[l];if(previous&&previous.source!==SOURCE)continue;
    if(!allow||!sire||!dam){if(previous)delete loci[l];continue;}
    const p=options(sire,l),q=options(dam,l),map=new Map(),exact=!!(direct(sire,l)&&direct(dam,l));
-   for(const x of p)for(const y of q)for(const r of cross(l,x,y))map.set(r.alleles.join("/"),{...r,probability:exact?r.probability:null});
+   for(const x of p)for(const y of q)for(const r of cachedCross(l,x,y))map.set(r.alleles.join("/"),{alleles:r.alleles.slice(),probability:exact?r.probability:null});
    const possibleGenotypes=[...map.values()].sort((a,b)=>a.alleles.join("/").localeCompare(b.alleles.join("/")));
    if(!possibleGenotypes.length){if(previous)delete loci[l];continue;}
    loci[l]={source:SOURCE,status:possibleGenotypes.length===1?"model-inferred":"possible",alleles:possibleGenotypes.length===1?possibleGenotypes[0].alleles:[],possibleGenotypes,relatedAnimalIds:[clean(sire.id),clean(dam.id)]};
@@ -87,9 +90,25 @@ function reconcile(state){
   const next=same(loci,old)?a:{...a,genetics:{...a.genetics,loci}};if(next!==a)changed++;
   resolved.set(id,next);
  }
- for(let i=0;i<queue.length;i++){const id=queue[i];process(id,dependencies.has(id)&&!cycle(id));for(const child of children.get(id)||[]){const left=dependencies.get(child)-1;dependencies.set(child,left);if(left===0)queue.push(child);}}
+ for(let i=0;i<queue.length;i++){
+  const id=queue[i],a=byId.get(id);
+  if(dog(a))process(id,eligible(a,byId.get(clean(a.sireId)),byId.get(clean(a.damId))));
+  for(const child of children.get(id)||[]){const left=dependencies.get(child)-1;dependencies.set(child,left);if(left===0)queue.push(child);}
+ }
  for(const [id,a] of byId)if(dog(a)&&!resolved.has(id))process(id,false);
- return {state:changed?{...state,animals:state.animals.map(a=>resolved.get(clean(a?.id))||a)}:state,changed,skipped:false};
+ // A duplicated or missing identity can never justify automatic evidence.
+ // Retract only this adapter's generated loci; keep each original record
+ // and every manually entered or foreign-species locus intact.
+ const animals=state.animals.map(a=>{
+  const id=clean(a?.id);
+  if(byId.has(id))return resolved.get(id)||a;
+  if(!dog(a))return a;
+  const old=a.genetics?.loci||{},loci={...old};
+  for(const l of Object.keys(LOCI))if(loci[l]?.source===SOURCE)delete loci[l];
+  if(same(old,loci))return a;
+  changed++;return {...a,genetics:{...a.genetics,loci}};
+ });
+ return {state:changed?{...state,animals}:state,changed,skipped:false};
 }
 const esc=v=>clean(v).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 function openForAnimal(id){
@@ -103,7 +122,9 @@ function openForAnimal(id){
  doc.getElementById("hh-"+lowerTitle+"-genetics")?.remove();
  const dialog=doc.createElement("dialog");dialog.id="hh-"+lowerTitle+"-genetics";dialog.setAttribute("aria-label",title+" genetics");
  dialog.style.cssText="width:min(720px,94vw);max-height:90vh;overflow:auto;padding:20px;border-radius:12px;background:var(--card,#fff);color:var(--text,#222)";
- const candidates=initial.animals.filter(a=>compatible(target,a)&&(!owner(a)||owner(a)===account)&&initial.animals.filter(x=>clean(x.id)===clean(a.id)).length===1&&!["sold","archived","deceased","ancestor only"].includes(clean(a.status).toLowerCase()));
+ const idCounts=new Map();
+ for(const a of initial.animals){const key=clean(a?.id);idCounts.set(key,(idCounts.get(key)||0)+1);}
+ const candidates=initial.animals.filter(a=>compatible(target,a)&&(!owner(a)||owner(a)===account)&&idCounts.get(clean(a.id))===1&&!["sold","archived","deceased","ancestor only"].includes(clean(a.status).toLowerCase()));
  const fields=Object.entries(LOCI).map(([l,def])=>{
   const r=record(target,l),p=pair(l,r?.alleles),v=p?.join("/")||"",lock=locked(r);
   const choices=["",...def.alleles.flatMap((x,i)=>def.alleles.slice(i).map(y=>x+"/"+y))];

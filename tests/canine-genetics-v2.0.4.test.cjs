@@ -18,3 +18,35 @@ test("dog genetics has canonical offline shell and guarded profile action",()=>{
 test("normalized cloud serializer preserves canine evidence, inferred domains and other species",()=>{const normalizer=require("../cloud-state-normalizer-v1.8.3.js");const [s,d]=parents(),p=dog("p","Female",{sireId:"s",damId:"d"}),rabbit={id:"r",species:"Rabbit",genetics:{loci:{B:{alleles:["B","b"]}}}};const state=G.reconcile({animals:[s,d,p,rabbit],litters:[],settings:{theme:"dark"}}).state;const mapped=normalizer.mapLegacySnapshot(state);const restored=normalizer.reassembleLegacySnapshot(mapped.records.map(row=>({namespace:row.namespace,record_id:row.record_id,payload:row.payload,payload_checksum:row.payload_checksum,record_version:1,deleted_at:null})));assert.deepEqual(restored,state);assert.equal(G.reconcile(restored).changed,0);assert.deepEqual(restored.animals[3],rabbit);});
 
 test("MDR1 heterozygotes are not misclassified as unaffected",()=>{const l="dog-abcb1-mdr1",a=withTest(dog("s","Male"),l,["N","MDR1"]),b=withTest(dog("d","Female"),l,["N","N"]),r=G.predict(a,b).loci.find(x=>x.id===l);assert.equal(r.riskGenotypeProbability,.5);assert.equal(r.twoCopyProbability,0);assert.equal(r.review,true);});
+
+test("linear graph traversal handles 1500 generations without an artificial ancestry depth cutoff",()=>{
+ const s=withTest(dog("s","Male"),locus,["N","N"]),d=withTest(dog("d","Female"),locus,["N","N"]);
+ const animals=[s,d];let reads=0,prior="s";
+ for(let i=0;i<1500;i++){
+  const parent=prior,id="g"+i;
+  const a=dog(id,"Male",{get sireId(){reads++;return parent;},damId:"d"});
+  animals.push(a);prior=id;
+ }
+ const result=G.reconcile({animals:animals.reverse()});
+ assert.deepEqual(result.state.animals[0].genetics.loci[locus].alleles,["N","N"]);
+ assert.equal(result.changed,1500);
+ assert.ok(reads<1500*12,"ancestry access must remain linear, reads="+reads);
+ assert.equal(G.reconcile(result.state).changed,0);
+});
+test("duplicate animal IDs retract only automatically derived dog records",()=>{
+ const [s,d]=parents(),p=dog("p","Female",{sireId:"s",damId:"d"});
+ const first=G.reconcile({animals:[s,d,p]}).state;
+ const auto=first.animals[2],dup={...auto,name:"Duplicate",genetics:{loci:{...auto.genetics.loci,other:{source:"breeder",alleles:["x","x"]}}}};
+ const result=G.reconcile({animals:[...first.animals,dup]});
+ assert.equal(result.changed,2);
+ assert.equal(result.state.animals[2].genetics.loci[locus],undefined);
+ assert.equal(result.state.animals[3].genetics.loci[locus],undefined);
+ assert.deepEqual(result.state.animals[3].genetics.loci.other,dup.genetics.loci.other);
+ assert.equal(G.reconcile(result.state).changed,0);
+});
+test("a cycle through a noneligible upstream record blocks descendant inference",()=>{
+ const [s,d]=parents(),p=dog("p","Female",{sireId:"s",damId:"d"});
+ s.sireId="foreign";const foreign={id:"foreign",species:"Cat",sireId:"s"};
+ assert.equal(G.reconcile({animals:[s,d,p,foreign]}).changed,0);
+});
+test("unsupported sparse alleles are rejected",()=>{const [s]=parents();assert.equal(G.editEvidence(dog("x","Male"),locus,{alleles:new Array(2),evidenceRef:"report"}).ok,false);assert.deepEqual(G.cross("__proto__",["N","N"],["N","N"]),[]);});
