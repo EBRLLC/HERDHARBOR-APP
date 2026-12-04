@@ -206,3 +206,12 @@ test("unresolved multiple-sire status remains unverified even with a single stal
   const animals = [rabbit("s"),rabbit("a",{sireId:"s",paternityStatus:"unresolved-multiple-sires",potentialSireIds:["s"]}),rabbit("b",{sireId:"s"})];
   expectPair(calc(animals,"a","b"),null,null);
 });
+
+test("dog-specific pending or conflicting paternity cannot contribute to recorded COI",()=>{
+ const animals=[{id:"s",species:"Dog",sex:"Male"},{id:"d",species:"Dog",sex:"Female"},{id:"p",species:"Dog",sireId:"s",damId:"d",sourceBirthId:"w",canineParentage:{damId:"d",sireRef:{type:"owned_dog",id:"s"},status:"pending_or_multiple_potential_sires"}}];
+ assert.equal(calc(animals,"s","p").projectedOffspringPedigreeCoi,null);
+ animals[2].canineParentage.status="breeder_recorded_from_all_mating_events";
+ assert.equal(calc(animals,"s","p").projectedOffspringPedigreeCoi,.25);
+ animals[2].canineParentage.sireRef.id="other";
+ assert.equal(calc(animals,"s","p").projectedOffspringPedigreeCoi,null);
+});

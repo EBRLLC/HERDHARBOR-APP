@@ -115,7 +115,16 @@
     return "";
   }
 
-  function uncertainSire(animal) {
+  function uncertainSire(animal, sire) {
+    if (speciesKey(animal) === "dog" && animal?.canineParentage) {
+      const evidence = animal.canineParentage, ref = evidence.sireRef;
+      if (!["breeder_recorded_from_all_mating_events","breeder_confirmed"].includes(clean(evidence.status)) ||
+          clean(evidence.damId) !== clean(animal.damId) ||
+          (evidence.status === "breeder_confirmed" && !clean(evidence.evidenceNote))) return true;
+      if (ref?.type === "owned_dog") { if (clean(ref.id) !== clean(animal.sireId)) return true; }
+      else if (ref?.type === "external_stud") { if (!clean(ref.id) || (sire && clean(ref.id) !== clean(sire.externalStudId))) return true; }
+      else return true;
+    } else if (speciesKey(animal) === "dog" && clean(animal?.sourceBirthId)) return true;
     const status = clean(animal?.paternityStatus).toLowerCase();
     if (["unknown", "unresolved", "unresolved-multiple-sires", "recorded-unverified", "disputed"].includes(status)) return true;
     const candidates = [...new Set((Array.isArray(animal?.potentialSireIds) ? animal.potentialSireIds : []).map(clean).filter(Boolean))];
@@ -217,7 +226,7 @@
         const conflict = parsed.kind === "id" && current.animal && clean(current.animal.sireId) === parsed.id &&
           clean(current.animal.damId) === parsed.id && !overridePresent ? "same-parent" :
           parsed.kind === "id" && duplicateIds.includes(parsed.id) ? "ambiguous-parent" :
-          relation.key === "sire" && current.animal && uncertainSire(current.animal) && parsed.kind === "id" ? "uncertain-sire" :
+          relation.key === "sire" && current.animal && uncertainSire(current.animal, resolved) && parsed.kind === "id" ? "uncertain-sire" :
           resolved ? (speciesKey(subject) && ((options.requireSpecies && !speciesKey(resolved)) ||
             (speciesKey(resolved) && speciesKey(subject) !== speciesKey(resolved))) ? "cross-species-parent" :
             parentIssue(current.animal || subject, resolved, relation) ||
@@ -522,7 +531,7 @@
     const validParent = (animal, relation) => {
       const parsed = parseReference(animal?.[relation.field]);
       if (parsed.kind !== "id" || !index.has(parsed.id)) return "";
-      if (relation.key === "sire" && uncertainSire(animal)) return "";
+      if (relation.key === "sire" && uncertainSire(animal, index.get(parsed.id))) return "";
       if (clean(animal.sireId) && clean(animal.sireId) === clean(animal.damId)) return "";
       return parentIssue(animal, index.get(parsed.id), relation) ? "" : parsed.id;
     };

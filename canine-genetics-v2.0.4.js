@@ -139,7 +139,11 @@ function openForAnimal(id){
   if(!partner||candidateSnapshots.get(key)!==JSON.stringify(partner)||initial.animals.filter(a=>clean(a.id)===key).length!==1){result.textContent="Choose a current eligible partner.";return;}
   const analysis=predict(target,partner);
   if(!analysis.valid){result.textContent=analysis.reason;return;}
-  result.innerHTML=analysis.loci.map(r=>'<p><strong>'+esc(LOCI[r.id].label)+'</strong>: '+(r.outcomes.length?r.outcomes.map(x=>esc(x.alleles.join("/")+(x.probability==null?" (possible)":" "+(x.probability*100)+"%"))).join(" · "):"Unavailable — record both parental genotypes.")+(r.review?' <strong>Health-risk review required.</strong>':'')+'</p>').join("")+'<p>'+esc(analysis.merleNotice)+'</p>';
+  const pedigree=root.HerdHarborPedigreeEngine?.pedigreeRelationshipAnalysis?.({animals:initial.animals,animalAId:target.id,animalBId:partner.id,generations:5});
+  const coi=pedigree?.projectedOffspringPedigreeCoi;
+  const coverage=pedigree?.pedigreeCompleteness;
+  const pedigreeText=typeof coi==="number"&&Number.isFinite(coi)?"Projected recorded-pedigree COI: "+(coi*100).toFixed(2)+"%. Coverage: "+(100*coverage.animalA.coverage).toFixed(0)+"% / "+(100*coverage.animalB.coverage).toFixed(0)+"%. Unknown ancestry may underestimate relatedness. Not genomic COI.":"Recorded-pedigree COI unavailable; review ancestry.";
+  result.innerHTML='<p>'+esc(pedigreeText)+'</p>'+analysis.loci.map(r=>'<p><strong>'+esc(LOCI[r.id].label)+'</strong>: '+(r.outcomes.length?r.outcomes.map(x=>esc(x.alleles.join("/")+(x.probability==null?" (possible)":" "+(x.probability*100)+"%"))).join(" · "):"Unavailable — record both parental genotypes.")+(r.review?' <strong>Health-risk review required.</strong>':'')+'</p>').join("")+'<p>'+esc(analysis.merleNotice)+'</p>';
  };
  dialog.querySelector("[data-save]").onclick=()=>{
   const live=current();if(!live){error.textContent="Account or record changed; reopen genetics before saving.";return;}
