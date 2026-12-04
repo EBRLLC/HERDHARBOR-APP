@@ -20,7 +20,9 @@
     const genetics = animal?.genetics || {};
     const loci = { ...(genetics.loci || {}) };
     for (const locus of Object.keys(loci)) if (auto(loci[locus])) delete loci[locus];
-    return { ...animal, genetics: { ...genetics, loci } };
+    const evidence = Array.isArray(genetics.evidence) ? genetics.evidence.filter(row => !auto(row)) : [];
+    const conflicts = Array.isArray(genetics.conflicts) ? genetics.conflicts.filter(row => !auto(row)) : [];
+    return { ...animal, genetics: { ...genetics, loci, evidence, conflicts } };
   };
   const unique = pairs => [...new Map((pairs || []).map(p => [key(p), p])).values()];
   const has = (p, allele) => p.includes(allele);
@@ -105,8 +107,35 @@
       optionsCache.set(cacheKey, pairs);
       return pairs;
     };
+    // Rebuild domains from recorded evidence on every reconciliation. A
+    // parent's newly derived possibilities can constrain its descendants in
+    // this pass; no saved automatic result is used as its own evidence.
+    const pending = new Map(safeRabbits.map(animal => [id(animal.id), trustedFamilies.has(id(animal.id)) ? 2 : 0]));
+    const queue = safeRabbits.filter(animal => pending.get(id(animal.id)) === 0);
+    const ordered = [];
+    for (let cursor = 0; cursor < queue.length; cursor++) {
+      const animal = queue[cursor];
+      ordered.push(animal);
+      for (const child of childrenByParent.get(id(animal.id)) || []) {
+        const childId = id(child.id), remaining = pending.get(childId) - 1;
+        pending.set(childId, remaining);
+        if (remaining === 0) queue.push(child);
+      }
+    }
+    // safeFamily excludes cycles. Defensively disable any remaining families
+    // rather than relying on an incomplete or order-dependent traversal.
+    if (ordered.length !== safeRabbits.length) {
+      for (const animal of safeRabbits) if (pending.get(id(animal.id)) > 0) {
+        trustedFamilies.delete(id(animal.id));
+        ordered.push(animal);
+      }
+    }
+    const derived = new Map();
+    const blocked = new Set();
+    const domainKey = (animal,locus) => JSON.stringify([id(animal?.id),locus]);
+    const domain = (animal,locus) => animal ? (derived.get(domainKey(animal,locus)) || options(animal,locus)) : [];
     let changed = 0, conflicts = 0;
-    for (const animal of safeRabbits) {
+    for (const animal of ordered) {
       const parents = [byId.get(id(animal.sireId)), byId.get(id(animal.damId))]
         .filter(p => p && id(p.id) !== id(animal.id));
       const children = childrenByParent.get(id(animal.id)) || [];
@@ -133,11 +162,15 @@
         const sire = byId.get(id(animal.sireId));
         const dam = byId.get(id(animal.damId));
         const validParents = trustedFamilies.has(id(animal.id));
-        const safeSire = validParents ? sire : null;
-        const safeDam = validParents ? dam : null;
-        const sireOptions = options(safeSire, locus), damOptions = options(safeDam, locus);
+        const upstreamConflict = validParents && (blocked.has(domainKey(sire,locus)) || blocked.has(domainKey(dam,locus)));
+        const safeSire = validParents && !upstreamConflict ? sire : null;
+        const safeDam = validParents && !upstreamConflict ? dam : null;
+        const sireOptions = domain(safeSire, locus), damOptions = domain(safeDam, locus);
         const crossWeight = new Map();
-        const exactParents = safeSire && safeDam && sireOptions.length === 1 && damOptions.length === 1;
+        // Conditional cross weights are only published from independently
+        // recorded/observed singleton parents, not inferred ancestor domains.
+        const exactParents = safeSire && safeDam && sireOptions.length === 1 && damOptions.length === 1 &&
+          options(safeSire,locus).length === 1 && options(safeDam,locus).length === 1;
         if (safeSire && safeDam && sireOptions.length && damOptions.length) {
           for (const a of sireOptions) for (const b of damOptions) {
             const cross = engine.crossLocus(locus, a, b);
@@ -154,7 +187,8 @@
           // Both parents having entirely unknown alleles is NOT family evidence.
           const informative = unrestrictedPairs > 0
             ? (sireOptions.length < unrestrictedPairs || damOptions.length < unrestrictedPairs)
-            : (sireOptions.length === 1 || damOptions.length === 1);
+            : (sireOptions.length === 1 || damOptions.length === 1 ||
+              sireOptions.length < options(safeSire,locus).length || damOptions.length < options(safeDam,locus).length);
           if (crossWeight.size && informative) {
             candidates = candidates.filter(p => crossWeight.has(key(p)));
             constrained = true;
@@ -177,7 +211,10 @@
           constrained = true;
           notes.push("homozygous offspring " + id(child.id));
         }
-        if (constrained && baseOptions.length && !candidates.length) {
+        const localConflict = constrained && baseOptions.length && !candidates.length;
+        if (localConflict || upstreamConflict) blocked.add(domainKey(animal,locus));
+        derived.set(domainKey(animal,locus), candidates);
+        if (localConflict) {
           familyConflicts.push({
             source: SOURCE, locus, resolution: "review-required",
             animalId: id(animal.id), sireId: id(animal.sireId), damId: id(animal.damId),
@@ -207,11 +244,14 @@
         // A recorded parent cross also provides useful *possible* genotype
         // evidence even when it cannot identify one genotype for the kit.
         // Store this separately from exact locus alleles so unknowns stay unknown.
+        // If recorded phenotype/offspring evidence filters the cross, the
+        // remaining pre-observation weights are not individual probabilities.
+        const completeCross = exactParents && candidates.length === crossWeight.size &&
+          candidates.every(p => crossWeight.has(key(p)));
         const possibleRows = constrained && candidates.length && !manual
           ? candidates.map(p => ({
               alleles: p.slice(),
-              probability: exactParents && crossWeight.has(key(p))
-                ? crossWeight.get(key(p)) : null
+              probability: completeCross ? crossWeight.get(key(p)) : null
             })) : [];
         if (next || possibleRows.length) familyEvidence.push({
           id: SOURCE + ":" + id(animal.id) + ":" + locus,

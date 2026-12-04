@@ -138,3 +138,41 @@ test("whitespace-equivalent parent identifiers are ambiguous, not first or last 
  Inheritance.reconcile(state,engine);
  assert.equal(locus(state.animals[3]),undefined);
 });
+
+test("rabbit ancestry propagates through multiple generations in one pass independent of array order",()=>{
+ const sire=rabbit("s",["B","B"]),dam=rabbit("d",["b","b"]),mate=rabbit("m",["b","b"]);
+ const child=rabbit("child",null,{sireId:"s",damId:"d"});
+ const grand=rabbit("grand",null,{sireId:"child",damId:"m"});
+ const great=rabbit("great",null,{sireId:"grand",damId:"m"});
+ const state={animals:[great,grand,child,mate,dam,sire]};
+ Inheritance.reconcile(state,engine);
+ assert.deepEqual(locus(child).alleles,["B","b"]);
+ const rows=grand.genetics.evidence.find(e=>e.locus==="B").possibleGenotypes;
+ assert.deepEqual(rows.map(r=>r.alleles),[["B","b"],["b","b"]]);
+ assert.ok(rows.every(r=>r.probability===null));
+ assert.ok(great.genetics.evidence.some(e=>e.locus==="B"));
+ assert.equal(Inheritance.reconcile(state,engine).changed,0);
+ child.sireId="";
+ Inheritance.reconcile(state,engine);
+ assert.equal(locus(child),undefined);
+ assert.deepEqual(locus(grand).alleles,["b","_"]);
+ // The independently recorded mate still supplies b, but the old
+ // grandparent constraint must no longer be counted as source evidence.
+ assert.ok(!grand.genetics.evidence.some(e=>e.possibleGenotypes?.some(r=>r.probability!==null)));
+ assert.equal(Inheritance.reconcile(state,engine).changed,0);
+});
+test("stale inferred domains cannot sustain themselves after founder evidence is removed",()=>{
+ const s=rabbit("s",["B","B"]),d=rabbit("d",["b","b"]),a=rabbit("a",null,{sireId:"s",damId:"d"});
+ const b=rabbit("b",null,{sireId:"s",damId:"d"}),c=rabbit("c",null,{sireId:"a",damId:"b"});
+ const state={animals:[c,b,a,s,d]};
+ Inheritance.reconcile(state,engine);
+ assert.deepEqual(locus(a).alleles,["B","b"]);
+ assert.ok(c.genetics.evidence.some(e=>e.locus==="B"));
+ s.genetics.loci={};d.genetics.loci={};
+ Inheritance.reconcile(state,engine);
+ for(const animal of [a,b,c]) {
+  assert.equal(locus(animal),undefined);
+  assert.equal((animal.genetics.evidence||[]).filter(e=>e.source==="family-inferred").length,0);
+ }
+ assert.equal(Inheritance.reconcile(state,engine).changed,0);
+});
