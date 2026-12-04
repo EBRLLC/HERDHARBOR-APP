@@ -2032,7 +2032,7 @@
         if(window.HerdHarborApp.commitState(candidate,"Pedigree draft saved.")!==true)throw new Error("Draft storage failed.");
         stored=false;
         if(storedDraft?.id)await deletePedigreeAttachment(storedDraft.id).catch(error=>console.warn("Old draft attachment cleanup failed.",error));
-        closeModal();navigate("pedigrees");
+        if(accountEpoch===openedEpoch&&session()===openedAccount&&form.isConnected){closeModal();navigate("pedigrees");}
       }catch(error){
         if(stored)await deletePedigreeAttachment(draft.id).catch(cleanup=>console.warn("Uncommitted draft attachment cleanup failed.",cleanup));
         toast(error.message||"The pedigree draft could not be saved.","error");
@@ -2374,6 +2374,7 @@
 
     try {
       if(!current())throw new Error("Account or records changed. Reopen the pedigree builder.");
+      if(sourceDocument?.attachmentStored&&!sourceDocument.dataUrl)throw new Error("The stored draft attachment is missing. Recover it before completing the pedigree.");
       // Copy only the affected collections and animal records. Attachment
       // contents and unrelated farm records are not cloned or modified.
       const animals=(original.animals||[]).map(animal=>({...animal}));
@@ -2435,7 +2436,7 @@
       const candidate={...original,animals,pedigrees:[...(original.pedigrees||[]),{
         id:pedigreeId,subjectAnimalId:target.id,ancestorIds,sourceNotes:String(fd.get("sourceNotes")||"").trim(),
         notes:String(fd.get("notes")||"").trim(),fileName:sourceDocument?.fileName||"Manual pedigree",
-        mimeType:sourceDocument?.mimeType||"",fileSize:sourceDocument?.size||0,sourceDataUrl:"",
+        mimeType:sourceDocument?.mimeType||"",fileSize:sourceDocument?.size||0,sourceDataUrl: "",
         attachmentStored: Boolean(sourceDocument?.dataUrl),
         importedAt:now,mode:"guided-manual-review",builderVersion:"0.2.1"
       }],pedigreeDrafts:(original.pedigreeDrafts||[]).filter(item=>item.id!==draftId),
@@ -2457,8 +2458,7 @@
       toast(error.message||"The pedigree could not be saved.","error");
       return false;
     }
-    closeModal();
-    navigate("pedigrees");
+    if(accountEpoch===epoch&&session()===account){closeModal();navigate("pedigrees");}
     return true;
   }
 

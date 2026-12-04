@@ -26,3 +26,5 @@ test("cross-species manual link never writes an attachment or state",async()=>{c
 test("manual pedigree failure cleans new attachment without rewriting state",async()=>{const f=fixture({fail:true});assert.equal(await f.run(valid,{dataUrl:"photo"}),false);assert.equal(f.get(),f.initial);assert.equal(f.stats().writes,1);assert.equal(f.stats().deleted.length,1);});
 test("account transition during attachment write never restores the previous account",async()=>{const f=fixture({switch:true});assert.equal(await f.run(valid,{dataUrl:"photo"}),false);assert.equal(f.get().animals.length,0);assert.equal(f.stats().writes,0);assert.equal(f.stats().deleted.length,1);});
 test("manual pedigree cannot silently replace existing ancestry",async()=>{const f=fixture();f.initial.animals[0].sireId="old";assert.equal(await f.run(valid),false);assert.equal(f.get().animals[0].sireId,"old");assert.equal(f.stats().writes,0);});
+
+test("missing source attachment cannot silently complete an imported draft",async()=>{const f=fixture();assert.equal(await f.run(valid,{attachmentStored:true,dataUrl:""}),false);assert.equal(f.get(),f.initial);assert.equal(f.stats().writes,0);});
