@@ -11,7 +11,7 @@
   const own = (o, k) => Object.prototype.hasOwnProperty.call(o || {}, k);
   const id = value => String(value == null ? "" : value).trim();
   const isRabbit = a => /^(rabbit|rabbits)$/i.test(String(a?.species || "").trim());
-  const valid = p => Array.isArray(p) && p.length === 2 && p.every(a => a && a !== UNKNOWN);
+  const valid = p => Array.isArray(p) && p.length === 2 && p[0] && p[1] && p[0] !== UNKNOWN && p[1] !== UNKNOWN;
   const key = p => Array.isArray(p) ? p.join("\u0000") : "";
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   const alleleList = pair => pair.filter(a => a !== UNKNOWN);
@@ -36,29 +36,29 @@
       ? child.potentialSireIds.filter(Boolean).map(id) : [];
     return !choices.length || (choices.length === 1 && choices[0] === id(child.sireId));
   };
-  const safeFamily = (child, sire, dam, byId) => {
+  // Index every recorded edge once. A cycle and all downstream records
+  // are excluded from evidence, without recursion or arbitrary depth limits.
+  function ancestryOrder(byId) {
+    const degree=new Map(), children=new Map();
+    for(const [key,a] of byId){
+      const parents=[...new Set([id(a.sireId),id(a.damId)].filter(p=>byId.has(p)))];
+      degree.set(key,parents.length);
+      for(const p of parents){if(!children.has(p))children.set(p,[]);children.get(p).push(key);}
+    }
+    const ordered=[...degree].filter(([,n])=>n===0).map(([key])=>key);
+    for(let i=0;i<ordered.length;i++)for(const child of children.get(ordered[i])||[]){
+      const left=degree.get(child)-1;degree.set(child,left);if(left===0)ordered.push(child);
+    }
+    return {ordered,safe:new Set(ordered)};
+  }
+  const safeFamily = (child, sire, dam, safe) => {
     if (!child || !sire || !dam || !parentageAllowed(child)) return false;
     if (sire === dam || child === sire || child === dam) return false;
     if (sire.sex && !/^(male|buck)$/i.test(String(sire.sex).trim())) return false;
     if (dam.sex && !/^(female|doe)$/i.test(String(dam.sex).trim())) return false;
     const owners = [child, sire, dam].map(ownerKey);
     if (owners.some(Boolean) && (!owners.every(Boolean) || !owners.every(o => o === owners[0]))) return false;
-    // Ancestry loops cannot be treated as independent Mendelian evidence.
-    const active = new Set([id(child.id)]), visited = new Set();
-    const pending = [{ key: id(child.sireId), exit: false }, { key: id(child.damId), exit: false }];
-    while (pending.length) {
-      const { key: next, exit } = pending.pop();
-      if (!next) continue;
-      if (exit) { active.delete(next); visited.add(next); continue; }
-      if (active.has(next)) return false;
-      if (visited.has(next)) continue;
-      const parent = byId.get(next);
-      if (!parent) continue;
-      if (active.size + visited.size > 256) return false;
-      active.add(next);
-      pending.push({ key: next, exit: true }, { key: id(parent.sireId), exit: false }, { key: id(parent.damId), exit: false });
-    }
-    return true;
+    return safe.has(id(child.id));
   };
 
   function reconcile(state, engine) {
@@ -77,10 +77,11 @@
     const uniqueId = animalId => !!animalId && counts.get(animalId) === 1;
     const safeRabbits = rabbits.filter(a => uniqueId(id(a.id)));
     const byId = new Map(safeRabbits.map(a => [id(a.id), a]));
+    const graph = ancestryOrder(new Map(state.animals.filter(a=>uniqueId(id(a?.id))).map(a=>[id(a.id),a])));
     const childrenByParent = new Map();
     const trustedFamilies = new Set();
     for (const child of safeRabbits) {
-      if (!safeFamily(child, byId.get(id(child.sireId)), byId.get(id(child.damId)), byId)) continue;
+      if (!safeFamily(child, byId.get(id(child.sireId)), byId.get(id(child.damId)), graph.safe)) continue;
       trustedFamilies.add(id(child.id));
       for (const parentId of new Set([id(child.sireId), id(child.damId)])) {
         if (!uniqueId(parentId) || parentId === id(child.id) || !byId.has(parentId)) continue;
@@ -135,6 +136,17 @@
     const domainKey = (animal,locus) => JSON.stringify([id(animal?.id),locus]);
     const domain = (animal,locus) => animal ? (derived.get(domainKey(animal,locus)) || options(animal,locus)) : [];
     let changed = 0, conflicts = 0;
+    for(const animal of rabbits){
+      if(uniqueId(id(animal.id)))continue;
+      const previous=animal.genetics;
+      if(!previous)continue;
+      const loci=Object.fromEntries(Object.entries(previous.loci||{}).filter(([,v])=>!auto(v)));
+      const evidence=Array.isArray(previous.evidence)?previous.evidence.filter(v=>!auto(v)):previous.evidence;
+      const issues=Array.isArray(previous.conflicts)?previous.conflicts.filter(v=>!auto(v)):previous.conflicts;
+      if(!same(loci,previous.loci||{})||!same(evidence,previous.evidence)||!same(issues,previous.conflicts)){
+        animal.genetics={...previous,loci,...(Array.isArray(evidence)?{evidence}:{}),...(Array.isArray(issues)?{conflicts:issues}:{})};changed++;
+      }
+    }
     for (const animal of ordered) {
       const parents = [byId.get(id(animal.sireId)), byId.get(id(animal.damId))]
         .filter(p => p && id(p.id) !== id(animal.id));

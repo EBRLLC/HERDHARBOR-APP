@@ -446,3 +446,12 @@ test("canonical save and loaded state reconcile cavy inheritance without touchin
  assert.match(source,/nextState = prepareCavyInheritance\(nextState\)/);
  assert.match(source,/validateMutation\?\.\(state,next\)/);
 });
+
+test("cavy ancestry supports 400 generations and retracts duplicate inferred evidence",()=>{
+ const sire={...cavy("s","",["rn","rn"]),sex:"Male"},dam={...cavy("d","",["rn","rn"]),sex:"Female"},animals=[sire,dam];let previous="s";
+ for(let i=0;i<400;i++){const a={id:"c"+i,species:"Cavy",sex:"Male",sireId:previous,damId:"d"};animals.push(a);previous=a.id;}
+ const result=genetics.reconcile({animals:animals.reverse()});assert.deepEqual(result.state.animals[0].genetics.loci.roan.alleles,["rn","rn"]);
+ assert.equal(genetics.reconcile(result.state).changed,0);
+ const duplicate={...result.state.animals[0],name:"duplicate"};
+ const next=genetics.reconcile({animals:[...result.state.animals,duplicate]});assert.equal(next.state.animals[0].genetics.loci.roan,undefined);assert.equal(next.state.animals.at(-1).genetics.loci.roan,undefined);
+});

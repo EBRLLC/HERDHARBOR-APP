@@ -190,3 +190,12 @@ test("canonical rabbit cache invalidates when another species introduces an ambi
  assert.equal(locus(corrected.animals[2]),undefined);
  assert.deepEqual(locus(inferred.animals[2]).alleles,["B","b"]);
 });
+
+test("rabbit ancestry supports 400 recorded generations and retracts duplicate automatic records",()=>{
+ const sire=rabbit("s",["B","B"]),dam=rabbit("d",["B","B"]),animals=[sire,dam];let previous="s";
+ for(let i=0;i<400;i++){const a=rabbit("r"+i,null,{sireId:previous,damId:"d"});animals.push(a);previous=a.id;}
+ const state={animals:animals.reverse()};Inheritance.reconcile(state,engine);
+ assert.deepEqual(locus(state.animals[0]).alleles,["B","B"]);
+ const duplicate=structuredClone(state.animals[0]);state.animals.push(duplicate);
+ Inheritance.reconcile(state,engine);assert.equal(locus(duplicate),undefined);assert.equal(locus(state.animals[0]),undefined);assert.equal(locus(sire).source,"dna");
+});
