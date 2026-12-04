@@ -127,7 +127,12 @@
     } else if (speciesKey(animal) === "dog" && clean(animal?.sourceBirthId)) return true;
     const status = clean(animal?.paternityStatus).toLowerCase();
     if (["unknown", "unresolved", "unresolved-multiple-sires", "recorded-unverified", "disputed"].includes(status)) return true;
+    const species = speciesKey(animal);
+    const attribution = ["breeder-attributed","dna-confirmed"].includes(status) &&
+      !!clean(animal?.paternityEvidence?.reference || animal?.parentageEvidenceRef);
+    if (species === "cat" && clean(animal?.sourceBirthId) && !attribution) return true;
     const candidates = [...new Set((Array.isArray(animal?.potentialSireIds) ? animal.potentialSireIds : []).map(clean).filter(Boolean))];
+    if (species === "cat" && candidates.length > 1 && !attribution) return true;
     // An explicitly attributed sire may coexist with other recorded candidates.
     return candidates.length > 0 && (!candidates.includes(clean(animal?.sireId)) ||
       (candidates.length > 1 && !["breeder-attributed", "dna-confirmed", "confirmed", "verified"].includes(status)));

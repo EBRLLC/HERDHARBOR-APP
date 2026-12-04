@@ -123,3 +123,12 @@ test('Cat breeder placement cannot reopen a completed canonical sale',()=>{
  assert.equal(kittens.catteryStatus(state,'kit','Retained').valid,false);
  assert.equal(JSON.stringify(state),before,'refused edit must not mutate canonical state');
 });
+
+test("legacy kitten account identifiers must match and are inherited",()=>{
+ const state=base();state.animals[0].userId="farm-a";
+ state.animals.push({id:"tom1",species:"Cat",sex:"Male",accountId:"farm-b"});
+ const create=()=>kittens.createKittens(state,"l1",[{id:"kit",name:"Kitten",confirmedSireId:"tom1",parentageEvidenceRef:"record"}]);
+ assert.equal(create().valid,false);
+ state.animals[1].accountId="farm-a";
+ const result=create();assert.equal(result.valid,true);assert.equal(result.created[0].ownerId,"farm-a");
+});

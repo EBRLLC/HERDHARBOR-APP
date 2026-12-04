@@ -61,7 +61,7 @@ assert.deepEqual(missing, [], "required startup assets are missing");
 for (const file of [
   "index.html", "herdharbor-cloud.js", "herdharbor-app-runtime.js",
   "animal-profile-runtime-v1.8.3.js", "health-runtime-v1.8.3.js",
-  "task-runtime-v1.8.3.js", "canine-lineage-v2.0.1.js"
+  "task-runtime-v1.8.3.js", "canine-lineage-v2.0.1.js", "variant-inheritance-v2.0.4.js", "canine-genetics-v2.0.4.js", "feline-genetics-v2.0.4.js"
 ]) {
   assert.ok(required.has(file), "missing mandatory operational component: " + file);
 }
@@ -69,7 +69,7 @@ for (const file of [
 const index = await read("index.html");
 for (const file of [
   "herdharbor-cloud.js", "herdharbor-app-runtime.js", "health-runtime-v1.8.3.js",
-  "task-runtime-v1.8.3.js", "canine-lineage-v2.0.1.js"
+  "task-runtime-v1.8.3.js", "canine-lineage-v2.0.1.js", "variant-inheritance-v2.0.4.js", "canine-genetics-v2.0.4.js", "feline-genetics-v2.0.4.js"
 ]) {
   assert.ok(index.includes(file + "?rev=" + manifest.assets[file]), "HTML/manifest disagree: " + file);
 }

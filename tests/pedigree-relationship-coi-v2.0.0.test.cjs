@@ -215,3 +215,12 @@ test("dog-specific pending or conflicting paternity cannot contribute to recorde
  animals[2].canineParentage.sireRef.id="other";
  assert.equal(calc(animals,"s","p").projectedOffspringPedigreeCoi,null);
 });
+
+test("feline birth-linked sire requires referenced attribution before contributing to COI",()=>{
+ const animals=[{id:"s",species:"Cat",sex:"Male"},{id:"d",species:"Cat",sex:"Female"},{id:"p",species:"Cat",sireId:"s",damId:"d",sourceBirthId:"l",paternityStatus:"breeder-attributed",potentialSireIds:["s","other"]}];
+ assert.equal(calc(animals,"s","p").projectedOffspringPedigreeCoi,null);
+ animals[2].paternityEvidence={reference:"mating record"};
+ assert.equal(calc(animals,"s","p").projectedOffspringPedigreeCoi,.25);
+ animals[2].potentialSireIds=["other"];
+ assert.equal(calc(animals,"s","p").projectedOffspringPedigreeCoi,null);
+});
