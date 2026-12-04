@@ -481,8 +481,11 @@
         const transaction = db.transaction(ATTACHMENT_STORE, mode);
         const store = transaction.objectStore(ATTACHMENT_STORE);
         const request = action(store);
-        request.onsuccess = () => resolve(request.result);
+        // Request success is not durability. A later transaction abort
+        // must reject instead of allowing canonical data to drop the source.
         request.onerror = () => reject(request.error || new Error("Attachment storage failed."));
+        transaction.oncomplete = () => resolve(request.result);
+        transaction.onerror = () => reject(transaction.error || new Error("Attachment storage failed."));
         transaction.onabort = () => reject(transaction.error || new Error("Attachment storage was interrupted."));
       });
     } finally {
@@ -498,36 +501,50 @@
     attachmentRequest("readwrite", (store) => store.delete(id));
 
   async function migratePedigreeAttachments() {
+    const original=state, epoch=accountEpoch, raw=lastSavedRaw;
+    const current=()=>state===original&&accountEpoch===epoch&&lastSavedRaw===raw&&canonicalStateStore?.getRaw?.()===raw;
     const pending = [];
-    state.pedigrees.forEach((record) => {
-      if (!record.sourceDataUrl) return;
-      pending.push({ id: record.id, record, document: {
-        dataUrl: record.sourceDataUrl,
-        fileName: record.fileName || "Pedigree source",
-        mimeType: record.mimeType || "",
-        size: record.fileSize || 0
-      }});
-    });
-    state.pedigreeDrafts.forEach((draft) => {
-      if (!draft.sourceDocument?.dataUrl) return;
-      pending.push({ id: draft.id, record: draft, document: draft.sourceDocument, draft: true });
-    });
-    if (!pending.length) return;
-    try {
-      for (const item of pending) {
-        await putPedigreeAttachment(item.id, item.document);
-        if (item.draft) item.record.sourceDocument = { ...item.document, dataUrl: "", attachmentStored: true };
-        else {
-          item.record.sourceDataUrl = "";
-          item.record.attachmentStored = true;
-        }
-      }
-      saveState();
-      if (currentRoute === "pedigrees") renderPedigrees();
-      toast(`${pending.length} pedigree attachment${pending.length === 1 ? " was" : "s were"} moved to expanded device storage.`, "success");
-    } catch (error) {
-      console.error("Pedigree attachment migration was safely paused:", error);
+    const pedigrees=(original.pedigrees||[]).map(record=>({...record}));
+    const pedigreeDrafts=(original.pedigreeDrafts||[]).map(record=>({...record}));
+    for(const record of pedigrees){
+      if(!record.sourceDataUrl)continue;
+      pending.push({record,document:{dataUrl:record.sourceDataUrl,fileName:record.fileName||"Pedigree source",mimeType:record.mimeType||"",size:record.fileSize||0}});
     }
+    for(const record of pedigreeDrafts){
+      if(!record.sourceDocument?.dataUrl)continue;
+      pending.push({record,document:record.sourceDocument,draft:true});
+    }
+    if(!pending.length)return true;
+    try{
+      if(!current())throw new Error("Attachment migration state changed.");
+      const seen=new Set();
+      for(const item of pending){
+        const key=String(item.record.id||"").trim();
+        if(!key||seen.has(key))throw new Error("Ambiguous attachment identity. Inline source retained.");
+        seen.add(key);
+        // Do not overwrite an existing different document under a legacy ID.
+        const existing=await getPedigreeAttachment(key);
+        if(!current())throw new Error("Attachment migration state changed.");
+        if(existing?.dataUrl&&existing.dataUrl!==item.document.dataUrl)throw new Error("Conflicting stored attachment. Inline source retained.");
+        if(!existing?.dataUrl)await putPedigreeAttachment(key,item.document);
+        if(!current())throw new Error("Attachment migration state changed.");
+        if(item.draft)item.record.sourceDocument={...item.document,dataUrl:"",attachmentStored:true};
+        else{item.record.sourceDataUrl="";item.record.attachmentStored=true;}
+      }
+      if(!current())throw new Error("Attachment migration state changed.");
+      const candidate={...original,pedigrees,pedigreeDrafts};
+      if(window.HerdHarborApp.commitState(candidate)!==true)throw new Error("Attachment migration metadata could not be stored.");
+    }catch(error){
+      // Keep the original inline data and any successfully written copy.
+      // Never delete a legacy key that another saved snapshot may reference.
+      console.warn("Pedigree attachment migration was safely paused:",error);
+      return false;
+    }
+    if(accountEpoch===epoch){
+      if(currentRoute==="pedigrees")renderPedigrees();
+      toast(`${pending.length} pedigree attachment${pending.length===1?" was":"s were"} moved to expanded device storage.`,"success");
+    }
+    return true;
   }
 
   async function requestDurableDeviceStorage() {
