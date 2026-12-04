@@ -1122,6 +1122,9 @@
   }
 
   function showOnboarding() {
+    const email=$("#onboarding-form")?.elements?.email;
+    const verifiedEmail=window.HerdHarborCloud?.getSession?.()?.user?.email;
+    if(email&&verifiedEmail&&!email.value)email.value=verifiedEmail;
     $("#onboarding").classList.remove("hidden");
     $("#app-shell").classList.add("hidden");
   }
@@ -1161,16 +1164,18 @@
 
   function handleOnboarding(event) {
     event.preventDefault();
-    const data = new FormData(event.currentTarget);
-    state.profile = {
-      operationName: data.get("operationName").trim(),
-      ownerName: data.get("ownerName").trim(),
-      email: data.get("email").trim(),
-      createdAt: new Date().toISOString()
-    };
-    recordActivity("Created the HerdHarbor workspace.", "setup");
-    saveState();
+    if(state.profile||document.documentElement.classList.contains("hh-auth-locked"))return false;
+    const data=new FormData(event.currentTarget);
+    const operationName=String(data.get("operationName")||"").trim(),ownerName=String(data.get("ownerName")||"").trim();
+    const email=String(data.get("email")||"").trim();
+    if(!operationName||!ownerName||operationName.length>80||ownerName.length>80||!email){
+      toast("Enter your operation name, your name and a contact email.","error");return false;
+    }
+    const candidate={...state,profile:{operationName,ownerName,email,createdAt:new Date().toISOString()},
+      activity:[{id:uid("activity"),text:"Created the HerdHarbor workspace.",type:"setup",date:new Date().toISOString()},...(state.activity||[])].slice(0,30)};
+    if(window.HerdHarborApp.commitState(candidate,"Workspace created.")!==true)return false;
     showApp();
+    return true;
   }
 
   function navigate(route) {

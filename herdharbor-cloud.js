@@ -3174,7 +3174,7 @@
 
           <div id="hh-standard-auth">
             <h2 id="hh-auth-title">Sign in</h2>
-            <p class="hh-auth-intro">Sign in to load your protected HerdHarbor records.</p>
+            <p id="hh-auth-intro" class="hh-auth-intro">Sign in to load your protected HerdHarbor records.</p>
 
             <div class="hh-auth-tabs">
               <button id="hh-signin-tab" class="hh-auth-tab active" type="button">Sign in</button>
@@ -3188,26 +3188,30 @@
               </label>
               <label>
                 Password
-                <input id="hh-signin-password" type="password" autocomplete="current-password" minlength="8" required>
+                <input id="hh-signin-password" type="password" autocomplete="current-password" required>
               </label>
               <button class="hh-auth-button hh-auth-primary" type="submit">Sign in</button>
               <button id="hh-forgot-password" class="hh-auth-button hh-auth-link" type="button">Forgot password?</button>
+              <button id="hh-resend-confirmation" class="hh-auth-button hh-auth-link" type="button">Resend confirmation email</button>
             </form>
 
             <form id="hh-signup-form" class="hh-auth-form" hidden>
               <label>
                 Email
-                <input id="hh-signup-email" type="email" autocomplete="email" required>
+                <input id="hh-signup-email" type="email" autocomplete="email" autocapitalize="none" spellcheck="false" required>
               </label>
               <label>
                 Password
-                <input id="hh-signup-password" type="password" autocomplete="new-password" minlength="8" required>
+                <input id="hh-signup-password" type="password" autocomplete="new-password" minlength="8" aria-describedby="hh-signup-password-help" required>
+                <small id="hh-signup-password-help">Use at least 8 characters. Choose a unique password.</small>
               </label>
               <label>
                 Confirm password
                 <input id="hh-signup-confirm" type="password" autocomplete="new-password" minlength="8" required>
               </label>
+              <button id="hh-toggle-signup-password" class="hh-auth-button hh-auth-link" type="button" aria-pressed="false">Show passwords</button>
               <button class="hh-auth-button hh-auth-primary" type="submit">Create account</button>
+              <p class="hh-auth-intro">After confirming your email, name your operation and start adding animals.</p>
             </form>
           </div>
 
@@ -3265,6 +3269,10 @@
     root.querySelector("#hh-signin-tab").classList.toggle("active", isSignin);
     root.querySelector("#hh-signup-tab").classList.toggle("active", !isSignin);
     root.querySelector("#hh-auth-title").textContent = isSignin ? "Sign in" : "Create account";
+    const intro=root.querySelector("#hh-auth-intro");
+    if(intro)intro.textContent=isSignin?"Sign in to load your protected HerdHarbor records.":"Create your secure account, then set up your farm or breeding operation.";
+    root.querySelector("#hh-signin-tab").setAttribute("aria-pressed",String(isSignin));
+    root.querySelector("#hh-signup-tab").setAttribute("aria-pressed",String(!isSignin));
   }
 
   function showRecovery() {
@@ -3290,12 +3298,45 @@
   }
 
   function bindAuthEvents(root) {
+    let authActionBusy=false;
+    let resendAfter=0;
+    const emailValue=selector=>String(root.querySelector(selector)?.value||"").trim();
+    const validEmail=selector=>{const input=root.querySelector(selector);if(!emailValue(selector)||input.validity?.typeMismatch){authMessage("Enter a valid email address.","error");input.focus?.();return false;}return true;};
+    const beginAction=form=>{
+      if(authActionBusy)return false;
+      authActionBusy=true;setFormBusy(form,true);form.setAttribute?.("aria-busy","true");
+      for(const id of ["#hh-signin-tab","#hh-signup-tab"])root.querySelector(id).disabled=true;
+      return true;
+    };
+    const endAction=form=>{
+      authActionBusy=false;setFormBusy(form,false);form.removeAttribute?.("aria-busy");
+      for(const id of ["#hh-signin-tab","#hh-signup-tab"])root.querySelector(id).disabled=false;
+    };
+    const redirect=()=>`${window.location.origin}${window.location.pathname}`;
+    const messageIfSignedOut=(message,type)=>{if(!session?.user?.id)authMessage(message,type);};
+    const authError=(error,fallback)=>{
+      const code=String(error?.code||"");
+      if(code==="email_not_confirmed")return "Confirm your email before signing in. You can resend the confirmation below.";
+      if(code==="over_email_send_rate_limit"||code==="over_request_rate_limit"||error?.status===429)return "Too many requests. Wait a minute before trying again.";
+      if(code==="weak_password")return "Choose a stronger password that meets the account security requirements.";
+      if(code==="invalid_credentials")return "Email or password is incorrect. Try again or reset your password.";
+      if(code==="signup_disabled")return "Account creation is temporarily unavailable. Please contact HerdHarbor support.";
+      return fallback;
+    };
+    root.querySelector("#hh-toggle-signup-password").addEventListener("click",event=>{
+      const button=event.currentTarget,show=button.getAttribute("aria-pressed")!=="true";
+      for(const id of ["#hh-signup-password","#hh-signup-confirm"])root.querySelector(id).type=show?"text":"password";
+      button.setAttribute("aria-pressed",String(show));button.textContent=show?"Hide passwords":"Show passwords";
+    });
     root.querySelector("#hh-signin-tab").addEventListener("click", () => {
+      if(authActionBusy)return;
       authMessage();
       showAuth("signin");
     });
 
     root.querySelector("#hh-signup-tab").addEventListener("click", () => {
+      if(authActionBusy)return;
+      if(!emailValue("#hh-signup-email"))root.querySelector("#hh-signup-email").value=emailValue("#hh-signin-email");
       authMessage();
       showAuth("signup");
     });
@@ -3320,101 +3361,85 @@
 
     root.querySelector("#hh-signin-form").addEventListener("submit", async (event) => {
       event.preventDefault();
-      const form = event.currentTarget;
-      setFormBusy(form, true);
-      authMessage("Signing in…", "info");
-
-      const submittedEmail = root.querySelector("#hh-signin-email").value.trim();
-      const { error } = await client.auth.signInWithPassword({
-        email: submittedEmail,
-        password: root.querySelector("#hh-signin-password").value
-      });
-
-      if (error) authMessage(error.message, "error");
-      setFormBusy(form, false);
+      const form=event.currentTarget;
+      if(!validEmail("#hh-signin-email")||!beginAction(form))return;
+      authMessage("Signing in…","info");
+      try{
+        const {error}=await client.auth.signInWithPassword({email:emailValue("#hh-signin-email"),password:root.querySelector("#hh-signin-password").value});
+        if(error)messageIfSignedOut(authError(error,"Sign-in failed. Check your connection and credentials, then try again."),"error");
+        else root.querySelector("#hh-signin-password").value="";
+      }catch(error){messageIfSignedOut(authError(error,"Could not reach HerdHarbor. Check your connection and try again."),"error");}
+      finally{endAction(form);}
     });
 
     root.querySelector("#hh-signup-form").addEventListener("submit", async (event) => {
       event.preventDefault();
-      const form = event.currentTarget;
-      const password = root.querySelector("#hh-signup-password").value;
-      const confirmation = root.querySelector("#hh-signup-confirm").value;
-
-      if (password !== confirmation) {
-        authMessage("The passwords do not match.", "error");
-        return;
-      }
-
-      setFormBusy(form, true);
-      authMessage("Verifying secure cloud account setup…", "info");
-
-      // S20 fail-closed registration gate: if this client reaches a database
-      // without normalized-only provisioning installed, do not create a new
-      // legacy-authoritative account and falsely report signup success.
-      let normalizedSignupReady = false;
-      try {
-        const { data: ready, error: readinessError } = await client.rpc(
-          "herdharbor_normalized_signup_ready"
-        );
-        normalizedSignupReady = !readinessError && ready === true;
-      } catch (error) {
-        console.warn("HerdHarbor normalized signup preflight unavailable:", error?.code || error?.message || error);
-      }
-      if (!normalizedSignupReady) {
-        authMessage(
-          "Registration is temporarily unavailable while HerdHarbor verifies the new cloud save system. No account was created; try again after the update.",
-          "error"
-        );
-        setFormBusy(form, false);
-        return;
-      }
-
-      authMessage("Creating your account…", "info");
-      const { data, error } = await client.auth.signUp({
-        email: root.querySelector("#hh-signup-email").value.trim(),
-        password,
-        options: {
-          emailRedirectTo: `${window.location.origin}${window.location.pathname}`,
-          // The database rejects signups from older PWAs that cannot use the
-          // normalized-only record writer. This is not an access/role claim.
-          data: { hh_normalized_signup_client: "record-cas-v1" }
+      const form=event.currentTarget;
+      const email=emailValue("#hh-signup-email");
+      const password=root.querySelector("#hh-signup-password").value;
+      const confirmation=root.querySelector("#hh-signup-confirm").value;
+      if(!validEmail("#hh-signup-email"))return;
+      if(password.length<8){authMessage("Use at least 8 characters for your password.","error");return;}
+      if(password!==confirmation){authMessage("The passwords do not match.","error");return;}
+      if(!beginAction(form))return;
+      try{
+        authMessage("Verifying secure cloud account setup…","info");
+        // S20: do not create an account without normalized provisioning.
+        let normalizedSignupReady=false;
+        try{
+          const {data:ready,error:readinessError}=await client.rpc("herdharbor_normalized_signup_ready");
+          normalizedSignupReady=!readinessError&&ready===true;
+        }catch(error){console.warn("HerdHarbor normalized signup preflight unavailable:",error?.code||"unavailable");}
+        if (!normalizedSignupReady) {
+          messageIfSignedOut("Registration is temporarily unavailable while HerdHarbor verifies secure cloud setup. No account was created. Please try again later.","error");
+          return;
         }
-      });
-
-      if (error) {
-        authMessage(error.message, "error");
-      } else if (data.session) {
-        authMessage("Account created and signed in.", "success");
-      } else {
-        authMessage(
-          "Account created. Open the confirmation email, then return here to sign in.",
-          "success"
-        );
-      }
-
-      setFormBusy(form, false);
+        if(session?.user?.id)return;
+        authMessage("Creating your account…","info");
+        const {data,error}=await client.auth.signUp({
+          email,password,options:{
+            emailRedirectTo: redirect(),
+            // Compatibility assertion only; never an authorization claim.
+            data: { hh_normalized_signup_client: "record-cas-v1" }
+          }
+        });
+        if(error){messageIfSignedOut(authError(error,"Registration could not be completed. Try signing in or resending confirmation before attempting signup again."),"error");return;}
+        root.querySelector("#hh-signup-password").value="";
+        root.querySelector("#hh-signup-confirm").value="";
+        if(data?.session||session?.user?.id)return;
+        root.querySelector("#hh-signin-email").value=email;
+        showAuth("signin");
+        resendAfter=Date.now()+60_000;
+        authMessage("Check your email for a confirmation link. If you already have an account, sign in or reset your password. You can resend confirmation below.","info");
+      }catch(error){
+        messageIfSignedOut(authError(error,"Registration could not be confirmed. Check your email or try signing in before attempting signup again."),"error");
+      }finally{endAction(form);}
     });
 
     root.querySelector("#hh-forgot-password").addEventListener("click", async () => {
-      const email = root.querySelector("#hh-signin-email").value.trim();
-      if (!email) {
-        authMessage("Enter your email address first.", "error");
-        root.querySelector("#hh-signin-email").focus();
-        return;
-      }
+      const form=root.querySelector("#hh-signin-form");
+      if(!validEmail("#hh-signin-email")||!beginAction(form))return;
+      try{
+        authMessage("Sending password-reset email…","info");
+        const recoveryUrl=new URL(redirect());
+        recoveryUrl.searchParams.set("password-recovery","1");
+        const {error}=await client.auth.resetPasswordForEmail(emailValue("#hh-signin-email"),{redirectTo:recoveryUrl.toString()});
+        messageIfSignedOut(error?authError(error,"Password-reset request could not be completed. Try again later."):"If the account is eligible, a password-reset email will arrive shortly. Check spam too.",error?"error":"info");
+      }catch(error){messageIfSignedOut(authError(error,"Could not reach HerdHarbor. Try again later."),"error");}
+      finally{endAction(form);}
+    });
 
-      authMessage("Sending password-reset email…", "info");
-      const recoveryUrl = new URL(`${window.location.origin}${window.location.pathname}`);
-      recoveryUrl.searchParams.set("password-recovery", "1");
-
-      const { error } = await client.auth.resetPasswordForEmail(email, {
-        redirectTo: recoveryUrl.toString()
-      });
-
-      authMessage(
-        error ? error.message : "Password-reset email sent. Open the link in that email.",
-        error ? "error" : "success"
-      );
+    root.querySelector("#hh-resend-confirmation").addEventListener("click",async()=>{
+      const form=root.querySelector("#hh-signin-form");
+      if(authActionBusy||!validEmail("#hh-signin-email"))return;
+      if(Date.now()<resendAfter){authMessage("Wait a minute before requesting another confirmation email.","info");return;}
+      if(!beginAction(form))return;
+      resendAfter=Date.now()+60_000;
+      try{
+        const {error}=await client.auth.resend({type:"signup",email:emailValue("#hh-signin-email"),options:{emailRedirectTo:redirect()}});
+        messageIfSignedOut(error?authError(error,"The confirmation request could not be completed. If you already confirmed, sign in or reset your password."):"If an unconfirmed account is eligible, a new confirmation email will arrive shortly. Check your spam folder.",error?"error":"info");
+      }catch(error){messageIfSignedOut(authError(error,"Could not reach HerdHarbor. Try again later."),"error");}
+      finally{endAction(form);}
     });
 
     root.querySelector("#hh-recovery-form").addEventListener("submit", async (event) => {
@@ -3428,13 +3453,14 @@
         return;
       }
 
-      setFormBusy(form, true);
+      if(password.length<8){authMessage("Use at least 8 characters for your password.","error");return;}
+      if(!beginAction(form))return;
+      try {
       authMessage("Updating password…", "info");
       const { error } = await client.auth.updateUser({ password });
 
       if (error) {
-        authMessage(error.message, "error");
-        setFormBusy(form, false);
+        authMessage(authError(error,"Password could not be updated. Request a new reset link if needed."), "error");
         return;
       }
 
@@ -3452,7 +3478,8 @@
         "Password updated successfully. Sign in with your new password.",
         "success"
       );
-      setFormBusy(form, false);
+      }catch(error){authMessage(authError(error,"Password update could not be confirmed. Try signing in or request a new reset link."),"error");}
+      finally{endAction(form);}
     });
   }
 

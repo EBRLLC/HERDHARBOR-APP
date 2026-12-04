@@ -284,7 +284,8 @@ test("S20 signup preflight fails closed on missing or failing RPC and permits ve
   const fields = {
     "#hh-signup-password": { value: "longpassword123" },
     "#hh-signup-confirm": { value: "longpassword123" },
-    "#hh-signup-email": { value: "breeder@example.invalid" }
+    "#hh-signup-email": { value: "breeder@example.invalid" },
+    "#hh-signin-email": { value: "" }
   };
   const root = { querySelector: selector => fields[selector] };
   const windowMock = { location: { origin: "https://example.invalid", pathname: "/" } };
@@ -302,7 +303,7 @@ test("S20 signup preflight fails closed on missing or failing RPC and permits ve
     } }
   };
   const handler = new Function("root","client","authMessage","setFormBusy","window","console",
-    "return async function(event) {" + handlerBody + "\n};")(
+    "let session=null,resendAfter=0;const emailValue=id=>root.querySelector(id).value.trim(),validEmail=()=>true,beginAction=form=>{setFormBusy(form,true);return true;},endAction=form=>setFormBusy(form,false),messageIfSignedOut=authMessage,redirect=()=>window.location.origin+window.location.pathname,showAuth=()=>{},authError=(e,f)=>f;return async function(event) {" + handlerBody + "\n};")(
     root,client,(_,kind)=>notices.push(kind),
     (_,flag)=>{busy=flag;},windowMock,{warn:()=>{}}
   );
