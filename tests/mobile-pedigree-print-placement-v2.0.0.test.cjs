@@ -118,3 +118,8 @@ test("fourth-generation cards get a modest readability increase", () => {
   assert.match(html, /\.great-node \.node-details div \{ font-size: 6\.6px; \}/);
   assert.match(html, /\.great-node \.node-details b \{ font-size: 5\.9px; \}/);
 });
+
+test("custom print accent and contact/transfer opt-out do not change ancestry geometry",()=>{
+ const g=graph(4),opts={graph:g,config:{...config,printAccent:"navy",showTransfer:false,showContact:false},branding:{contact:{email:"private@example.test",phone:"555-0100"}},sale:{sellerContact:"private-seller",buyerName:"Private buyer"}};
+ const html=StandardPrint.buildHtml(opts);assert.match(html,/#284b75/);assert.match(html,/grid-template-rows: repeat\(8, minmax\(0,1fr\)\)/);assert.doesNotMatch(html,/<section class="sale-strip">/);assert.doesNotMatch(html,/private@example\.test|private-seller|Private buyer|555-0100/);
+});
