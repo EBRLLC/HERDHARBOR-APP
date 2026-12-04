@@ -142,6 +142,7 @@
 
   function resultRows(analysis) { if (analysis.exact) return analysis.exactOutcomes.map((o) => `<div class="hh-bi-result-row"><div><strong>${esc(o.name)}</strong><span>${esc(o.family)} · ${esc(o.scope)}</span></div><b>${(o.probability*100).toFixed((o.probability*100)%1?1:0)}%</b></div>`).join(""); return analysis.possibleOutcomes.map((o) => `<div class="hh-bi-result-row"><div><strong>${esc(o.name)}</strong><span>${esc(o.family)} · ${esc(o.scope)}</span></div><b>Possible</b></div>`).join(""); }
   function percentage(value) {
+    if (value == null || value === "") return "Unavailable";
     const number = Number(value);
     return Number.isFinite(number) ? `${(number * 100).toFixed(1).replace(/\.0$/, "")}%` : "—";
   }

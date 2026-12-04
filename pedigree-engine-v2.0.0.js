@@ -117,11 +117,11 @@
 
   function uncertainSire(animal) {
     const status = clean(animal?.paternityStatus).toLowerCase();
-    if (["unknown", "unresolved", "recorded-unverified", "disputed"].includes(status)) return true;
+    if (["unknown", "unresolved", "unresolved-multiple-sires", "recorded-unverified", "disputed"].includes(status)) return true;
     const candidates = [...new Set((Array.isArray(animal?.potentialSireIds) ? animal.potentialSireIds : []).map(clean).filter(Boolean))];
     // An explicitly attributed sire may coexist with other recorded candidates.
-    return candidates.length > 0 && !["breeder-attributed", "dna-confirmed", "confirmed", "verified"].includes(status)
-      && (candidates.length !== 1 || candidates[0] !== clean(animal?.sireId));
+    return candidates.length > 0 && (!candidates.includes(clean(animal?.sireId)) ||
+      (candidates.length > 1 && !["breeder-attributed", "dna-confirmed", "confirmed", "verified"].includes(status)));
   }
 
   function makeNode({ path, generation, relation, status, animal = null, referenceId = "", repeatOf = "", issue = "" }) {
@@ -203,7 +203,7 @@
       for (const relation of RELATIONS) {
         const childPath = [...current.path, relation.key];
         const key = slotKey(childPath);
-        const overridePresent = Object.prototype.hasOwnProperty.call(ancestorIdsInput, key);
+        const overridePresent = !!subject && Object.prototype.hasOwnProperty.call(ancestorIdsInput, key);
         const sourceValue = overridePresent
           ? ancestorIdsInput[key]
           : current.animal?.[relation.field];
@@ -214,7 +214,9 @@
         let nextBranchIds = new Set(current.branchIds);
 
         const resolved = parsed.kind === "id" ? index.get(parsed.id) : null;
-        const conflict = parsed.kind === "id" && duplicateIds.includes(parsed.id) ? "ambiguous-parent" :
+        const conflict = parsed.kind === "id" && current.animal && clean(current.animal.sireId) === parsed.id &&
+          clean(current.animal.damId) === parsed.id && !overridePresent ? "same-parent" :
+          parsed.kind === "id" && duplicateIds.includes(parsed.id) ? "ambiguous-parent" :
           relation.key === "sire" && current.animal && uncertainSire(current.animal) && parsed.kind === "id" ? "uncertain-sire" :
           resolved ? parentIssue(current.animal || subject, resolved, relation) : "";
         if (conflict) {
@@ -584,7 +586,7 @@
       includedIds: [...included].sort(),
       order,
       index,
-      validParent,
+      parentIdsByAnimal: new Map(order.map(id => [id, RELATIONS.map(relation => validParent(index.get(id), relation))])),
       issues
     };
   }
@@ -600,8 +602,7 @@
       const animal = pedigree.index.get(order[i]);
       const sireRef = parseReference(animal?.sireId);
       const damRef = parseReference(animal?.damId);
-      const sireId = pedigree.validParent(animal, RELATIONS[0]);
-      const damId = pedigree.validParent(animal, RELATIONS[1]);
+      const [sireId, damId] = pedigree.parentIdsByAnimal.get(order[i]);
       const sireIndex = sireId && position.has(sireId) && position.get(sireId) < i ? position.get(sireId) : null;
       const damIndex = damId && position.has(damId) && position.get(damId) < i ? position.get(damId) : null;
 
@@ -645,7 +646,12 @@
     const ownerA = ownerKey(calculation.animalA), ownerB = ownerKey(calculation.animalB);
     const pairConflict = speciesA && speciesB && speciesA !== speciesB ? "cross-species-pair" :
       ownerA && ownerB && ownerA !== ownerB ? "cross-account-pair" : "";
-    const relationshipCoefficient = indexA == null || indexB == null || pairConflict
+    const invalidTypes = new Set(["ambiguous-parent", "cross-species-parent", "cross-account-parent",
+      "parent-sex-conflict", "uncertain-sire", "same-parent", "cycle", "malformed-reference"]);
+    const invalidA = shared.issues.animalA.some(issue => invalidTypes.has(issue.type));
+    const invalidB = shared.issues.animalB.some(issue => invalidTypes.has(issue.type));
+    const calculationInvalid = calculation.issues.some(issue => invalidTypes.has(issue.type));
+    const relationshipCoefficient = indexA == null || indexB == null || pairConflict || invalidA || invalidB || calculationInvalid
       ? null
       : coefficientValue(calculation.matrix[indexA][indexB]);
     const kinshipCoefficient = relationshipCoefficient == null
@@ -712,12 +718,12 @@
       animalA: {
         id: animalAId,
         name: clean(calculation.animalA?.name),
-        individualPedigreeCoi: indexA == null ? null : coefficientValue(calculation.matrix[indexA][indexA] - 1)
+        individualPedigreeCoi: indexA == null || invalidA || calculationInvalid ? null : coefficientValue(calculation.matrix[indexA][indexA] - 1)
       },
       animalB: {
         id: animalBId,
         name: clean(calculation.animalB?.name),
-        individualPedigreeCoi: indexB == null ? null : coefficientValue(calculation.matrix[indexB][indexB] - 1)
+        individualPedigreeCoi: indexB == null || invalidB || calculationInvalid ? null : coefficientValue(calculation.matrix[indexB][indexB] - 1)
       },
       relationshipCoefficient,
       kinshipCoefficient,

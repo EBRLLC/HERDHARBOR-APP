@@ -154,7 +154,7 @@ test("B2 code does not implement fixed grandparent point rules", () => {
 test("shared core excludes duplicate ancestor identities and ambiguous subjects", () => {
   const animals = [rabbit("a", {sireId:"dup"}), rabbit("b", {sireId:"dup"}), rabbit("dup"), rabbit("dup")];
   const result = calc(animals,"a","b");
-  expectPair(result,0,0);
+  expectPair(result,null,null);
   assert.equal(result.sharedAncestorCount,0);
   assert.ok(result.issues.some(i=>i.type==="ambiguous-parent"));
   assert.equal(calc(animals,"dup","b").relationshipCoefficient,null);
@@ -165,7 +165,7 @@ test("shared matrix cannot use incompatible parent edges even if parent is indep
   const animals = [{id:"a",species:"Dog",sireId:"foreign"}, {id:"b",species:"Dog",sireId:"foreign"},
     {id:"foreign",species:"Rabbit"}];
   const result = calc(animals,"a","b");
-  expectPair(result,0,0);
+  expectPair(result,null,null);
   assert.equal(result.sharedAncestorCount,0);
   assert.ok(result.issues.some(i=>i.type==="cross-species-parent"));
   const matrix = Engine.numeratorRelationshipMatrix({animals,animalAId:"a",animalBId:"foreign"});
@@ -188,9 +188,21 @@ test("species aliases retain valid ancestry and known conflicting sex/account do
 test("unresolved sire and circular paths cannot appear as shared ancestry evidence", () => {
   const animals = [rabbit("s"),rabbit("a",{sireId:"s",paternityStatus:"disputed"}),rabbit("b",{sireId:"s"})];
   const result = calc(animals,"a","b");
-  expectPair(result,0,0);
+  expectPair(result,null,null);
   assert.ok(result.issues.some(i=>i.type==="uncertain-sire"));
   const cyclic = [rabbit("a",{sireId:"b"}),rabbit("b",{sireId:"a"})];
   const profile = Engine.lineageProfile({animals:cyclic,subjectId:"a"});
   assert.equal(profile.ancestors.some(r=>r.animalId==="a"),false);
+});
+
+test("invalid dual-role parent is not a founder or a zero-risk pairing", () => {
+  const animals = [rabbit("s"), rabbit("a",{sireId:"s",damId:"s"}), rabbit("b")];
+  const result = calc(animals,"a","b");
+  expectPair(result,null,null);
+  assert.ok(result.issues.some(i=>i.type==="same-parent"));
+  assert.equal(result.animalA.individualPedigreeCoi,null);
+});
+test("unresolved multiple-sire status remains unverified even with a single stale candidate", () => {
+  const animals = [rabbit("s"),rabbit("a",{sireId:"s",paternityStatus:"unresolved-multiple-sires",potentialSireIds:["s"]}),rabbit("b",{sireId:"s"})];
+  expectPair(calc(animals,"a","b"),null,null);
 });

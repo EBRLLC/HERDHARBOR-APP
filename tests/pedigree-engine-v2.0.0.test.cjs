@@ -83,7 +83,7 @@ test("repeated ancestor is preserved in every position and marked after first oc
   assert.equal(graph.completeness.uniqueKnownAncestors, 3);
 });
 
-test("same ancestor may appear multiple times without being treated as a cycle", () => {
+test("same record cannot occupy both immediate parent roles and is not a cycle", () => {
   const graph = Engine.buildGraph({
     animals: [
       { id: "subject", sireId: "shared", damId: "shared" },
@@ -92,8 +92,9 @@ test("same ancestor may appear multiple times without being treated as a cycle",
     subjectId: "subject",
     generations: 2
   });
-  assert.equal(graph.byKey.sire.status, "known");
-  assert.equal(graph.byKey.dam.status, "repeat");
+  assert.equal(graph.byKey.sire.status, "malformed-reference");
+  assert.equal(graph.byKey.dam.status, "malformed-reference");
+  assert.ok(graph.issues.some(issue => issue.type === "same-parent"));
   assert.equal(graph.issues.some((issue) => issue.type === "cycle"), false);
 });
 
