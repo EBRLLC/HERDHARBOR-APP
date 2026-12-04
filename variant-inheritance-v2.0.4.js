@@ -13,7 +13,7 @@ const locked=r=>["dna-confirmed","test-reported","confirmed"].includes(r?.source
 const pair=(l,p)=>Array.isArray(p)&&p.length===2&&p.every(x=>LOCI[l]?.alleles.includes(x))?p.slice().sort((a,b)=>LOCI[l].alleles.indexOf(a)-LOCI[l].alleles.indexOf(b)):null;
 const direct=(a,l)=>{const r=record(a,l);return dog(a)&&r&&["breeder-reported","test-reported","dna-confirmed"].includes(r.source)&&clean(r.evidenceRef)?pair(l,r.alleles):null;};
 const options=(a,l)=>{const r=record(a,l),p=direct(a,l);if(p)return [p];if(!dog(a)||r?.source!==SOURCE)return [];
- return [...new Map((Array.isArray(r.possibleGenotypes)?r.possibleGenotypes:[]).map(row=>pair(l,row.alleles)).filter(Boolean).map(p=>[p.join("/"),p])).values()];};
+ return [...new Map((Array.isArray(r.possibleGenotypes)?r.possibleGenotypes:[]).map(row=>pair(l,row?.alleles)).filter(Boolean).map(p=>[p.join("/"),p])).values()];};
 function cross(l,a,b){
  const p=pair(l,a),q=pair(l,b);if(!p||!q)return [];
  const map=new Map();for(const x of p)for(const y of q){const k=pair(l,[x,y]).join("/");map.set(k,(map.get(k)||0)+.25);}
@@ -132,7 +132,7 @@ function openForAnimal(id){
   const coi=pedigree?.projectedOffspringPedigreeCoi;
   const coverage=pedigree?.pedigreeCompleteness;
   const pedigreeText=typeof coi==="number"&&Number.isFinite(coi)?"Projected recorded-pedigree COI: "+(coi*100).toFixed(2)+"%. Coverage: "+(100*coverage.animalA.coverage).toFixed(0)+"% / "+(100*coverage.animalB.coverage).toFixed(0)+"%. Unknown ancestry may underestimate relatedness. Not genomic COI.":"Recorded-pedigree COI unavailable; review ancestry.";
-  result.innerHTML='<p>'+esc(pedigreeText)+'</p>'+analysis.loci.map(r=>'<p><strong>'+esc(LOCI[r.id].label)+'</strong>: '+(r.outcomes.length?r.outcomes.map(x=>esc(x.alleles.join("/")+(x.probability==null?" (possible)":" "+(x.probability*100)+"%"))).join(" · "):"Unavailable — record both parental genotypes.")+(r.review?' <strong>Health-risk review required.</strong>':'')+'</p>').join("")+'<p>'+esc(analysis.merleNotice)+'</p>'+analysis.screening.map(x=>'<p>'+esc(x)+'</p>').join("")+'<p>Screening guidance is not a complete health clearance. Confirm current breed requirements with the breed club and veterinarian.</p>';
+  result.innerHTML='<p>'+esc(pedigreeText)+'</p>'+analysis.loci.map(r=>'<p><strong>'+esc(LOCI[r.id].label)+'</strong>: '+(r.outcomes.length?r.outcomes.map(x=>esc(x.alleles.join("/")+(x.probability==null?" (possible)":" "+(x.probability*100)+"%"))).join(" · "):"Unavailable — record both parental genotypes.")+(r.riskGenotypeProbability==null?'': ' <span>Risk-associated conception genotypes: '+(r.riskGenotypeProbability*100)+'% (not clinical disease probability).</span>')+(r.traitGenotypeProbability==null?'':' <span>Tracked trait genotype: '+(r.traitGenotypeProbability*100)+'%.</span>')+(r.review?' <strong>Health-risk review required.</strong>':'')+'</p>').join("")+'<p>'+esc(analysis.merleNotice)+'</p>'+analysis.screening.map(x=>'<p>'+esc(x)+'</p>').join("")+'<p>Screening guidance is not a complete health clearance. Confirm current breed requirements with the breed club and veterinarian.</p>';
  };
  dialog.querySelector("[data-save]").onclick=()=>{
   const live=current();if(!live){error.textContent="Account or record changed; reopen genetics before saving.";return;}
@@ -150,7 +150,7 @@ function openForAnimal(id){
  };
  try{dialog.showModal();return true;}catch(_){dialog.remove();return false;}
 }
-return Object.freeze({VERSION,SOURCE,LOCI,isDog:dog,isSpecies:dog,cross,predict,editEvidence,reconcile,openForAnimal});
+return Object.freeze({VERSION,SOURCE,LOCI,isSpecies:dog,cross,predict,editEvidence,reconcile,openForAnimal});
 }
 return Object.freeze({create});
 });

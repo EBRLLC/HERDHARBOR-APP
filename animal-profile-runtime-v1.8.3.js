@@ -580,7 +580,7 @@
             '<button class="button button-primary" id="detail-feline-repro">Cat heat & mating</button>' : ""}
           ${globalThis.HerdHarborCavyIdentity203?.isCavy(animal) && String(animal.sex||"").toLowerCase()==="female" ?
             '<button class="button button-primary" id="detail-cavy-repro">Cavy mating & exposure</button>' : ""}
-          ${globalThis.HerdHarborFelineIdentity203?.isCat(animal)?'<button class="button button-ghost" id="detail-print-feline">Print Cat Pedigree</button>':""}
+          ${globalThis.HerdHarborFelineIdentity203?.isCat(animal)?'<button class="button button-ghost" id="detail-print-feline">Print Cat Pedigree</button><button class="button button-primary" id="detail-cat-genetics">Cat genetics &amp; pair prediction</button>':""}
           ${globalThis.HerdHarborCavyIdentity203?.isCavy(animal)?'<button class="button button-ghost" id="detail-print-cavy">Print Cavy Pedigree</button>':""}
           ${globalThis.HerdHarborCavyIdentity203?.isCavy(animal)?'<button class="button button-primary" id="detail-cavy-genetics">Cavy genetics &amp; pair prediction</button>':""}
           <button class="button button-primary" id="detail-edit">Edit animal</button>
@@ -637,6 +637,7 @@
       $("#detail-print-canine")?.addEventListener("click", () => launchAnimalFeature(root.HerdHarborCaninePedigreePrint, "Dog pedigree printing"));
       $("#detail-dog-genetics")?.addEventListener("click", () => launchAnimalFeature(root.HerdHarborCanineGenetics, "Dog genetics"));
       $("#detail-print-feline")?.addEventListener("click", () => deps.openPrintPedigreeForm(id));
+      $("#detail-cat-genetics")?.addEventListener("click", () => launchAnimalFeature(root.HerdHarborFelineGenetics, "Cat genetics"));
       $("#detail-print-cavy")?.addEventListener("click", () => deps.openPrintPedigreeForm(id));
       $("#detail-canine-repro")?.addEventListener("click", () => launchAnimalFeature(root.HerdHarborCanineReproductiveWorkspace, "Dog breeding"));
       $("#detail-feline-repro")?.addEventListener("click", () => launchAnimalFeature(root.HerdHarborFelineReproduction203, "Cat breeding"));

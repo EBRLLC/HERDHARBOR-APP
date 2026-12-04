@@ -1,4 +1,4 @@
-(function(root){"use strict";const core=typeof module==="object"&&module.exports?require("./variant-inheritance-v2.0.4.js"):root.HerdHarborVariantInheritance;if(!core?.create)return;const clean=v=>String(v==null?"":v).trim();const api=core.create({title:"Dog",source:"canine-family-inferred",isSpecies:a=>/^(dog|dogs|canine)$/i.test(clean(a?.species)),definitions:[
+(function(root){"use strict";const core=typeof module==="object"&&module.exports?require("./variant-inheritance-v2.0.4.js"):root.HerdHarborVariantInheritance;if(!core?.create)return;const clean=v=>String(v==null?"":v).trim();const engine=core.create({title:"Dog",source:"canine-family-inferred",isSpecies:a=>/^(dog|dogs|canine)$/i.test(clean(a?.species)),definitions:[
  ["dog-mlph-d1","MLPH d1 dilution","MLPH","c.-22G>A","d1","https://vgl.ucdavis.edu/test/dilute-dog","coat","Only d1 is tracked. Other MLPH variants and pigment genes can affect dilution."],
  ["dog-fgf5-l","FGF5 long-hair L","FGF5","p.Cys95Phe","L","https://vgl.ucdavis.edu/test/coat-length-dog","coat","Only the L variant is tracked. Other FGF5 variants may produce long hair."],
  ["dog-dnm1-eic","Exercise-induced collapse (EIC)","DNM1","c.767G>T","EIC","https://vgl.ucdavis.edu/test/exercise-induced-collapse","health","Two copies confer EIC susceptibility; clinical expression varies. Not a diagnosis."],
@@ -19,4 +19,4 @@
  const choices=[...new Set((Array.isArray(child.potentialSireIds)?child.potentialSireIds:[]).map(clean).filter(Boolean))];
  if(choices.length&&(!choices.includes(clean(sire.id))||(choices.length>1&&!["breeder-attributed","dna-confirmed"].includes(status))))return false;
  return true;
-}});if(typeof module==="object"&&module.exports)module.exports=api;if(root)root.HerdHarborCanineGenetics=api;})(typeof globalThis!=="undefined"?globalThis:this);
+}});const api=Object.freeze({...engine,isDog:engine.isSpecies});if(typeof module==="object"&&module.exports)module.exports=api;if(root)root.HerdHarborCanineGenetics=api;})(typeof globalThis!=="undefined"?globalThis:this);
