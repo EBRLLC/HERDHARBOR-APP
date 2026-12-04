@@ -218,7 +218,10 @@
           clean(current.animal.damId) === parsed.id && !overridePresent ? "same-parent" :
           parsed.kind === "id" && duplicateIds.includes(parsed.id) ? "ambiguous-parent" :
           relation.key === "sire" && current.animal && uncertainSire(current.animal) && parsed.kind === "id" ? "uncertain-sire" :
-          resolved ? parentIssue(current.animal || subject, resolved, relation) : "";
+          resolved ? (speciesKey(subject) && ((options.requireSpecies && !speciesKey(resolved)) ||
+            (speciesKey(resolved) && speciesKey(subject) !== speciesKey(resolved))) ? "cross-species-parent" :
+            parentIssue(current.animal || subject, resolved, relation) ||
+            (ownerKey(subject) && ownerKey(resolved) && ownerKey(subject) !== ownerKey(resolved) ? "cross-account-parent" : "")) : "";
         if (conflict) {
           child = makeNode({ path: childPath, generation: childPath.length, relation: relationLabel(childPath),
             status: "malformed-reference", referenceId: parsed.id, issue: conflict });
@@ -761,6 +764,25 @@
     };
   }
 
+  // A sparse, depth-first presentation of the same canonical graph. This
+  // preserves the existing Cat/Cavy review order without separate traversal
+  // and identity rules in each species adapter.
+  function ancestorReview(options = {}) {
+    const graph = buildGraph(options);
+    const issuesByKey = new Map(graph.issues.filter(issue => issue.key !== "subject").map(issue => [issue.key, issue.type]));
+    const rows = [];
+    const visit = path => {
+      const node = graph.byKey[slotKey(path)];
+      if (!node || node.status === "unknown") return;
+      rows.push({ ...node, issueType: issuesByKey.get(node.key) || "" });
+      if (node.status === "known" || node.status === "repeat") {
+        for (const relation of RELATIONS) visit([...path, relation.key]);
+      }
+    };
+    if (graph.root.status === "known") for (const relation of RELATIONS) visit([relation.key]);
+    return { graph, rows };
+  }
+
   function legacyAncestorIds(options = {}) {
     return { ...buildGraph(options).ancestorIds };
   }
@@ -779,6 +801,7 @@
     sharedAncestorAnalysis,
     numeratorRelationshipMatrix,
     pedigreeRelationshipAnalysis,
+    ancestorReview,
     legacyAncestorIds
   });
 });
