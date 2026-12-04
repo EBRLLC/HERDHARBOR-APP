@@ -48,7 +48,14 @@ function eligible(child,sire,dam){
  if(!compatible(sire,dam)||sex(sire)!=="male"||sex(dam)!=="female"||!dog(child)||owner(child)!==owner(sire)||clean(child.id)===clean(sire.id)||clean(child.id)===clean(dam.id))return false;
  const status=clean(child.paternityStatus).toLowerCase(),canine=child.canineParentage;
  if(["unknown","unresolved","unresolved-multiple-sires","recorded-unverified","disputed"].includes(status))return false;
- if(canine&&(!["breeder_recorded_from_all_mating_events","breeder_attributed","dna_confirmed"].includes(clean(canine.status))||clean(canine.damId)!==clean(dam.id)))return false;
+ if(canine){
+  if(!["breeder_recorded_from_all_mating_events","breeder_confirmed"].includes(clean(canine.status))||clean(canine.damId)!==clean(dam.id))return false;
+  if(canine.status==="breeder_confirmed"&&!clean(canine.evidenceNote))return false;
+  const ref=canine.sireRef;
+  if(ref?.type==="owned_dog"){if(clean(ref.id)!==clean(sire.id))return false;}
+  else if(ref?.type==="external_stud"){if(!clean(ref.id)||clean(ref.id)!==clean(sire.externalStudId))return false;}
+  else return false;
+ }
  if(clean(child.sourceBirthId)&&!canine)return false;
  const choices=[...new Set((Array.isArray(child.potentialSireIds)?child.potentialSireIds:[]).map(clean).filter(Boolean))];
  if(choices.length&&(!choices.includes(clean(sire.id))||(choices.length>1&&!["breeder-attributed","dna-confirmed"].includes(status))))return false;
@@ -95,5 +102,60 @@ function reconcile(state){
  for(const [id,a] of byId)if(dog(a)&&!resolved.has(id))process(id,false);
  return {state:changed?{...state,animals:state.animals.map(a=>resolved.get(clean(a?.id))||a)}:state,changed,skipped:false};
 }
-return Object.freeze({VERSION,SOURCE,LOCI,isDog:dog,cross,predict,editEvidence,reconcile});
+const esc=v=>clean(v).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+function openForAnimal(id){
+ const app=root.HerdHarborApp,doc=root.document,initial=app?.getState?.();
+ if(!doc||!app?.commitState||!Array.isArray(initial?.animals))return false;
+ const match=initial.animals.filter(a=>clean(a.id)===clean(id));
+ if(match.length!==1||!dog(match[0]))return false;
+ const target=match[0],session=()=>clean(root.HerdHarborCloud?.getSession?.()?.user?.id),account=session();
+ if(owner(target)&&owner(target)!==account)return false;
+ if(typeof doc.createElement("dialog").showModal!=="function")return false;
+ doc.getElementById("hh-dog-genetics")?.remove();
+ const dialog=doc.createElement("dialog");dialog.id="hh-dog-genetics";dialog.setAttribute("aria-label","Dog genetics");
+ dialog.style.cssText="width:min(720px,94vw);max-height:90vh;overflow:auto;padding:20px;border-radius:12px;background:var(--card,#fff);color:var(--text,#222)";
+ const candidates=initial.animals.filter(a=>compatible(target,a)&&(!owner(a)||owner(a)===account)&&initial.animals.filter(x=>clean(x.id)===clean(a.id)).length===1&&!["sold","archived","deceased","ancestor only"].includes(clean(a.status).toLowerCase()));
+ const fields=Object.entries(LOCI).map(([l,def])=>{
+  const r=record(target,l),p=pair(l,r?.alleles),v=p?.join("/")||"",lock=locked(r);
+  const choices=["",...[[def.alleles[0],def.alleles[0]],def.alleles,[def.alleles[1],def.alleles[1]]].map(x=>x.join("/"))];
+  return '<fieldset><legend>'+esc(def.label)+'</legend><p>'+esc(def.variant+" — "+def.note)+'</p><p><a target="_blank" rel="noopener noreferrer" href="'+esc(def.sourceUrl)+'">Scientific reference</a></p>'+
+   '<p>Recorded status: '+esc(r?.status||"Unknown")+(r?.source===SOURCE?' · '+esc((r.possibleGenotypes||[]).map(x=>x.alleles.join("/")).join(", ")):"")+'</p>'+
+   '<label>Genotype<select data-genotype="'+l+'"'+(lock?' disabled':'')+'>'+choices.map(x=>'<option value="'+esc(x)+'"'+(x===v?' selected':'')+'>'+esc(x||"Unknown / unchanged")+'</option>').join("")+'</select></label>'+
+   '<label>Evidence reference<input data-reference="'+l+'" maxlength="250" value="'+esc(r?.evidenceRef)+'"'+(lock?' disabled':'')+'></label>'+
+   '<label>Evidence type<select data-source="'+l+'"'+(lock?' disabled':'')+'><option value="breeder-reported">Breeder reported</option><option value="test-reported"'+(r?.source==="test-reported"?' selected':'')+'>Laboratory result reported by breeder</option></select></label>'+
+   (lock?'<p>Recorded test evidence is protected from overwrite or clearing in this editor.</p>':'<label><input type="checkbox" data-clear="'+l+'">Clear recorded locus</label>')+'</fieldset>';
+ }).join("");
+ dialog.innerHTML='<h2>Dog genetics · '+esc(target.name||target.id)+'</h2><p>Variant-level estimates only. N means the named variant is reported absent; it does not establish genetic clearance. Lab results entered here are not independently verified.</p>'+fields+
+  '<button type="button" class="button button-primary" data-save>Save genetic evidence</button><h3>Pairing prediction (saved records)</h3><label>Other dog<select data-partner><option value="">Choose a partner</option>'+candidates.map(a=>'<option value="'+esc(a.id)+'">'+esc(a.name||a.id)+'</option>').join("")+'</select></label><div data-result aria-live="polite"></div><p data-error role="alert"></p><button type="button" class="button button-ghost" data-close>Close</button>';
+ doc.body.appendChild(dialog);
+ const error=dialog.querySelector("[data-error]"),result=dialog.querySelector("[data-result]");
+ const current=()=>{const live=app.getState?.();return session()===account&&live===initial&&live.animals.filter(a=>clean(a.id)===clean(id)).length===1&&JSON.stringify(live.animals.find(a=>clean(a.id)===clean(id)))===snapshot?live:null;};
+ const snapshot=JSON.stringify(target),candidateSnapshots=new Map(candidates.map(a=>[clean(a.id),JSON.stringify(a)]));
+ dialog.querySelector("[data-close]").onclick=()=>dialog.close();
+ dialog.addEventListener("close",()=>dialog.remove(),{once:true});
+ dialog.querySelector("[data-partner]").onchange=()=>{
+  if(!current()){result.textContent="Account or records changed. Reopen genetics.";return;}
+  const key=dialog.querySelector("[data-partner]").value,partner=initial.animals.find(a=>clean(a.id)===key);
+  if(!partner||candidateSnapshots.get(key)!==JSON.stringify(partner)||initial.animals.filter(a=>clean(a.id)===key).length!==1){result.textContent="Choose a current eligible partner.";return;}
+  const analysis=predict(target,partner);
+  if(!analysis.valid){result.textContent=analysis.reason;return;}
+  result.innerHTML=analysis.loci.map(r=>'<p><strong>'+esc(LOCI[r.id].label)+'</strong>: '+(r.outcomes.length?r.outcomes.map(x=>esc(x.alleles.join("/")+(x.probability==null?" (possible)":" "+(x.probability*100)+"%"))).join(" · "):"Unavailable — record both parental genotypes.")+(r.review?' <strong>Health-risk review required.</strong>':'')+'</p>').join("")+'<p>'+esc(analysis.merleNotice)+'</p>';
+ };
+ dialog.querySelector("[data-save]").onclick=()=>{
+  const live=current();if(!live){error.textContent="Account or record changed; reopen genetics before saving.";return;}
+  let next=target;
+  for(const l of Object.keys(LOCI)){
+   const r=record(target,l);if(locked(r))continue;
+   const val=dialog.querySelector('[data-genotype="'+l+'"]').value,reference=clean(dialog.querySelector('[data-reference="'+l+'"]').value),source=dialog.querySelector('[data-source="'+l+'"]').value,clear=dialog.querySelector('[data-clear="'+l+'"]').checked;
+   if(!clear&&(!val||(val===pair(l,r?.alleles)?.join("/")&&reference===clean(r?.evidenceRef)&&(r?.source===SOURCE||source===r?.source))))continue;
+   const edited=editEvidence(next,l,{clear,alleles:val.split("/"),evidenceRef:reference,source});
+   if(!edited.ok){error.textContent=edited.error;return;}next=edited.animal;
+  }
+  if(next===target){error.textContent="No evidence changes to save.";return;}
+  try{if(app.commitState({...live,animals:live.animals.map(a=>a===target?next:a)},"Dog genetic evidence saved.")!==true){error.textContent="Evidence was not saved.";return;}dialog.close();app.refresh?.();}
+  catch(_){error.textContent="Evidence was not saved.";}
+ };
+ try{dialog.showModal();return true;}catch(_){dialog.remove();return false;}
+}
+return Object.freeze({VERSION,SOURCE,LOCI,isDog:dog,cross,predict,editEvidence,reconcile,openForAnimal});
 });

@@ -313,6 +313,7 @@
   let lastInheritanceEngine = null;
   let lastCavyInput = null;
   let lastCavyEngine = null;
+  let lastDogInput = null, lastDogEngine = null;
   const geneticIdentityInput = value => (value.animals || []).map(a => [a?.id, a?.species, a?.sireId, a?.damId]);
   const rabbitInheritanceInput = (value) => JSON.stringify([geneticIdentityInput(value), (value.animals || [])
     .filter(animal => /^(rabbit|rabbits)$/i.test(String(animal?.species || "").trim()))
@@ -346,6 +347,17 @@
     return update?.changed > 0 && update?.state ? update.state : value;
   }
 
+  const canineInheritanceInput = value => JSON.stringify([geneticIdentityInput(value),(value.animals || [])
+    .filter(a=>/^(dog|dogs|canine)$/i.test(String(a?.species || "").trim()))
+    .map(a=>[a.id,a.sex,a.ownerId,a.userId,a.accountId,a.sourceBirthId,a.paternityStatus,a.potentialSireIds,a.canineParentage,a.externalStudId,a.genetics])]);
+  function prepareCanineInheritance(value) {
+    const genetics = window.HerdHarborCanineGenetics;
+    if (!genetics?.reconcile) return value;
+    if (lastDogEngine===genetics && canineInheritanceInput(value)===lastDogInput) return value;
+    const update = genetics.reconcile(value);
+    return update?.changed>0 && update.state ? update.state : value;
+  }
+
   function scheduleLoadedGenetics() {
     const epoch = accountEpoch;
     const loadedState = state;
@@ -359,6 +371,8 @@
         catch (error) { console.warn("Rabbit genetic inference needs another attempt.", error); }
         try { candidate = prepareCavyInheritance(candidate); }
         catch (error) { console.warn("Cavy genetic inference needs another attempt.", error); }
+        try { candidate = prepareCanineInheritance(candidate); }
+        catch (error) { console.warn("Canine genetic inference needs another attempt.", error); }
         if (candidate !== state && window.HerdHarborApp.commitState(candidate)) renderCurrentView();
       } catch (error) { console.warn("Loaded genetic reconciliation needs another attempt.", error); }
     }, 0);
@@ -376,6 +390,7 @@
       let nextState = state;
       let inferenceFailed = false;
       let cavyInferenceFailed = false;
+      let canineInferenceFailed = false;
       if (Array.isArray(state.animals)) {
         try {
           // Shallow-copy only rabbit records; the reconciler creates new
@@ -395,6 +410,8 @@
           console.warn("Cavy genetic inference was skipped for this save.", error);
         }
       }
+      if (Array.isArray(nextState.animals)) try { nextState = prepareCanineInheritance(nextState); }
+      catch (error) { canineInferenceFailed = true; console.warn("Canine genetic inference was skipped for this save.", error); }
       const result = canonicalStateStore.commit(nextState, {
         source: "local",
         reason: message || "state-save"
@@ -409,6 +426,10 @@
       if (!cavyInferenceFailed && window.HerdHarborCavyGenetics?.reconcile) {
         lastCavyInput = cavyInheritanceInput(state);
         lastCavyEngine = window.HerdHarborCavyGenetics;
+      }
+      if (!canineInferenceFailed && window.HerdHarborCanineGenetics?.reconcile) {
+        lastDogInput = canineInheritanceInput(state);
+        lastDogEngine = window.HerdHarborCanineGenetics;
       }
       if (message) toast(message, "success");
       return true;

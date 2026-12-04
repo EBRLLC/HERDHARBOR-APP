@@ -571,6 +571,7 @@
           <button class="button button-ghost" id="detail-print-qr">Print QR card</button>
           ${isCanine ?
             '<button class="button button-ghost" id="detail-print-canine">Print Dog Pedigree</button>' +
+            '<button class="button button-primary" id="detail-dog-genetics">Dog genetics &amp; pair prediction</button>' +
             (String(animal.sex || "").toLowerCase() === "female" ? '<button class="button button-primary" id="detail-canine-repro">Heat cycles & breeding</button>' : '') :
             '<button class="button button-ghost" id="detail-import-pedigree">Build / import pedigree</button>' +
             '<button class="button button-ghost" id="detail-birth-certificate">Create Birth Certificate</button>' +
@@ -634,6 +635,7 @@
       );
       $("#detail-print-qr")?.addEventListener("click", (event) => openAnimalQrCardForm(id, event.currentTarget));
       $("#detail-print-canine")?.addEventListener("click", () => launchAnimalFeature(root.HerdHarborCaninePedigreePrint, "Dog pedigree printing"));
+      $("#detail-dog-genetics")?.addEventListener("click", () => launchAnimalFeature(root.HerdHarborCanineGenetics, "Dog genetics"));
       $("#detail-print-feline")?.addEventListener("click", () => deps.openPrintPedigreeForm(id));
       $("#detail-print-cavy")?.addEventListener("click", () => deps.openPrintPedigreeForm(id));
       $("#detail-canine-repro")?.addEventListener("click", () => launchAnimalFeature(root.HerdHarborCanineReproductiveWorkspace, "Dog breeding"));
