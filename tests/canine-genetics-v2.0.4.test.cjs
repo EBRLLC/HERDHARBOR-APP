@@ -24,7 +24,8 @@ test("linear graph traversal handles 1500 generations without an artificial ance
  const animals=[s,d];let reads=0,prior="s";
  for(let i=0;i<1500;i++){
   const parent=prior,id="g"+i;
-  const a=dog(id,"Male",{get sireId(){reads++;return parent;},damId:"d"});
+  const a=dog(id,"Male",{damId:"d"});
+  Object.defineProperty(a,"sireId",{enumerable:true,get(){reads++;return parent;}});
   animals.push(a);prior=id;
  }
  const result=G.reconcile({animals:animals.reverse()});
