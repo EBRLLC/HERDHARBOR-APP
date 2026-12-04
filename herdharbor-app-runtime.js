@@ -1709,6 +1709,10 @@
   }
 
   async function openPedigreeImport(subjectAnimalId = "", draftId = "") {
+    const openedState=state,openedEpoch=accountEpoch,openedRaw=lastSavedRaw;
+    const session=()=>String(window.HerdHarborCloud?.getSession?.()?.user?.id||"");
+    const openedAccount=session();
+    const sameWorkspace=()=>state===openedState&&accountEpoch===openedEpoch&&session()===openedAccount&&lastSavedRaw===openedRaw;
     if (!state.animals.some((animal) => animal.status !== "Ancestor Only")) {
       toast("Add the animal receiving the pedigree before building it.", "error");
       navigate("animals");
@@ -1721,6 +1725,7 @@
     if (storedDraft && sourceDocument?.attachmentStored && !sourceDocument.dataUrl) {
       sourceDocument = await getPedigreeAttachment(storedDraft.id).catch(() => sourceDocument);
     }
+    if(!sameWorkspace())return toast("Account or records changed. Reopen the pedigree builder.","error");
     let currentStep = Math.min(5, Math.max(1, Number(storedDraft?.step || 1)));
     const selectedSubjectId = subjectAnimalId || initial.subjectAnimalId || "";
 
@@ -1816,6 +1821,10 @@
     const dropZone = $("#pedigree-drop");
     const preview = $("#pedigree-source-preview");
     let applyingInheritedAncestry = false;
+    let saving=false,fileSequence=0;
+    const current=()=>sameWorkspace()&&form.isConnected;
+    const busy=value=>{saving=value;$("#save-pedigree-draft").disabled=value;$("#pedigree-confirm").disabled=value;};
+    const requireCurrent=()=>{if(current())return true;toast("Account or records changed. Reopen the pedigree builder.","error");return false;};
 
     const applyExistingAncestry = (animalId, ownerKey = "subject", replaceBranch = false) => {
       const inherited = existingPedigreeAncestry(animalId);
@@ -1878,6 +1887,7 @@
           ? `<object data="${sourceDocument.dataUrl}" type="application/pdf"><a href="${sourceDocument.dataUrl}" download="${esc(sourceDocument.fileName)}">Open PDF</a></object>`
           : `<img src="${sourceDocument.dataUrl}" alt="Uploaded pedigree preview">`}`;
       $("#remove-pedigree-source")?.addEventListener("click", () => {
+        fileSequence++;
         sourceDocument = null;
         fileInput.value = "";
         renderSource();
@@ -1886,18 +1896,23 @@
     renderSource();
 
     const handleFile = async (file) => {
-      if (!file) return;
+      if (!file||saving||!requireCurrent()) return;
+      const attempt=++fileSequence;
       dropZone.classList.add("busy");
       dropZone.querySelector("strong").textContent = "Preparing pedigree document…";
       try {
-        sourceDocument = await preparePedigreeDocument(file);
+        const prepared=await preparePedigreeDocument(file);
+        if(!current()||attempt!==fileSequence||saving)return;
+        sourceDocument=prepared;
         renderSource();
         toast(sourceDocument.compressed ? "Large photo compressed and attached." : "Pedigree source attached.", "success");
       } catch (error) {
         toast(error.message || "The pedigree document could not be prepared.", "error");
       } finally {
-        dropZone.classList.remove("busy", "dragging");
-        dropZone.querySelector("strong").textContent = "Drop a pedigree here or choose a file";
+        if(current()&&attempt===fileSequence){
+          dropZone.classList.remove("busy", "dragging");
+          dropZone.querySelector("strong").textContent = "Drop a pedigree here or choose a file";
+        }
       }
     };
 
@@ -1992,46 +2007,50 @@
     $("#cancel-pedigree-import").addEventListener("click", closeModal);
 
     $("#save-pedigree-draft").addEventListener("click", async () => {
+      if(saving||!requireCurrent())return;
       if (!subjectSelect.value) return toast("Choose an animal before saving the draft.", "error");
+      busy(true);fileSequence++;
       const data = collectPedigreeFormData(form);
       const draft = {
-        id: storedDraft?.id || uid("pedigreeDraft"),
-        subjectAnimalId: data.subjectAnimalId,
-        step: currentStep,
-        data,
-        sourceDocument,
-        savedAt: new Date().toISOString()
+        // Use a new attachment key so a failed replacement cannot overwrite
+        // the previously committed draft or its source document.
+        id: uid("pedigreeDraft"),
+        subjectAnimalId: data.subjectAnimalId,step:currentStep,data,sourceDocument,
+        savedAt:new Date().toISOString()
       };
-      if (sourceDocument?.dataUrl) {
-        try {
+      let stored=false;
+      try{
+        if(sourceDocument?.attachmentStored&&!sourceDocument.dataUrl)throw new Error("The previous draft attachment is missing. Recover it before replacing this draft.");
+        if (sourceDocument?.dataUrl) {
           await putPedigreeAttachment(draft.id, sourceDocument);
-          draft.sourceDocument = { ...sourceDocument, dataUrl: "", attachmentStored: true };
-        } catch (error) {
-          return toast(error.message || "The pedigree attachment could not be stored safely.", "error");
+          stored=true;
+          draft.sourceDocument={...sourceDocument,dataUrl:"",attachmentStored:true};
         }
-      }
-      const index = state.pedigreeDrafts.findIndex((item) => item.id === draft.id);
-      if (index >= 0) state.pedigreeDrafts[index] = draft;
-      else state.pedigreeDrafts.push(draft);
-      recordActivity(`Saved a pedigree draft for ${animalName(data.subjectAnimalId)}.`, "pedigree");
-      if (!saveState("Pedigree draft saved.")) return;
-      closeModal();
-      navigate("pedigrees");
+        if(!current())throw new Error("Account or records changed. No draft was saved.");
+        const candidate={...openedState,pedigreeDrafts:[...(openedState.pedigreeDrafts||[]).filter(item=>item.id!==storedDraft?.id),draft],
+          activity:[{id:uid("activity"),text:`Saved a pedigree draft for ${animalName(data.subjectAnimalId)}.`,type:"pedigree",date:new Date().toISOString()},...(openedState.activity||[])].slice(0,30)};
+        if(window.HerdHarborApp.commitState(candidate,"Pedigree draft saved.")!==true)throw new Error("Draft storage failed.");
+        stored=false;
+        if(storedDraft?.id)await deletePedigreeAttachment(storedDraft.id).catch(error=>console.warn("Old draft attachment cleanup failed.",error));
+        closeModal();navigate("pedigrees");
+      }catch(error){
+        if(stored)await deletePedigreeAttachment(draft.id).catch(cleanup=>console.warn("Uncommitted draft attachment cleanup failed.",cleanup));
+        toast(error.message||"The pedigree draft could not be saved.","error");
+      }finally{if(form.isConnected)busy(false);}
     });
 
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
-      if (!validateStep(1)) return;
+      if(saving||!requireCurrent()||!validateStep(1))return;
       const data = collectPedigreeFormData(form);
       const subject = state.animals.find((a) => a.id === data.subjectAnimalId);
       if (!subject) return toast("Choose the animal receiving this pedigree.", "error");
-      await savePedigreeImport({
-        fd: new FormData(form),
-        subject,
-        draft: data.ancestors,
-        sourceDocument,
-        draftId: storedDraft?.id || ""
-      });
+      busy(true);fileSequence++;
+      try{
+        await savePedigreeImport({
+          fd: new FormData(form),subject,draft:data.ancestors,sourceDocument,draftId:storedDraft?.id||""
+        });
+      }finally{if(form.isConnected)busy(false);}
     });
 
     showStep(currentStep);
@@ -2107,9 +2126,9 @@
     const draft = state.pedigreeDrafts.find((item) => item.id === id);
     if (!draft) return;
     if (!confirm(`Delete the unfinished pedigree draft for ${animalName(draft.subjectAnimalId)}?`)) return;
-    state.pedigreeDrafts = state.pedigreeDrafts.filter((item) => item.id !== id);
-    await deletePedigreeAttachment(id).catch(() => {});
-    saveState("Pedigree draft deleted.");
+    const candidate={...state,pedigreeDrafts:state.pedigreeDrafts.filter(item=>item.id!==id)};
+    if(window.HerdHarborApp.commitState(candidate,"Pedigree draft deleted.")!==true)return;
+    await deletePedigreeAttachment(id).catch(error=>console.warn("Deleted draft attachment cleanup failed.",error));
     renderPedigrees();
   }
 
@@ -2430,6 +2449,7 @@
       if(!current())throw new Error("Account or records changed while storing the attachment. No pedigree was saved.");
       if(window.HerdHarborApp.commitState(candidate,"Pedigree saved.")!==true)throw new Error("The pedigree could not be stored.");
       attachmentWritten=false;
+      if(draftId)await deletePedigreeAttachment(draftId).catch(error=>console.warn("Completed draft attachment cleanup failed.",error));
     }catch(error){
       // Do not restore an old account snapshot or save again on failure.
       // The candidate was never active unless its durable commit succeeded.
