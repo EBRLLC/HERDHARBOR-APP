@@ -1,0 +1,99 @@
+(function(root,factory){"use strict";const api=factory(root);if(typeof module==="object"&&module.exports)module.exports=api;if(root)root.HerdHarborCanineGenetics=api;})(typeof globalThis!=="undefined"?globalThis:this,function(root){"use strict";
+const VERSION="2.0.4", SOURCE="canine-family-inferred";
+const clean=v=>String(v==null?"":v).trim();
+const dog=a=>/^(dog|dogs|canine)$/i.test(clean(a?.species));
+const owner=a=>clean(a?.ownerId||a?.userId||a?.accountId);
+const sex=a=>clean(a?.sex).toLowerCase();
+const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+const definitions=[
+ ["dog-mlph-d1","MLPH d1 dilution","MLPH","c.-22G>A","d1","https://vgl.ucdavis.edu/test/dilute-dog","coat","Only d1 is tracked. Other MLPH variants and pigment genes can affect dilution."],
+ ["dog-fgf5-l","FGF5 long-hair L","FGF5","p.Cys95Phe","L","https://vgl.ucdavis.edu/test/coat-length-dog","coat","Only the L variant is tracked. Other FGF5 variants may produce long hair."],
+ ["dog-dnm1-eic","Exercise-induced collapse (EIC)","DNM1","c.767G>T","EIC","https://vgl.ucdavis.edu/test/exercise-induced-collapse","health","Two copies confer EIC susceptibility; clinical expression varies. Not a diagnosis."],
+ ["dog-prcd","Progressive rod-cone degeneration (prcd-PRA)","PRCD","c.5G>A (p.Cys2Tyr)","PRCD","https://vgl.ucdavis.edu/test/pra-prcd","health","Two copies confer risk of this form of PRA; other PRA variants and variable onset remain possible."]
+];
+const LOCI=Object.freeze(Object.fromEntries(definitions.map(([id,label,gene,variant,alt,sourceUrl,kind,note])=>[id,Object.freeze({label,gene,variant,alleles:Object.freeze(["N",alt]),sourceUrl,kind,note,inheritance:"autosomal-recessive"})])));
+const record=(a,l)=>a?.genetics?.loci?.[l];
+const locked=r=>["dna-confirmed","test-reported","confirmed"].includes(r?.source)||["dna-confirmed","test-reported","confirmed"].includes(r?.status);
+const pair=(l,p)=>Array.isArray(p)&&p.length===2&&p.every(x=>LOCI[l]?.alleles.includes(x))?p.slice().sort((a,b)=>LOCI[l].alleles.indexOf(a)-LOCI[l].alleles.indexOf(b)):null;
+const direct=(a,l)=>{const r=record(a,l);return dog(a)&&r&&["breeder-reported","test-reported","dna-confirmed"].includes(r.source)&&clean(r.evidenceRef)?pair(l,r.alleles):null;};
+const options=(a,l)=>{const r=record(a,l),p=direct(a,l);if(p)return [p];if(!dog(a)||r?.source!==SOURCE)return [];
+ return [...new Map((Array.isArray(r.possibleGenotypes)?r.possibleGenotypes:[]).map(row=>pair(l,row.alleles)).filter(Boolean).map(p=>[p.join("/"),p])).values()];};
+function cross(l,a,b){
+ const p=pair(l,a),q=pair(l,b);if(!p||!q)return [];
+ const map=new Map();for(const x of p)for(const y of q){const k=pair(l,[x,y]).join("/");map.set(k,(map.get(k)||0)+.25);}
+ return [...map].sort(([a],[b])=>a.localeCompare(b)).map(([k,probability])=>({alleles:k.split("/"),probability}));
+}
+function compatible(a,b){return dog(a)&&dog(b)&&clean(a.id)&&clean(b.id)&&clean(a.id)!==clean(b.id)&&owner(a)===owner(b)&&["male","female"].includes(sex(a))&&["male","female"].includes(sex(b))&&sex(a)!==sex(b);}
+function predict(a,b){
+ if(!compatible(a,b))return {valid:false,reason:"Select two distinct, same-account dogs with opposite recorded sex.",loci:[]};
+ return {valid:true,loci:Object.entries(LOCI).map(([id,def])=>{
+  const p=options(a,id),q=options(b,id),exact=!!(direct(a,id)&&direct(b,id)),map=new Map();
+  for(const x of p)for(const y of q)for(const row of cross(id,x,y))map.set(row.alleles.join("/"),{...row,probability:exact?row.probability:null});
+  const outcomes=[...map.values()].sort((a,b)=>a.alleles.join("/").localeCompare(b.alleles.join("/")));
+  const risk=outcomes.find(r=>r.alleles.every(v=>v===def.alleles[1]));
+  return {id,exact,outcomes,review:def.kind==="health"&&(!outcomes.length||!!risk),twoCopyProbability:exact?(risk?.probability||0):null};
+ }),merleNotice:[a,b].some(x=>/\bmerle\b/i.test([x.color,x.variety,x.canine?.coatColor].map(clean).join(" ")))?"Merle reported: review PMEL allele-length testing and hearing/vision risk before breeding. A visible non-merle coat does not establish absence of merle.":"Merle not assessed; coat appearance does not establish PMEL genotype."};
+}
+function editEvidence(animal,l,input){
+ if(!dog(animal)||!Object.hasOwn(LOCI,l))return {ok:false,error:"Unsupported dog variant."};
+ const previous=record(animal,l);
+ if(locked(previous))return {ok:false,error:"Documented test evidence cannot be overwritten or cleared here."};
+ if(input?.clear===true){const loci={...(animal.genetics?.loci||{})};delete loci[l];return {ok:true,animal:{...animal,genetics:{...animal.genetics,loci}}};}
+ const alleles=pair(l,input?.alleles),evidenceRef=clean(input?.evidenceRef);
+ if(!alleles||!evidenceRef||evidenceRef.length>250)return {ok:false,error:"Choose a complete genotype and provide a reference (up to 250 characters)."};
+ const source=input?.source==="test-reported"?"test-reported":"breeder-reported";
+ return {ok:true,animal:{...animal,genetics:{...animal.genetics,loci:{...animal.genetics?.loci,[l]:{alleles,source,status:source,evidenceRef}}}}};
+}
+function eligible(child,sire,dam){
+ if(!compatible(sire,dam)||sex(sire)!=="male"||sex(dam)!=="female"||!dog(child)||owner(child)!==owner(sire)||clean(child.id)===clean(sire.id)||clean(child.id)===clean(dam.id))return false;
+ const status=clean(child.paternityStatus).toLowerCase(),canine=child.canineParentage;
+ if(["unknown","unresolved","unresolved-multiple-sires","recorded-unverified","disputed"].includes(status))return false;
+ if(canine&&(!["breeder_recorded_from_all_mating_events","breeder_attributed","dna_confirmed"].includes(clean(canine.status))||clean(canine.damId)!==clean(dam.id)))return false;
+ if(clean(child.sourceBirthId)&&!canine)return false;
+ const choices=[...new Set((Array.isArray(child.potentialSireIds)?child.potentialSireIds:[]).map(clean).filter(Boolean))];
+ if(choices.length&&(!choices.includes(clean(sire.id))||(choices.length>1&&!["breeder-attributed","dna-confirmed"].includes(status))))return false;
+ return true;
+}
+function reconcile(state){
+ if(!Array.isArray(state?.animals))return {state,changed:0,skipped:true};
+ const counts=new Map(),byId=new Map();
+ for(const a of state.animals){const id=clean(a?.id);if(id){counts.set(id,(counts.get(id)||0)+1);byId.set(id,a);}}
+ for(const [id,n] of counts)if(n!==1)byId.delete(id);
+ const dependencies=new Map(),children=new Map();
+ for(const [id,a] of byId){if(!dog(a))continue;const sire=byId.get(clean(a.sireId)),dam=byId.get(clean(a.damId));
+  if(!eligible(a,sire,dam))continue;
+  dependencies.set(id,2);
+  for(const p of [sire,dam]){const k=clean(p.id);if(!children.has(k))children.set(k,[]);children.get(k).push(id);}
+ }
+ // Use the whole recorded graph to detect ancestral cycles, including
+ // those outside a valid immediate pair. Unknown ancestors are not invented.
+ function cycle(id){const seen=new Set(),active=new Set(),stack=[[id,false]];
+  while(stack.length){const [k,exit]=stack.pop();if(exit){active.delete(k);seen.add(k);continue;}
+   if(active.has(k))return true;if(seen.has(k)||!byId.has(k))continue;
+   if(seen.size+active.size>1024)return true;
+   active.add(k);const a=byId.get(k);stack.push([k,true],[clean(a.sireId),false],[clean(a.damId),false]);
+  }return false;
+ }
+ const resolved=new Map(),queue=[...byId].filter(([id,a])=>dog(a)&&!dependencies.has(id)).map(([id])=>id);
+ let changed=0;
+ function process(id,allow){
+  const a=byId.get(id),old=a.genetics?.loci||{},loci={...old};
+  const sire=resolved.get(clean(a.sireId)),dam=resolved.get(clean(a.damId));
+  for(const l of Object.keys(LOCI)){
+   const previous=old[l];if(previous&&previous.source!==SOURCE)continue;
+   if(!allow||!sire||!dam){if(previous)delete loci[l];continue;}
+   const p=options(sire,l),q=options(dam,l),map=new Map(),exact=!!(direct(sire,l)&&direct(dam,l));
+   for(const x of p)for(const y of q)for(const r of cross(l,x,y))map.set(r.alleles.join("/"),{...r,probability:exact?r.probability:null});
+   const possibleGenotypes=[...map.values()].sort((a,b)=>a.alleles.join("/").localeCompare(b.alleles.join("/")));
+   if(!possibleGenotypes.length){if(previous)delete loci[l];continue;}
+   loci[l]={source:SOURCE,status:possibleGenotypes.length===1?"model-inferred":"possible",alleles:possibleGenotypes.length===1?possibleGenotypes[0].alleles:[],possibleGenotypes,relatedAnimalIds:[clean(sire.id),clean(dam.id)]};
+  }
+  const next=same(loci,old)?a:{...a,genetics:{...a.genetics,loci}};if(next!==a)changed++;
+  resolved.set(id,next);
+ }
+ for(let i=0;i<queue.length;i++){const id=queue[i];process(id,dependencies.has(id)&&!cycle(id));for(const child of children.get(id)||[]){const left=dependencies.get(child)-1;dependencies.set(child,left);if(left===0)queue.push(child);}}
+ for(const [id,a] of byId)if(dog(a)&&!resolved.has(id))process(id,false);
+ return {state:changed?{...state,animals:state.animals.map(a=>resolved.get(clean(a?.id))||a)}:state,changed,skipped:false};
+}
+return Object.freeze({VERSION,SOURCE,LOCI,isDog:dog,cross,predict,editEvidence,reconcile});
+});
