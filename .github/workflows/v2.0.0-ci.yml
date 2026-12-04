@@ -108,6 +108,8 @@ jobs:
         run: node scripts/core-button-browser-smoke.mjs
       - name: Real Chromium click and canonical save for rabbit offspring genetics
         run: node scripts/rabbit-offspring-learning-browser-smoke.mjs
+      - name: Real Chromium dog and cat genetics editor transactions
+        run: node scripts/variant-genetics-browser-smoke.mjs
       - name: Build production monitoring bundle
         run: NODE_ENV=production npm run build:monitoring
       - name: Verify bundled monitoring architecture

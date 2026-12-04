@@ -114,12 +114,14 @@ const esc=v=>clean(v).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",
 function openForAnimal(id){
  const app=root.HerdHarborApp,doc=root.document,initial=app?.getState?.();
  if(!doc||!app?.commitState||!Array.isArray(initial?.animals))return false;
- const match=initial.animals.filter(a=>clean(a.id)===clean(id));
+ const match=initial.animals.filter(a=>clean(a?.id)===clean(id));
  if(match.length!==1||!dog(match[0]))return false;
  const target=match[0],session=()=>clean(root.HerdHarborCloud?.getSession?.()?.user?.id),account=session();
  if(owner(target)&&owner(target)!==account)return false;
  if(typeof doc.createElement("dialog").showModal!=="function")return false;
- doc.getElementById("hh-"+lowerTitle+"-genetics")?.remove();
+ // Closing an existing editor also releases its account-boundary listeners.
+ const previous=doc.getElementById("hh-"+lowerTitle+"-genetics");
+ if(previous?.open)previous.close();else previous?.remove();
  const dialog=doc.createElement("dialog");dialog.id="hh-"+lowerTitle+"-genetics";dialog.setAttribute("aria-label",title+" genetics");
  dialog.style.cssText="width:min(720px,94vw);max-height:90vh;overflow:auto;padding:20px;border-radius:12px;background:var(--card,#fff);color:var(--text,#222)";
  const idCounts=new Map();
@@ -129,7 +131,7 @@ function openForAnimal(id){
   const r=record(target,l),p=pair(l,r?.alleles),v=p?.join("/")||"",lock=locked(r);
   const choices=["",...def.alleles.flatMap((x,i)=>def.alleles.slice(i).map(y=>x+"/"+y))];
   return '<fieldset><legend>'+esc(def.label)+'</legend><p>'+esc(def.variant+" — "+def.note)+'</p><p><a target="_blank" rel="noopener noreferrer" href="'+esc(def.sourceUrl)+'">Scientific reference</a></p>'+
-   '<p>Recorded status: '+esc(r?.status||"Unknown")+(r?.source===SOURCE?' · '+esc((r.possibleGenotypes||[]).map(x=>x.alleles.join("/")).join(", ")):"")+'</p>'+
+   '<p>Recorded status: '+esc(r?.status||"Unknown")+(r?.source===SOURCE?' · '+esc((Array.isArray(r.possibleGenotypes)?r.possibleGenotypes:[]).map(x=>pair(l,x?.alleles)).filter(Boolean).map(x=>x.join("/")).join(", ")):"")+'</p>'+
    '<label>Genotype<select data-genotype="'+l+'"'+(lock?' disabled':'')+'>'+choices.map(x=>'<option value="'+esc(x)+'"'+(x===v?' selected':'')+'>'+esc(x||"Unknown / unchanged")+'</option>').join("")+'</select></label>'+
    '<label>Evidence reference<input data-reference="'+l+'" maxlength="250" value="'+esc(r?.evidenceRef)+'"'+(lock?' disabled':'')+'></label>'+
    '<label>Evidence type<select data-source="'+l+'"'+(lock?' disabled':'')+'><option value="breeder-reported">Breeder reported</option><option value="test-reported"'+(r?.source==="test-reported"?' selected':'')+'>Laboratory result reported by breeder</option></select></label>'+
@@ -139,10 +141,15 @@ function openForAnimal(id){
   '<button type="button" class="button button-primary" data-save>Save genetic evidence</button><h3>Pairing prediction (saved records)</h3><label>Other '+esc(lowerTitle)+'<select data-partner><option value="">Choose a partner</option>'+candidates.map(a=>'<option value="'+esc(a.id)+'">'+esc(a.name||a.id)+'</option>').join("")+'</select></label><div data-result aria-live="polite"></div><p data-error role="alert"></p><button type="button" class="button button-ghost" data-close>Close</button>';
  doc.body.appendChild(dialog);
  const error=dialog.querySelector("[data-error]"),result=dialog.querySelector("[data-result]");
- const current=()=>{const live=app.getState?.();return session()===account&&live===initial&&live.animals.filter(a=>clean(a.id)===clean(id)).length===1&&JSON.stringify(live.animals.find(a=>clean(a.id)===clean(id)))===snapshot?live:null;};
+ let invalidated=false;
+ const invalidate=()=>{invalidated=true;error.textContent="Account changed. Close and reopen genetics.";dialog.querySelector("[data-save]").disabled=true;dialog.querySelector("[data-partner]").disabled=true;};
+ doc.addEventListener("herdharbor:auth-boundary",invalidate);
+ doc.addEventListener("herdharbor:auth-session",invalidate);
+ const dispose=()=>{doc.removeEventListener("herdharbor:auth-boundary",invalidate);doc.removeEventListener("herdharbor:auth-session",invalidate);dialog.remove();};
+ const current=()=>{const live=app.getState?.();return !invalidated&&session()===account&&live===initial&&live.animals.filter(a=>clean(a?.id)===clean(id)).length===1&&JSON.stringify(live.animals.find(a=>clean(a?.id)===clean(id)))===snapshot?live:null;};
  const snapshot=JSON.stringify(target),candidateSnapshots=new Map(candidates.map(a=>[clean(a.id),JSON.stringify(a)]));
  dialog.querySelector("[data-close]").onclick=()=>dialog.close();
- dialog.addEventListener("close",()=>dialog.remove(),{once:true});
+ dialog.addEventListener("close",dispose,{once:true});
  dialog.querySelector("[data-partner]").onchange=()=>{
   if(!current()){result.textContent="Account or records changed. Reopen genetics.";return;}
   const key=dialog.querySelector("[data-partner]").value,partner=initial.animals.find(a=>clean(a.id)===key);
@@ -152,7 +159,7 @@ function openForAnimal(id){
   const pedigree=root.HerdHarborPedigreeEngine?.pedigreeRelationshipAnalysis?.({animals:initial.animals,animalAId:target.id,animalBId:partner.id,generations:5});
   const coi=pedigree?.projectedOffspringPedigreeCoi;
   const coverage=pedigree?.pedigreeCompleteness;
-  const pedigreeText=typeof coi==="number"&&Number.isFinite(coi)?"Projected recorded-pedigree COI: "+(coi*100).toFixed(2)+"%. Coverage: "+(100*coverage.animalA.coverage).toFixed(0)+"% / "+(100*coverage.animalB.coverage).toFixed(0)+"%. Unknown ancestry may underestimate relatedness. Not genomic COI.":"Recorded-pedigree COI unavailable; review ancestry.";
+  const pedigreeText=typeof coi==="number"&&Number.isFinite(coi)&&coverage?.animalA&&coverage?.animalB?"Projected recorded-pedigree COI: "+(coi*100).toFixed(2)+"%. Coverage: "+(100*coverage.animalA.coverage).toFixed(0)+"% / "+(100*coverage.animalB.coverage).toFixed(0)+"%. Unknown ancestry may underestimate relatedness. Not genomic COI.":"Recorded-pedigree COI unavailable; review ancestry.";
   result.innerHTML='<p>'+esc(pedigreeText)+'</p>'+analysis.loci.map(r=>'<p><strong>'+esc(LOCI[r.id].label)+'</strong>: '+(r.outcomes.length?r.outcomes.map(x=>esc(x.alleles.join("/")+(x.probability==null?" (possible)":" "+(x.probability*100)+"%"))).join(" · "):"Unavailable — record both parental genotypes.")+(r.riskGenotypeProbability==null?'': ' <span>Risk-associated conception genotypes: '+(r.riskGenotypeProbability*100)+'% (not clinical disease probability).</span>')+(r.traitGenotypeProbability==null?'':' <span>Tracked trait genotype: '+(r.traitGenotypeProbability*100)+'%.</span>')+(r.review?' <strong>Health-risk review required.</strong>':'')+'</p>').join("")+'<p>'+esc(analysis.merleNotice)+'</p>'+analysis.screening.map(x=>'<p>'+esc(x)+'</p>').join("")+'<p>Screening guidance is not a complete health clearance. Confirm current breed requirements with the breed club and veterinarian.</p>';
  };
  dialog.querySelector("[data-save]").onclick=()=>{
@@ -169,7 +176,7 @@ function openForAnimal(id){
   try{if(app.commitState({...live,animals:live.animals.map(a=>a===target?next:a)},title+" genetic evidence saved.")!==true){error.textContent="Evidence was not saved.";return;}dialog.close();app.refresh?.();}
   catch(_){error.textContent="Evidence was not saved.";}
  };
- try{dialog.showModal();return true;}catch(_){dialog.remove();return false;}
+ try{dialog.showModal();return true;}catch(_){dispose();return false;}
 }
 return Object.freeze({VERSION,SOURCE,LOCI,isSpecies:dog,cross,predict,editEvidence,reconcile,openForAnimal});
 }
