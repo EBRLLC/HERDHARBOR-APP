@@ -98,9 +98,11 @@ test("B1 reports pedigree completeness independently for both animals", () => {
 
 test("B1 lineage profile keeps repeated ancestors separate from cycles", () => {
   const shared = animal("shared", "Shared");
-  const subject = animal("subject", "Subject", { sireId: shared.id, damId: shared.id });
+  const sire = animal("sire", "Sire", {sex:"Male",sireId:shared.id});
+  const dam = animal("dam", "Dam", {sex:"Female",sireId:shared.id});
+  const subject = animal("subject", "Subject", { sireId: sire.id, damId: dam.id });
   const profile = Engine.lineageProfile({
-    animals: [subject, shared],
+    animals: [subject, sire, dam, shared],
     subject,
     generations: 3
   });

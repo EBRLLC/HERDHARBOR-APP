@@ -127,7 +127,7 @@ test("animal filter behavior remains search/species/sex/status compatible", () =
 
 test("animal create/edit/delete still pass through membership and integrity contracts", () => {
   assert.match(extractedSource, /deps\.allowsAnimalTransition\(liveState\.animals, nextAnimals\)/);
-  assert.match(extractedSource, /deps\.allowsAnimalTransition\(liveState\.animals \|\| \[\], \[\.\.\.\(liveState\.animals \|\| \[\]\), newAnimal\]\)/);
+  assert.match(extractedSource, /const nextAnimals = \[\.\.\.\(liveState\.animals \|\| \[\]\), newAnimal\];\s*if \(!checkSharedIntegrity\(nextAnimals\) \|\| !deps\.allowsAnimalTransition\(liveState\.animals \|\| \[\], nextAnimals\)\) return;/);
   // The old destructive cascade is replaced by dependency-preserving deletion.
   assert.match(extractedSource, /canineLineage\?\.validateDeletion\?\.\(liveState\.animals \|\| \[\], id, liveState\)/);
   assert.match(extractedSource, /if \(!deps\.saveState\("Animal deleted\."\)\)/);

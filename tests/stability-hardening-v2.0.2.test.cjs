@@ -7,6 +7,7 @@ const path = require("node:path");
 const Store = require("../herdharbor-state-store-v1.8.4.js");
 const Core = require("../rabbit-genetics-v1.6.1.js");
 const Inheritance = require("../rabbit-genetics-inheritance-v2.0.3.js");
+const Integrity = require("../breeding-integrity-v2.0.3.js");
 const read = name => fs.readFileSync(path.join(__dirname, "..", name), "utf8");
 const STATE = "herdharbor_pre_alpha_v1";
 const turn = () => new Promise(resolve => setImmediate(resolve));
@@ -46,6 +47,7 @@ function environment(initial = {}) {
 function runtime(initial = {}) {
   const env = environment(initial);
   env.window.HerdHarborStateStore = Store.create({ storage: env.storage });
+  env.window.HerdHarborBreedingIntegrity203 = Integrity;
   let source = read("herdharbor-app-runtime.js");
   source = source.replace("  initialize();\n})();", `
     toast = () => {};
