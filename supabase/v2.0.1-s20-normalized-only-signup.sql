@@ -173,7 +173,11 @@ as $s20_signup_ready$
   select exists (
     select 1
       from pg_catalog.pg_trigger t
-     where t.tgrelid = to_regclass('auth.users')
+     where t.tgrelid in (
+       select c.oid from pg_catalog.pg_class c
+       join pg_catalog.pg_namespace n on n.oid=c.relnamespace
+       where n.nspname='auth' and c.relname='users'
+     )
        and t.tgname = 'hh_s20_initialize_normalized_account'
        and t.tgenabled in ('O', 'A')
        and not t.tgisinternal
@@ -190,7 +194,11 @@ as $s20_signup_ready$
     and to_regclass('public.account_access') is not null
     and exists (
       select 1 from pg_catalog.pg_trigger t
-      where t.tgrelid=to_regclass('auth.users')
+      where t.tgrelid in (
+       select c.oid from pg_catalog.pg_class c
+       join pg_catalog.pg_namespace n on n.oid=c.relnamespace
+       where n.nspname='auth' and c.relname='users'
+     )
         and t.tgname='on_herdharbor_user_created'
         and t.tgenabled in ('O','A') and not t.tgisinternal
     )

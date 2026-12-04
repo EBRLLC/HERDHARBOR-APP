@@ -23,7 +23,10 @@ test("disposable PostgreSQL provisions new signup atomically, preserves Junior d
  INSERT INTO auth.users(id) VALUES('00000000-0000-4000-8000-000000000001');
  ${migrations}
  SET LOCAL ROLE anon;
- DO $$ BEGIN IF NOT public.herdharbor_normalized_signup_ready() THEN RAISE EXCEPTION 'ANON_PREFLIGHT_FAILED';END IF;END $$;
+ DO $ BEGIN
+ IF has_schema_privilege('anon','auth','USAGE') THEN RAISE EXCEPTION 'AUTH_SCHEMA_EXPOSED';END IF;
+ IF NOT public.herdharbor_normalized_signup_ready() THEN RAISE EXCEPTION 'ANON_PREFLIGHT_FAILED';END IF;
+ END $;
  RESET ROLE;
  DO $hh$
  DECLARE
