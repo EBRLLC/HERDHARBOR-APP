@@ -89,7 +89,7 @@ assert.match(appRuntime, /function exportAnimalTransfer\(/);
 assert.doesNotMatch(appRuntime, /function openAnimalQrCardForm\(/);
 assert.match(animalProfileRuntime, /function openAnimalQrCardForm\(/);
 assert.match(appRuntime, /HerdHarborAnimalProfileRuntime\?\.create/);
-assert.match(html, /protected cloud copy and an offline copy on this device/);
+assert.match(html, /saved on this device first and synced when a secure cloud connection is available/);
 assert.doesNotMatch(html, /stores data only on this device/, "onboarding no longer contradicts protected cloud sync");
 
 assert.match(cloud, /const STORAGE_KEY = "herdharbor_pre_alpha_v1"/);

@@ -3288,6 +3288,8 @@
     const root = document.querySelector("#hh-auth-root");
     if (root) root.hidden = true;
     document.documentElement.classList.remove("hh-auth-locked");
+    const form=document.getElementById("onboarding-form"),email=form?.elements?.email;
+    if(email&&session?.user?.email&&!email.value)email.value=session.user.email;
     buildAccountControls();
   }
 
@@ -3330,6 +3332,8 @@
     });
     root.querySelector("#hh-signin-tab").addEventListener("click", () => {
       if(authActionBusy)return;
+      root.querySelector("#hh-signup-password").value="";
+      root.querySelector("#hh-signup-confirm").value="";
       authMessage();
       showAuth("signin");
     });

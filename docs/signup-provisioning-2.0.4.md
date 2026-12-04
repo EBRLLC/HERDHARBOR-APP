@@ -1,0 +1,9 @@
+# Signup readiness and release sequence
+
+Read-only production catalog audit: normalized record/manifest tables, RLS, cohort RPC, CAS/group writers, conflict wrapper and stale legacy-write guard were present; the S20 signup initializer and anonymous readiness RPC were absent. The existing membership trigger provisioned Junior accounts after launch. No production account was created or altered during this audit.
+
+1. Verify a recoverable database backup and the exact migration ordering. Inspect both normalized write guards, the RLS/grants and actual signup configuration (confirmation redirects, SMTP, rate limits). Do not weaken email verification, RLS, the compatibility marker or the stale-client guard.
+2. Apply the reviewed `supabase/v2.0.1-s20-normalized-only-signup.sql` to the isolated staging project first. The migration is atomic and now rejects missing writer, account-access, legacy guard or RLS prerequisites.
+3. Verify anonymous readiness returns true, then create one controlled synthetic signup using the real GoTrue email flow; verify confirmation, sign-in, Junior access, normalized manifest and canonical first save. Check that a second device receives the new profile and that no legacy blob is created. The disposable PostgreSQL and browser fixtures exercise the code but cannot validate hosted SMTP/redirects or real GoTrue.
+4. Only after the staging gate succeeds, coordinate the migration and compatible client rollout. Older cached signup clients without the compatibility marker are intentionally rejected. Existing accounts are not migrated by this script. Check readiness again after applying and before deploying; monitor Auth errors without collecting passwords or confirmation tokens.
+5. If provisioning cannot be verified, leave registration closed, preserve existing accounts, and diagnose the specific dependency. Never disable the normalized-only protection to make the signup button appear to work.

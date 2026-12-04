@@ -36,6 +36,10 @@ begin
     raise exception using errcode='23514', message='HH_S20_CLIENT_UPDATE_REQUIRED';
   end if;
 
+  if not public.herdharbor_normalized_signup_ready() then
+    raise exception using errcode='55000', message='HH_S20_SIGNUP_PROVISIONING_UNAVAILABLE';
+  end if;
+
   -- This trigger runs in the same transaction that creates auth.users.
   -- Never initialize an account over pre-existing farm data.
   if exists (select 1 from public.herdharbor_user_data where user_id=new.id)
@@ -181,13 +185,51 @@ as $s20_signup_ready$
        and not t.tgisinternal
   ) and to_regprocedure('public.herdharbor_initialize_normalized_signup()') is not null
     and to_regclass('public.herdharbor_sync_records') is not null
-    and to_regclass('public.herdharbor_sync_manifest') is not null;
+    and to_regclass('public.herdharbor_sync_manifest') is not null
+    and to_regclass('public.herdharbor_sync_cohort') is not null
+    and to_regclass('public.account_access') is not null
+    and exists (
+      select 1 from pg_catalog.pg_trigger t
+      where t.tgrelid=to_regclass('auth.users')
+        and t.tgname='on_herdharbor_user_created'
+        and t.tgenabled in ('O','A') and not t.tgisinternal
+    )
+    and exists (
+      select 1 from pg_catalog.pg_trigger t
+      where t.tgrelid=to_regclass('public.herdharbor_user_data')
+        and t.tgname='herdharbor_legacy_write_cutover_guard'
+        and t.tgenabled in ('O','A') and not t.tgisinternal
+    )
+    and exists (
+      select 1 from pg_catalog.pg_trigger t
+      where t.tgrelid=to_regclass('public.herdharbor_sync_manifest')
+        and t.tgname='herdharbor_sync_manifest_touch'
+        and t.tgenabled in ('O','A') and not t.tgisinternal
+    )
+    and (select count(*) from pg_catalog.pg_class c
+         where c.oid in (to_regclass('public.herdharbor_sync_records'),to_regclass('public.herdharbor_sync_manifest'))
+           and c.relrowsecurity)=2
+    and coalesce(has_table_privilege('authenticated',to_regclass('public.herdharbor_sync_records'),'SELECT'),false)
+    and coalesce(has_table_privilege('authenticated',to_regclass('public.herdharbor_sync_manifest'),'SELECT'),false)
+    and coalesce(has_function_privilege('authenticated',to_regprocedure('public.herdharbor_sync_cohort_status()'),'EXECUTE'),false)
+    and coalesce(has_function_privilege('authenticated',to_regprocedure('public.herdharbor_sync_apply_record(text,text,jsonb,text,bigint,boolean,text)'),'EXECUTE'),false)
+    and coalesce(has_function_privilege('authenticated',to_regprocedure('public.herdharbor_sync_apply_record_group(jsonb,text)'),'EXECUTE'),false);
 $s20_signup_ready$;
 
 revoke all on function public.herdharbor_normalized_signup_ready()
   from public, anon, authenticated;
 grant execute on function public.herdharbor_normalized_signup_ready()
   to anon, authenticated;
+
+-- Do not install a partially functioning registration trigger. If any
+-- dependency is missing, abort this migration as one transaction.
+do $s20_preflight$
+begin
+  if not public.herdharbor_normalized_signup_ready() then
+    raise exception using errcode='55000',message='HH_S20_SIGNUP_PREREQUISITES_MISSING';
+  end if;
+end
+$s20_preflight$;
 
 -- PostgREST must see the new RPC before the corresponding client build ships.
 notify pgrst, 'reload schema';

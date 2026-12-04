@@ -79,6 +79,7 @@ jobs:
           node --test tests/v2.0.2-postgres-restore.test.cjs
           node --test tests/v2.0.2-recovery-rollback-guard.test.cjs
            node --test tests/v2.0.2-auth-only-recovery-sql.test.cjs
+           node --test tests/normalized-signup-provisioning-v2.0.4.test.cjs
            node --test tests/v2.0.2-release-snapshot-escrow.test.cjs
       - name: Run complete HerdHarbor regression suite in UTC
         env:
@@ -110,6 +111,8 @@ jobs:
         run: node scripts/rabbit-offspring-learning-browser-smoke.mjs
       - name: Real Chromium dog and cat genetics editor transactions
         run: node scripts/variant-genetics-browser-smoke.mjs
+      - name: Real Chromium signup, confirmation and onboarding transactions
+        run: node scripts/signup-browser-smoke.mjs
       - name: Build production monitoring bundle
         run: NODE_ENV=production npm run build:monitoring
       - name: Verify bundled monitoring architecture
