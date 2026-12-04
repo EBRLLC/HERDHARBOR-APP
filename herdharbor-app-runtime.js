@@ -3938,9 +3938,15 @@
     commitState: (next, message = "") => {
       if (!next || typeof next !== "object") return false;
       if (next === state) return saveState(message);
-      const assessment = window.HerdHarborBreedingIntegrity203?.validateMutation?.(state,next);
-      if (!assessment?.ok) {
-        toast(assessment?.errors?.[0]?.detail || "Breeding integrity safeguards are unavailable.", "error");
+      try {
+        const assessment = window.HerdHarborBreedingIntegrity203?.validateMutation?.(state,next);
+        if (!assessment?.ok) {
+          toast(assessment?.errors?.[0]?.detail || "Breeding integrity safeguards are unavailable.", "error");
+          return false;
+        }
+      } catch (error) {
+        console.warn("Replacement state validation failed.", error);
+        toast("Record validation failed. No changes were saved.", "error");
         return false;
       }
       // The canonical store may reject a write (quota/storage failure).

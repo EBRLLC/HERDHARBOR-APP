@@ -47,7 +47,7 @@ test("release identities agree across app, PWA, manifest and Android package",()
 });
 test("cold PWA install preloads every versioned canine script and style",async()=>{
   const canine=getCanineAssets();
-  assert.equal(canine.length,11,"Two 2.0.3 canine scripts extend the original shell.");
+  assert.equal(canine.length,12,"The canine genetics adapter extends the 2.0.3 shell.");
   const h=installHarness();await h.pending;
   for(const asset of canine){
     const expected="https://app.herdharbor.com/"+asset;
