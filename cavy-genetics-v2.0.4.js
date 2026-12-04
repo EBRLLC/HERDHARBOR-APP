@@ -76,13 +76,14 @@ function sharedAccount(animal,sire,dam){
 }
 function parentageSupported(animal){
  const status=clean(animal?.paternityStatus).toLowerCase();
- if(["unresolved","unknown","recorded-unverified"].includes(status))return false;
- const potential=Array.isArray(animal?.potentialSireIds)?animal.potentialSireIds.filter(Boolean):[];
- if(!clean(animal?.sireId)&&potential.length)return false;
+ if(["unresolved","unresolved-multiple-sires","unknown","recorded-unverified","disputed"].includes(status))return false;
+ const potential=[...new Set((Array.isArray(animal?.potentialSireIds)?animal.potentialSireIds:[]).map(clean).filter(Boolean))];
+ const sireId=clean(animal?.sireId);
+ const attributed=status==="breeder-attributed"&&!!clean(animal?.paternityEvidence?.reference||animal?.parentageEvidenceRef);
+ if(potential.length&&(!potential.includes(sireId)||(potential.length>1&&!attributed)))return false;
  // A birth-linked pup must have explicit, traceable paternity to inherit
  // a specific model genotype; old records without evidence remain unverified.
- if(clean(animal?.sourceBirthId))return status==="breeder-attributed"&&
-   !!clean(animal?.paternityEvidence?.reference||animal?.parentageEvidenceRef);
+ if(clean(animal?.sourceBirthId))return attributed;
  return true;
 }
 function familyLocus(locus,sire,dam){
@@ -136,7 +137,10 @@ function reconcile(state){
    if(visiting.has(id))return byId.get(id); // no inferred use from a cyclic pedigree
    visiting.add(id);
    const animal=byId.get(id);
-   for(const parentId of [clean(animal.sireId),clean(animal.damId)]){
+   // Preflight before recursively resolving. Cyclic or over-depth ancestry
+   // must not drive a recursive stack overflow or consume stale inferred loci.
+   const unsafeAncestry=ancestryCycle(id,byId);
+   if(!unsafeAncestry)for(const parentId of [clean(animal.sireId),clean(animal.damId)]){
      if(parentId&&unique(parentId))resolve(parentId);
    }
    visiting.delete(id);
@@ -147,7 +151,7 @@ function reconcile(state){
    const safe=sire&&dam&&sire!==dam&&sire!==animal&&dam!==animal&&
      isCavy(sire)&&isCavy(dam)&&parentageSupported(animal)&&
      clean(sire.sex).toLowerCase()==="male"&&clean(dam.sex).toLowerCase()==="female"&&
-     sharedAccount(animal,sire,dam)&&!ancestryCycle(id,byId);
+     sharedAccount(animal,sire,dam)&&!unsafeAncestry;
    const oldLoci=animal.genetics?.loci||{};
    let loci=null;
    for(const locus of Object.keys(LOCI)){

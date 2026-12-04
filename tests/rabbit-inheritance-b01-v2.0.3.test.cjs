@@ -122,3 +122,19 @@ test('browser script dependencies are ordered before app execution', () => {
   assert.ok(advanced >= 0 && compat > advanced && runtimeEngine > compat);
   assert.ok(inheritance > runtimeEngine && app > inheritance);
 });
+
+test("an upstream ancestry loop retracts inferred kit genetics even when it does not include the kit",()=>{
+ const sire=rabbit("s",["B","B"]),dam=rabbit("d",["b","b"]),kit=rabbit("k",null,{sireId:"s",damId:"d"});
+ const state={animals:[sire,dam,kit,rabbit("a",null)]};
+ Inheritance.reconcile(state,engine);
+ assert.deepEqual(locus(kit).alleles,["B","b"]);
+ sire.sireId="a";state.animals[3].sireId="s";
+ Inheritance.reconcile(state,engine);
+ assert.equal(locus(kit),undefined);
+ assert.equal(locus(sire).source,"dna");
+});
+test("whitespace-equivalent parent identifiers are ambiguous, not first or last record wins",()=>{
+ const state={animals:[rabbit("s",["B","B"]),rabbit(" s ",["b","b"]),rabbit("d",["b","b"]),rabbit("k",null,{sireId:"s",damId:"d"})]};
+ Inheritance.reconcile(state,engine);
+ assert.equal(locus(state.animals[3]),undefined);
+});

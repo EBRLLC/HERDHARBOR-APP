@@ -415,3 +415,15 @@ test('normalized record serializer round-trips cavy genotype evidence and inferr
  assert.ok(inferred.possibleGenotypes.every(row=>row.probability>=0));
  assert.equal(genetics.reconcile(restored).changed,0);
 });
+
+test("manual cavy records cannot infer from a disputed or conflicting sire candidate",()=>{
+ const sire={id:"s",species:"Cavy",sex:"Male",genetics:{loci:{roan:{alleles:["rn","rn"],source:"breeder-reported",status:"breeder-reported"}}}};
+ const dam={id:"d",species:"Cavy",sex:"Female",genetics:{loci:{roan:{alleles:["rn","rn"],source:"breeder-reported",status:"breeder-reported"}}}};
+ const child={id:"p",species:"Cavy",sireId:"s",damId:"d"};
+ assert.equal(genetics.reconcile({animals:[sire,dam,child]}).changed,1);
+ for(const variant of [{paternityStatus:"disputed"},{paternityStatus:"unresolved-multiple-sires"},{potentialSireIds:["other"]},{potentialSireIds:["s","other"]}]){
+  assert.equal(genetics.reconcile({animals:[sire,dam,{...child,...variant}]}).changed,0);
+ }
+ const confirmed={...child,potentialSireIds:["s","other"],paternityStatus:"breeder-attributed",paternityEvidence:{reference:"breeding evidence"}};
+ assert.equal(genetics.reconcile({animals:[sire,dam,confirmed]}).changed,1);
+});

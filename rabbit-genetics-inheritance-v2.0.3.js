@@ -9,7 +9,7 @@
   const SOURCE = "family-inferred";
   const UNKNOWN = "_";
   const own = (o, k) => Object.prototype.hasOwnProperty.call(o || {}, k);
-  const id = value => String(value == null ? "" : value);
+  const id = value => String(value == null ? "" : value).trim();
   const isRabbit = a => /^(rabbit|rabbits)$/i.test(String(a?.species || "").trim());
   const valid = p => Array.isArray(p) && p.length === 2 && p.every(a => a && a !== UNKNOWN);
   const key = p => Array.isArray(p) ? p.join("\u0000") : "";
@@ -27,7 +27,7 @@
   const ownerKey = animal => id(animal?.ownerId || animal?.userId || animal?.accountId).trim();
   const parentageAllowed = child => {
     const status = id(child?.paternityStatus).trim().toLowerCase();
-    if (["unknown", "unresolved", "recorded-unverified", "disputed"].includes(status)) return false;
+    if (["unknown", "unresolved", "unresolved-multiple-sires", "recorded-unverified", "disputed"].includes(status)) return false;
     if (!id(child?.sireId).trim() || !id(child?.damId).trim() ||
         id(child?.sireId) === id(child?.damId)) return false;
     const choices = Array.isArray(child?.potentialSireIds)
@@ -42,16 +42,19 @@
     const owners = [child, sire, dam].map(ownerKey);
     if (owners.some(Boolean) && (!owners.every(Boolean) || !owners.every(o => o === owners[0]))) return false;
     // Ancestry loops cannot be treated as independent Mendelian evidence.
-    const seen = new Set(), pending = [id(child.sireId), id(child.damId)];
+    const active = new Set([id(child.id)]), visited = new Set();
+    const pending = [{ key: id(child.sireId), exit: false }, { key: id(child.damId), exit: false }];
     while (pending.length) {
-      const next = pending.pop();
+      const { key: next, exit } = pending.pop();
       if (!next) continue;
-      if (next === id(child.id)) return false;
-      if (seen.has(next)) continue;
-      seen.add(next);
-      if (seen.size > 256) return false;
+      if (exit) { active.delete(next); visited.add(next); continue; }
+      if (active.has(next)) return false;
+      if (visited.has(next)) continue;
       const parent = byId.get(next);
-      if (parent) pending.push(id(parent.sireId), id(parent.damId));
+      if (!parent) continue;
+      if (active.size + visited.size > 256) return false;
+      active.add(next);
+      pending.push({ key: next, exit: true }, { key: id(parent.sireId), exit: false }, { key: id(parent.damId), exit: false });
     }
     return true;
   };
@@ -73,15 +76,17 @@
     const safeRabbits = rabbits.filter(a => uniqueId(id(a.id)));
     const byId = new Map(safeRabbits.map(a => [id(a.id), a]));
     const childrenByParent = new Map();
+    const trustedFamilies = new Set();
     for (const child of safeRabbits) {
       if (!safeFamily(child, byId.get(id(child.sireId)), byId.get(id(child.damId)), byId)) continue;
+      trustedFamilies.add(id(child.id));
       for (const parentId of new Set([id(child.sireId), id(child.damId)])) {
         if (!uniqueId(parentId) || parentId === id(child.id) || !byId.has(parentId)) continue;
         if (!childrenByParent.has(parentId)) childrenByParent.set(parentId, []);
         childrenByParent.get(parentId).push(child);
       }
     }
-    const base = new Map(rabbits.map(a => [id(a.id), stripAuto(a)]));
+    const base = new Map(safeRabbits.map(a => [id(a.id), stripAuto(a)]));
     const locusDefinitions = engine.RABBIT_LOCI || engine.LOCI;
     const loci = engine.RABBIT_LOCI
       ? (engine.DISPLAY_LOCI || Object.keys(locusDefinitions))
@@ -127,7 +132,7 @@
         const notes = [];
         const sire = byId.get(id(animal.sireId));
         const dam = byId.get(id(animal.damId));
-        const validParents = safeFamily(animal, sire, dam, byId);
+        const validParents = trustedFamilies.has(id(animal.id));
         const safeSire = validParents ? sire : null;
         const safeDam = validParents ? dam : null;
         const sireOptions = options(safeSire, locus), damOptions = options(safeDam, locus);
