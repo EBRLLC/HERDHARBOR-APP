@@ -133,3 +133,24 @@ test('applying an import does not mutate the caller state', () => {
   assert.equal(original.animals.length, 0);
   assert.equal(result.state.animals.length, 7);
 });
+
+test("contradictory registration and tattoo targets require explicit review",()=>{
+ const state={animals:[{id:"a",name:"Maple",species:"Rabbit",registrationNumber:"R-100"},{id:"b",name:"Other",species:"Rabbit",tattoo:"M100"}]};
+ const plan=Core.buildImportPlan(state,samplePedigree());assert.equal(plan.canCommit,false);
+ assert.ok(plan.conflicts.some(x=>x.type==="ambiguous-match"&&x.role==="subject"));
+});
+test("review flags existing parent conflicts and prevents forged plan bypass",()=>{
+ const input=samplePedigree(),state={animals:[{id:"m",name:"Maple",species:"Rabbit",registrationNumber:"R-100",sireId:"old",sex:"Female",breed:"Holland Lop"},{id:"old",name:"Old sire",species:"Rabbit",sex:"Male"}]};
+ const plan=Core.buildImportPlan(state,input);assert.equal(plan.canCommit,false);assert.ok(plan.conflicts.some(x=>x.type==="parentage-conflict"));
+ assert.throws(()=>Core.applyImportPlan(state,{...plan,conflicts:[]},{allowConflicts:true}),/parentage and identity conflicts/);
+ assert.equal(state.animals[0].sireId,"old");
+});
+test("same animal in both direct parent roles cannot be imported",()=>{
+ const state={animals:[]},plan=Core.buildImportPlan(state,{subject:{name:"Kit"},sire:{name:"One",registrationNumber:"x"},dam:{name:"One",registrationNumber:"x"}});
+ assert.equal(plan.canCommit,false);assert.ok(plan.conflicts.some(x=>x.type==="same-parent"));
+});
+test("species-scoped identifiers never select a dog for rabbit merge",()=>{
+ const state={animals:[{id:"dog",species:"Dog",registrationNumber:"R-100",name:"Maple"}]};
+ const plan=Core.buildImportPlan(state,samplePedigree());assert.equal(plan.canCommit,true);
+ const applied=Core.applyImportPlan(state,plan);assert.equal(applied.state.animals[0].species,"Dog");assert.notEqual(applied.subjectAnimalId,"dog");
+});

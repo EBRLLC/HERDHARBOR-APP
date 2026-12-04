@@ -149,15 +149,17 @@
   function findExistingAnimal(animals, incoming) {
     const records = Array.isArray(animals) ? animals : [];
     const incomingSpecies = norm(incoming?.species);
-    for (const [field, value] of identifierPairs(incoming)) {
-      let matches = records.filter((record) => compact(record?.[field]) === value);
-      if (incomingSpecies) {
-        const sameSpecies = matches.filter((record) => !norm(record?.species) || norm(record?.species) === incomingSpecies);
-        if (sameSpecies.length) matches = sameSpecies;
-      }
-      if (matches.length === 1) return { animal: matches[0], reason: field, ambiguous: false };
-      if (matches.length > 1) return { animal: null, reason: field, ambiguous: true, matches };
+    // Identifiers are species scoped. Every supplied identifier must agree;
+    // one matching registration cannot hide a contradictory tattoo or tag.
+    const sameSpecies = records.filter(record=>!norm(record?.species)||norm(record?.species)===incomingSpecies);
+    const hits=new Map();let firstReason="";
+    for(const [field,value] of identifierPairs(incoming)){
+      const matches=sameSpecies.filter(record=>compact(record?.[field])===value);
+      if(matches.length>1)return {animal:null,reason:field,ambiguous:true,matches};
+      if(matches.length===1){if(!firstReason)firstReason=field;hits.set(matches[0],field);}
     }
+    if(hits.size>1)return {animal:null,reason:"conflicting-identifiers",ambiguous:true,matches:[...hits.keys()]};
+    if(hits.size===1)return {animal:[...hits.keys()][0],reason:firstReason,ambiguous:false};
 
     const name = norm(incoming?.name);
     if (!name) return { animal: null, reason: "", ambiguous: false };
@@ -173,6 +175,7 @@
       const narrowed = matches.filter((record) => clean(record?.dob, 32) === dob);
       if (narrowed.length) matches = narrowed;
     }
+    // A different recorded identifier is not a safe name-only match.
     if (matches.length === 1) return { animal: matches[0], reason: "name-context", ambiguous: false };
     if (matches.length > 1) return { animal: null, reason: "name-context", ambiguous: true, matches };
     return { animal: null, reason: "", ambiguous: false };
@@ -198,6 +201,44 @@
     const damPath = [...meta.path, "dam"].join("");
     const byPath = (pathText) => ROLE_PATHS.find((row) => row.path.join("") === pathText)?.role || "";
     return { sireRole: byPath(sirePath), damRole: byPath(damPath) };
+  }
+
+  function linkConflicts(animals, actions) {
+    const issues=[], records=new Map(), duplicates=new Set(), proposed=new Map();
+    const add=(type,action,field,existing,incoming)=>issues.push({type,role:action.role,animalId:action.animalId,field,existing,incoming});
+    for(const animal of animals){const id=clean(animal?.id);if(!id)continue;if(records.has(id))duplicates.add(id);else records.set(id,animal);}
+    for(const action of actions){
+      if(!["create","merge","link"].includes(action.mode))continue;
+      const id=clean(action.animalId),existing=records.get(id);
+      if(!id||duplicates.has(id))add("ambiguous-target",action,"id",id,id);
+      if(action.mode==="create"&&existing)add("target-id-collision",action,"id",id,id);
+      if(action.mode==="merge"&&!existing)add("missing-target",action,"id",id,id);
+      if(!proposed.has(id))proposed.set(id,{...existing, id});
+      const target=proposed.get(id);
+      for(const field of ["sireId","damId"]){
+        const prior=clean(target[field]),incoming=clean(action[field]);
+        if(!incoming)continue;
+        if(prior&&prior!==incoming)add("parentage-conflict",action,field,prior,incoming);
+        else target[field]=incoming;
+      }
+      if(clean(target.sireId)&&clean(target.sireId)===clean(target.damId))add("same-parent",action,"sireId",target.sireId,target.damId);
+    }
+    // A later occurrence of a shared ancestor may supply previously missing
+    // parent links, but never a second incompatible pedigree.
+    const graph=new Map([...records,...proposed]);
+    for(const [id,record] of proposed){
+      const source=actions.find(a=>clean(a.animalId)===id);
+      for(const field of ["sireId","damId"]){
+        const parent=clean(record[field]);if(!parent)continue;
+        const seen=new Set(),stack=[parent];
+        while(stack.length){
+          const key=stack.pop();if(key===id){add("ancestry-cycle",source,field,id,parent);break;}
+          if(seen.has(key))continue;seen.add(key);
+          const row=graph.get(key);if(row)for(const p of [clean(row.sireId),clean(row.damId)])if(p&&!seen.has(p))stack.push(p);
+        }
+      }
+    }
+    return issues;
   }
 
   function buildImportPlan(inputState, extractionInput) {
@@ -262,6 +303,7 @@
       action.damId = links.damRole ? (roleToTargetId[links.damRole] || "") : "";
     }
 
+    conflicts.push(...linkConflicts(animals,actions));
     const subject = actions.find((action) => action.role === "subject" && action.mode !== "blocked");
     if (!subject) warnings.push("No subject animal is ready to import.");
     return {
@@ -298,6 +340,8 @@
       if (existing && norm(existing.species || DEFAULT_SPECIES) !== "rabbit")
         throw new Error("Paper pedigree AI cannot overwrite another species.");
     }
+    const structural=linkConflicts(state.animals,plan.actions||[]);
+    if(structural.length)throw new Error("Resolve pedigree parentage and identity conflicts before importing.");
     const importedAt = nowIso();
     const touchedIds = [];
 
@@ -346,6 +390,17 @@
       touchedIds.push(animal.id);
     }
 
+    // A repeated occurrence can contain additional compatible ancestry.
+    // Apply links only after every target has been created, and never replace
+    // a recorded parent. The structural preflight above rejects contradictions.
+    for(const action of plan.actions||[]){
+      if(action.mode!=="link")continue;
+      const target=state.animals.find(row=>String(row.id)===String(action.animalId));
+      if(!target)throw new Error("Linked pedigree target was not found.");
+      mergeMissing(target,action.incoming);
+      for(const field of ["sireId","damId"])if(!target[field]&&action[field])target[field]=action[field];
+      target.updatedAt=importedAt;touchedIds.push(target.id);
+    }
     return {
       state,
       subjectAnimalId: plan.actions.find((action) => action.role === "subject")?.animalId || "",
