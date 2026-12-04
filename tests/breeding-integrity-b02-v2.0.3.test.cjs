@@ -66,3 +66,58 @@ test('historic Feline and Guinea Pig aliases preserve same-species parentage',()
  after.animals.find(a=>a.id==='pup').sireId='rabbit';
  assert.ok(contract.validateMutation(before,after).errors.some(e=>e.code==='cross-species-parent'));
 });
+
+test("dependent animal, breeding and litter edges are checked when the parent changes",()=>{
+ const before=base();
+ before.animals.push({id:"kit",species:"Rabbit",sireId:"buck",damId:"doe"});
+ before.breedings.push({id:"b",maleId:"buck",femaleId:"doe"});
+ before.litters.push({id:"l",breedingId:"b",sireId:"buck",damId:"doe"});
+ const after=structuredClone(before);
+ after.animals[0].species="Cat";
+ let issues=contract.validateMutation(before,after).errors;
+ for(const collection of ["animals","breedings","litters"])assert.ok(issues.some(i=>i.collection===collection));
+ after.animals[0].species="Rabbit";
+ after.animals[0].sex="Female";
+ issues=contract.validateMutation(before,after).errors;
+ for(const collection of ["animals","breedings","litters"])assert.ok(issues.some(i=>i.collection===collection&&i.code==="parent-sex-conflict"));
+});
+test("historical defects stay repairable and do not block unrelated edits",()=>{
+ const before=base();
+ before.animals.push({id:"old",species:"Rabbit",sireId:"dog",name:"Old"});
+ const after=structuredClone(before);
+ after.animals[3].name="New name";
+ assert.equal(contract.validateMutation(before,after).ok,true);
+ after.animals[3].sireId="buck";
+ assert.equal(contract.validateMutation(before,after).ok,true);
+});
+test("detects identical duplicates, circular imports and previously unresolved edges",()=>{
+ const before=base();
+ const duplicate=structuredClone(before);
+ duplicate.animals.push(structuredClone(duplicate.animals[0]));
+ assert.ok(contract.validateMutation(before,duplicate).errors.some(i=>i.code==="duplicate-id"));
+ before.animals.push({id:"kit",species:"Rabbit",sireId:"missing"});
+ const after=structuredClone(before);
+ after.animals.push({id:"missing",species:"Rabbit",sireId:"kit"});
+ assert.ok(contract.validateMutation(before,after).errors.some(i=>i.code==="ancestry-cycle"));
+ const prior=structuredClone(after), unrelated=structuredClone(after);
+ unrelated.animals[0].name="Buck";
+ assert.equal(contract.validateMutation(prior,unrelated).ok,true);
+});
+test("rejects cross-account parentage and edits to linked breeding ancestry",()=>{
+ const before=base();
+ before.animals[0].ownerId="one";before.animals[1].ownerId="one";
+ before.animals.push({id:"kit",species:"Rabbit",ownerId:"one",sireId:"buck",damId:"doe"});
+ before.animals.push({id:"buck2",species:"Rabbit",sex:"Male",ownerId:"one"});
+ before.breedings.push({id:"b",maleId:"buck",femaleId:"doe"});
+ before.litters.push({id:"l",breedingId:"b",sireId:"buck",damId:"doe"});
+ const after=structuredClone(before);
+ after.animals[0].ownerId="two";after.breedings[0].maleId="buck2";
+ const issues=contract.validateMutation(before,after).errors;
+ assert.ok(issues.some(i=>i.code==="cross-account-parent"));
+ assert.ok(issues.some(i=>i.code==="litter-parentage-mismatch"));
+});
+test("animal create/edit uses shared guard before mutating canonical state",()=>{
+ const source=fs.readFileSync(path.join(__dirname,"../animal-profile-runtime-v1.8.3.js"),"utf8");
+ assert.match(source,/integrity\?\.validateMutation\?\.\(liveState, \{ \.\.\.liveState, animals: nextAnimals \}\)/);
+ assert.equal((source.match(/!checkSharedIntegrity\(nextAnimals\)/g)||[]).length,2);
+});

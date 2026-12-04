@@ -16,7 +16,7 @@
       "guinea pig":"cavy","guinea pigs":"cavy",
       "guinea-pig":"cavy","guinea-pigs":"cavy"
     };
-    return aliases[value]||value.replace(/s$/, "");
+    return Object.prototype.hasOwnProperty.call(aliases,value) ? aliases[value] : value.replace(/s$/, "");
   };
   const error = (code, collection, id, detail) => ({ code, collection, id, detail });
   const index = records => {
@@ -32,69 +32,126 @@
   };
   const collections = ["animals", "breedings", "litters"];
   const identity = record => clean(record?.id);
-  const changedIds = (before, after) => {
-    const previous = new Map((before || []).filter(x => identity(x)).map(x => [identity(x), JSON.stringify(x)]));
-    return new Set((after || []).filter(x => identity(x) && previous.get(identity(x)) !== JSON.stringify(x)).map(identity));
+  const owner = record => clean(record?.ownerId || record?.userId || record?.accountId);
+  const ref = value => typeof value === "string" || typeof value === "number" ? clean(value) : "";
+  const roles = [["sireId","male"],["damId","female"]];
+  const roleConflict = (record, role) => {
+    const value = clean(record?.sex).toLowerCase();
+    return role === "male" ? /^(female|doe|sow|cow|ewe|mare|queen|bitch)$/.test(value)
+      : /^(male|buck|boar|bull|ram|stallion|tom)$/.test(value);
   };
+  const rows = (state, name) => Array.isArray(state?.[name]) ? state[name] : [];
+  const counts = records => {
+    const result = new Map();
+    for (const record of records) {
+      const id = identity(record);
+      if (id) result.set(id, (result.get(id) || 0) + 1);
+    }
+    return result;
+  };
+  const pairSpeciesConflict = (a,b) => !!(species(a) && species(b) && species(a) !== species(b));
+  const pairOwnerConflict = (a,b) => !!(owner(a) && owner(b) && owner(a) !== owner(b));
 
-  function validateMutation(before, after) {
-    const errors = [];
-    if (!after || !Array.isArray(after.animals)) return { ok: false, errors: [error("missing-animals", "animals", "", "Animal collection unavailable.")] };
-    const animals = index(after.animals), breedings = index(after.breedings || []);
-    const litters = index(after.litters || []);
-    const changed = Object.fromEntries(collections.map(name => [name, changedIds(before?.[name], after[name])]));
-    for (const name of collections) {
-      const records = Array.isArray(after[name]) ? after[name] : [];
-      const counts = new Map();
-      for (const record of records) if (identity(record)) counts.set(identity(record), (counts.get(identity(record)) || 0) + 1);
-      for (const [id, count] of counts) if (count > 1 && (
-        changed[name].has(id) || !(before?.[name] || []).some(old => identity(old) === id)
-      )) errors.push(error("duplicate-id", name, id, "Record IDs must be unique."));
-    }
-    const checkAnimalParent = (record, field) => {
-      const parentId = clean(record[field]);
-      if (!parentId) return;
-      if (parentId === identity(record)) {
-        errors.push(error("self-parent", "animals", identity(record), field + " cannot reference itself."));
-        return;
-      }
-      if (animals.duplicateIds.has(parentId)) {
-        errors.push(error("ambiguous-parent", "animals", identity(record), field + " matches multiple animal records."));
-        return;
-      }
-      const parent = animals.byId.get(parentId);
-      // Unknown imported/external pedigree ancestors remain explicit references.
-      // Do not manufacture a local animal, or erase historical ancestry.
-      if (parent && species(parent) !== species(record)) {
-        errors.push(error("cross-species-parent", "animals", identity(record), field + " belongs to another species."));
-      }
+  // Compare findings, not whole record JSON. A name/weight/genetics edit must
+  // not turn a pre-existing imported pedigree defect into a new save failure.
+  function findings(state) {
+    const result = new Map();
+    const animals = index(rows(state,"animals"));
+    const breedings = index(rows(state,"breedings"));
+    const add = (code, collection, record, detail, evidence = []) => {
+      const id = identity(record);
+      result.set(JSON.stringify([code,collection,id,...evidence]), error(code,collection,id,detail));
     };
-    for (const record of after.animals) if (changed.animals.has(identity(record))) {
-      checkAnimalParent(record, "sireId");
-      checkAnimalParent(record, "damId");
-      if (identity(record) && clean(record.sireId) && clean(record.sireId) === clean(record.damId)) {
-        errors.push(error("same-parent", "animals", identity(record), "Sire and dam cannot reference the same animal."));
+    const parent = (record, field, role, collection) => {
+      const value = record[field], key = ref(value);
+      if (value != null && value !== "" && typeof value !== "string" && typeof value !== "number") {
+        add("malformed-parent",collection,record,field+" must be an animal ID.",[field,typeof value]);
+        return null;
       }
+      if (!key) return null;
+      if (collection === "animals" && key === identity(record)) {
+        add("self-parent",collection,record,field+" cannot reference itself.",[field,key]);
+        return null;
+      }
+      if (animals.duplicateIds.has(key)) {
+        add(collection === "animals" ? "ambiguous-parent" : collection === "breedings" ? "ambiguous-breeding-animal" : "ambiguous-litter-parent",
+          collection,record,field+" matches multiple animal records.",[field,key]);
+        return null;
+      }
+      const p = animals.byId.get(key);
+      if (!p) return null; // External or not-yet-imported ancestor: keep reference.
+      if (pairSpeciesConflict(record,p)) add("cross-species-parent",collection,record,field+" belongs to another species.",[field,key,species(record),species(p)]);
+      if (pairOwnerConflict(record,p)) add("cross-account-parent",collection,record,field+" belongs to another account.",[field,key,owner(record),owner(p)]);
+      if (roleConflict(p,role)) add("parent-sex-conflict",collection,record,field+" has a conflicting recorded sex.",[field,key,clean(p.sex).toLowerCase()]);
+      return p;
+    };
+    for (const record of rows(state,"animals")) {
+      if (!record || !identity(record)) continue;
+      for (const [field,role] of roles) parent(record,field,role,"animals");
+      if (ref(record.sireId) && ref(record.sireId) === ref(record.damId)) add("same-parent","animals",record,"Sire and dam cannot reference the same animal.",[ref(record.sireId)]);
     }
-    for (const record of after.breedings || []) if (changed.breedings.has(identity(record))) {
-      const maleId = clean(record.maleId), femaleId = clean(record.femaleId);
-      if (maleId && femaleId && maleId === femaleId) errors.push(error("same-breeding-animal", "breedings", identity(record), "A breeding cannot pair an animal with itself."));
-      const male = animals.byId.get(maleId), female = animals.byId.get(femaleId);
-      if (male && female && species(male) !== species(female)) errors.push(error("cross-species-breeding", "breedings", identity(record), "Breeding pair species differ."));
-      if (maleId && animals.duplicateIds.has(maleId) || femaleId && animals.duplicateIds.has(femaleId)) errors.push(error("ambiguous-breeding-animal", "breedings", identity(record), "Breeding references a duplicate animal ID."));
+    for (const record of rows(state,"breedings")) {
+      if (!record || !identity(record)) continue;
+      const male = parent(record,"maleId","male","breedings"), female = parent(record,"femaleId","female","breedings");
+      if (ref(record.maleId) && ref(record.maleId) === ref(record.femaleId)) add("same-breeding-animal","breedings",record,"A breeding cannot pair an animal with itself.",[ref(record.maleId)]);
+      if (male && female && pairSpeciesConflict(male,female)) add("cross-species-breeding","breedings",record,"Breeding pair species differ.",[identity(male),identity(female),species(male),species(female)]);
+      if (male && female && pairOwnerConflict(male,female)) add("cross-account-breeding","breedings",record,"Breeding pair accounts differ.",[identity(male),identity(female),owner(male),owner(female)]);
     }
-    for (const record of after.litters || []) if (changed.litters.has(identity(record))) {
-      const sire = animals.byId.get(clean(record.sireId)), dam = animals.byId.get(clean(record.damId));
-      if (sire && dam && species(sire) !== species(dam)) errors.push(error("cross-species-litter", "litters", identity(record), "Litter parents belong to different species."));
-      const breedingId = clean(record.breedingId);
-      if (breedingId && breedings.duplicateIds.has(breedingId)) errors.push(error("ambiguous-breeding", "litters", identity(record), "Linked breeding ID is ambiguous."));
+    for (const record of rows(state,"litters")) {
+      if (!record || !identity(record)) continue;
+      const sire = parent(record,"sireId","male","litters"), dam = parent(record,"damId","female","litters");
+      if (ref(record.sireId) && ref(record.sireId) === ref(record.damId)) add("same-parent","litters",record,"Sire and dam cannot reference the same animal.",[ref(record.sireId)]);
+      if (sire && dam && pairSpeciesConflict(sire,dam)) add("cross-species-litter","litters",record,"Litter parents belong to different species.",[identity(sire),identity(dam),species(sire),species(dam)]);
+      if (sire && dam && pairOwnerConflict(sire,dam)) add("cross-account-litter","litters",record,"Litter parents belong to different accounts.",[identity(sire),identity(dam),owner(sire),owner(dam)]);
+      const breedingId = ref(record.breedingId);
+      if (breedingId && breedings.duplicateIds.has(breedingId)) add("ambiguous-breeding","litters",record,"Linked breeding ID is ambiguous.",[breedingId]);
       const breeding = breedings.byId.get(breedingId);
       if (breeding && (
-        (clean(record.damId) && clean(breeding.femaleId) && clean(record.damId) !== clean(breeding.femaleId)) ||
-        (clean(record.sireId) && clean(breeding.maleId) && clean(record.sireId) !== clean(breeding.maleId))
-      )) errors.push(error("litter-parentage-mismatch", "litters", identity(record), "Litter parentage differs from its linked breeding."));
+        (ref(record.damId) && ref(breeding.femaleId) && ref(record.damId) !== ref(breeding.femaleId)) ||
+        (ref(record.sireId) && ref(breeding.maleId) && ref(record.sireId) !== ref(breeding.maleId))
+      )) add("litter-parentage-mismatch","litters",record,"Litter parentage differs from its linked breeding.",[breedingId,ref(record.sireId),ref(record.damId),ref(breeding.maleId),ref(breeding.femaleId)]);
     }
-    return { ok: errors.length === 0, errors };
+    return result;
+  }
+
+  function edges(state) {
+    const { byId } = index(rows(state,"animals"));
+    const graph = new Map();
+    for (const [id,record] of byId) graph.set(id,new Set(roles.map(([field])=>ref(record[field])).filter(key=>key && byId.has(key))));
+    return graph;
+  }
+  function reaches(graph, start, target) {
+    const seen = new Set(), pending = [start];
+    while (pending.length) {
+      const id = pending.pop();
+      if (id === target) return true;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      for (const next of graph.get(id) || []) if (!seen.has(next)) pending.push(next);
+    }
+    return false;
+  }
+
+  function validateMutation(before, after) {
+    if (!after || !Array.isArray(after.animals)) return { ok:false, errors:[error("missing-animals","animals","","Animal collection unavailable.")] };
+    const errors = [];
+    for (const name of collections) {
+      const oldCounts = counts(rows(before,name));
+      for (const [id,count] of counts(rows(after,name))) {
+        if (count > 1 && count > (oldCounts.get(id) || 0)) errors.push(error("duplicate-id",name,id,"Record IDs must be unique."));
+      }
+    }
+    const oldFindings = findings(before);
+    for (const [key,issue] of findings(after)) if (!oldFindings.has(key)) errors.push(issue);
+    const prior = edges(before), next = edges(after);
+    // Any newly introduced cycle contains at least one new resolved edge.
+    // Checking those edges also catches formerly external IDs becoming local.
+    for (const [id,parents] of next) for (const parentId of parents) {
+      if (id !== parentId && !prior.get(id)?.has(parentId) && reaches(next,parentId,id)) {
+        errors.push(error("ancestry-cycle","animals",id,"Parentage would create a circular ancestry link to "+parentId+"."));
+      }
+    }
+    return {ok:errors.length===0,errors};
   }
   return Object.freeze({ VERSION: "2.0.3", validateMutation });
 });

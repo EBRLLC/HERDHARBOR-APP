@@ -388,6 +388,15 @@
           return;
         }
 
+        const checkSharedIntegrity = nextAnimals => {
+          const integrity = root?.HerdHarborBreedingIntegrity203 ||
+            (typeof require === "function" ? require("./breeding-integrity-v2.0.3.js") : null);
+          const assessment = integrity?.validateMutation?.(liveState, { ...liveState, animals: nextAnimals });
+          if (assessment?.ok) return true;
+          deps.toast(assessment?.errors?.[0]?.detail || "Breeding integrity safeguards are unavailable.", "error");
+          return false;
+        };
+
         // Breed suggestions and activity are also part of the attempted save.
         // Restore both when persistence fails, not just the animal record.
         const previousBreedMap = liveState.settings?.breedsBySpecies === undefined
@@ -413,7 +422,7 @@
           if (globalThis.HerdHarborCavyIdentity203?.isCavy(currentAnimal) &&
               !globalThis.HerdHarborCavyIdentity203?.isCavy(nextAnimal)) delete nextAnimal.cavy;
           const nextAnimals = liveState.animals.map((item) => item.id === id ? nextAnimal : item);
-          if (!deps.allowsAnimalTransition(liveState.animals, nextAnimals)) return;
+          if (!checkSharedIntegrity(nextAnimals) || !deps.allowsAnimalTransition(liveState.animals, nextAnimals)) return;
           const original = { ...currentAnimal };
           const originalAnimals = liveState.animals.slice();
           if (leavingDog) delete currentAnimal.canine;
@@ -431,7 +440,8 @@
           }
         } else {
           const newAnimal = { id: deps.uid("animal"), ...data, createdAt: new Date().toISOString() };
-          if (!deps.allowsAnimalTransition(liveState.animals || [], [...(liveState.animals || []), newAnimal])) return;
+          const nextAnimals = [...(liveState.animals || []), newAnimal];
+          if (!checkSharedIntegrity(nextAnimals) || !deps.allowsAnimalTransition(liveState.animals || [], nextAnimals)) return;
           const originalAnimals = liveState.animals.slice();
           liveState.animals.push(newAnimal);
           const cavyRefresh = globalThis.HerdHarborCavyGenetics?.reconcile?.(liveState);
