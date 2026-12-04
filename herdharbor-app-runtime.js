@@ -2338,93 +2338,108 @@
   }
 
   async function savePedigreeImport({ fd, subject, draft, sourceDocument, draftId = "" }) {
-    const backupState = structuredClone(state);
+    const original = state, epoch = accountEpoch, raw = lastSavedRaw;
+    const session = () => String(window.HerdHarborCloud?.getSession?.()?.user?.id || "");
+    const account = session();
+    const current = () => state === original && accountEpoch === epoch && session() === account &&
+      lastSavedRaw === raw && canonicalStateStore?.getRaw?.() === raw;
     const ancestorIds = {};
     const now = new Date().toISOString();
+    let pedigreeId = "", attachmentWritten = false;
+    const ownerOf = row => String(row?.ownerId || row?.userId || row?.accountId || "").trim();
+    const speciesOf = row => {
+      const v=String(row?.species||"").trim().toLowerCase();
+      return /^(dog|dogs|canine)$/.test(v)?"dog":/^(cat|cats|feline)$/.test(v)?"cat":
+        /^(rabbit|rabbits)$/.test(v)?"rabbit":/^(cavy|cavies|guinea pigs?|guinea-pigs?)$/.test(v)?"cavy":v;
+    };
 
     try {
+      if(!current())throw new Error("Account or records changed. Reopen the pedigree builder.");
+      // Copy only the affected collections and animal records. Attachment
+      // contents and unrelated farm records are not cloned or modified.
+      const animals=(original.animals||[]).map(animal=>({...animal}));
+      const byId=new Map(), ambiguous=new Set();
+      for(const animal of animals){
+        const key=String(animal.id||"").trim();
+        if(byId.has(key))ambiguous.add(key);else byId.set(key,animal);
+      }
+      const target=byId.get(String(subject.id||"").trim());
+      if(!target||ambiguous.has(String(subject.id||"").trim())||!speciesOf(target))throw new Error("The receiving animal must have a unique ID and recorded species.");
+      const compatible=animal=>speciesOf(animal)===speciesOf(target)&&ownerOf(animal)===ownerOf(target);
+      const stagedMatches=new Map();
+      const keyFor=manual=>[manual.registrationNumber,manual.tag].map(normalizePedigreeValue).filter(Boolean);
       PEDIGREE_SLOTS.forEach((slot) => {
-        const entry = draft[slot.key];
-        if (entry.existingId) {
-          ancestorIds[slot.key] = entry.existingId;
+        const entry=draft[slot.key]||{}, manual=entry.manual||{};
+        if(entry.existingId){
+          const id=String(entry.existingId).trim(),record=byId.get(id);
+          if(!record||ambiguous.has(id)||!compatible(record))throw new Error(slot.label+": choose a unique animal of the same species and account.");
+          if(record.id===target.id)throw new Error(slot.label+": an animal cannot be its own ancestor.");
+          ancestorIds[slot.key]=record.id;
           return;
         }
-        const manual = entry.manual;
-        if (!(manual.name || manual.tag || manual.registrationNumber)) {
-          ancestorIds[slot.key] = "";
-          return;
+        if(!(manual.name||manual.tag||manual.registrationNumber)){ancestorIds[slot.key]="";return;}
+        if(!manual.name)throw new Error(slot.label+": enter the ancestor's name.");
+        const ids=keyFor(manual);
+        const duplicate=animals.find(row=>compatible(row)&&ids.some(key=>[row.registrationNumber,row.tag,row.tattoo,row.earTagNumber].map(normalizePedigreeValue).includes(key)));
+        if(duplicate){
+          const staged=stagedMatches.get(duplicate.id);
+          const same=staged&&["name","tag","registrationNumber","breed","color","breeder","sex"].every(field=>normalizePedigreeValue(staged[field])===normalizePedigreeValue(manual[field]));
+          if(!same)throw new Error(slot.label+": an identifier matches an existing record. Select the existing animal or correct the conflicting draft fields.");
+          ancestorIds[slot.key]=duplicate.id;return;
         }
-        const id = uid("animal");
-        state.animals.push({
-          id,
-          name: manual.name || manual.tag || manual.registrationNumber || slot.label,
-          tag: manual.tag,
-          tattoo: manual.tag,
-          registrationNumber: manual.registrationNumber,
-          breeder: manual.breeder,
-          species: subject.species || "Rabbit",
-          breed: manual.breed || subject.breed || "",
-          sex: manual.sex,
-          dob: "",
-          color: manual.color,
-          location: "",
-          status: "Ancestor Only",
-          isAncestorOnly: true,
-          sireId: "",
-          damId: "",
-          notes: `Created from pedigree import for ${subject.name}.`,
-          createdAt: now
-        });
-        ancestorIds[slot.key] = id;
+        const id=uid("animal");
+        const record={id,name:manual.name,tag:manual.tag,tattoo:manual.tag,registrationNumber:manual.registrationNumber,
+          breeder:manual.breeder,species:target.species,breed:manual.breed||target.breed||"",sex:slot.sex,dob:"",
+          color:manual.color,location:"",status:"Ancestor Only",isAncestorOnly:true,sireId:"",damId:"",
+          ...(ownerOf(target)?{ownerId:ownerOf(target)}:{}),
+          notes:`Created from pedigree import for ${target.name}.`,createdAt:now};
+        animals.push(record);byId.set(id,record);stagedMatches.set(id,manual);ancestorIds[slot.key]=id;
       });
 
-      Object.assign(subject, {
-        tattoo: String(fd.get("subjectTattoo") || "").trim(),
-        registrationNumber: String(fd.get("subjectRegistrationNumber") || "").trim(),
-        breeder: String(fd.get("subjectBreeder") || "").trim(),
-        color: String(fd.get("subjectColor") || "").trim(),
-        updatedAt: now
+      // This is an explicit reviewed edit of the subject's identity, not
+      // permission to overwrite existing recorded ancestry elsewhere.
+      Object.assign(target,{
+        tattoo:String(fd.get("subjectTattoo")||"").trim(),registrationNumber:String(fd.get("subjectRegistrationNumber")||"").trim(),
+        breeder:String(fd.get("subjectBreeder")||"").trim(),color:String(fd.get("subjectColor")||"").trim(),updatedAt:now
       });
-
-      const allIds = { subject: subject.id, ...ancestorIds };
-      PEDIGREE_RELATIONS.forEach(([ownerKey, relationField, parentKey]) => {
-        const ownerId = allIds[ownerKey];
-        const parentId = allIds[parentKey];
+      const allIds={subject:target.id,...ancestorIds};
+      PEDIGREE_RELATIONS.forEach(([ownerKey,relationField,parentKey])=>{
+        const ownerId=allIds[ownerKey],parentId=allIds[parentKey];
         if (!ownerId || !parentId) return;
-        const owner = state.animals.find((animal) => animal.id === ownerId);
-        if (owner) owner[relationField] = parentId;
+        const record=byId.get(String(ownerId).trim());
+        if(!record)throw new Error("An ancestor record could not be found.");
+        if(record[relationField]&&String(record[relationField]).trim()!==String(parentId).trim())throw new Error((record.name||record.id)+": existing "+relationField+" conflicts with this draft. Correct the source animal record first.");
+        record[relationField]=parentId;
       });
-
-      const pedigreeId = uid("pedigree");
-      if (sourceDocument?.dataUrl) await putPedigreeAttachment(pedigreeId, sourceDocument);
-      state.pedigrees.push({
-        id: pedigreeId,
-        subjectAnimalId: subject.id,
-        ancestorIds,
-        sourceNotes: String(fd.get("sourceNotes") || "").trim(),
-        notes: String(fd.get("notes") || "").trim(),
-        fileName: sourceDocument?.fileName || "Manual pedigree",
-        mimeType: sourceDocument?.mimeType || "",
-        fileSize: sourceDocument?.size || 0,
-        sourceDataUrl: "",
+      if(!allowsAnimalTransition(original.animals,animals))return false;
+      pedigreeId=uid("pedigree");
+      const candidate={...original,animals,pedigrees:[...(original.pedigrees||[]),{
+        id:pedigreeId,subjectAnimalId:target.id,ancestorIds,sourceNotes:String(fd.get("sourceNotes")||"").trim(),
+        notes:String(fd.get("notes")||"").trim(),fileName:sourceDocument?.fileName||"Manual pedigree",
+        mimeType:sourceDocument?.mimeType||"",fileSize:sourceDocument?.size||0,sourceDataUrl:"",
         attachmentStored: Boolean(sourceDocument?.dataUrl),
-        importedAt: now,
-        mode: "guided-manual-review",
-        builderVersion: "0.2.1"
-      });
-
-      if (draftId) state.pedigreeDrafts = state.pedigreeDrafts.filter((item) => item.id !== draftId);
-      recordActivity(`Completed a pedigree for ${subject.name}.`, "pedigree");
-
-      if (!saveState("Pedigree saved.")) throw new Error("The pedigree could not be stored.");
-
-      closeModal();
-      navigate("pedigrees");
-    } catch (error) {
-      state = backupState;
-      saveState();
-      toast(error.message || "The pedigree could not be saved.", "error");
+        importedAt:now,mode:"guided-manual-review",builderVersion:"0.2.1"
+      }],pedigreeDrafts:(original.pedigreeDrafts||[]).filter(item=>item.id!==draftId),
+        activity:[{id:uid("activity"),text:`Completed a pedigree for ${target.name}.`,type:"pedigree",date:now},...(original.activity||[])].slice(0,30)};
+      const integrity=window.HerdHarborBreedingIntegrity203?.validateMutation?.(original,candidate);
+      if(!integrity?.ok)throw new Error(integrity?.errors?.[0]?.detail||"Pedigree validation is unavailable.");
+      if (sourceDocument?.dataUrl) {
+        await putPedigreeAttachment(pedigreeId, sourceDocument);
+        attachmentWritten=true;
+      }
+      if(!current())throw new Error("Account or records changed while storing the attachment. No pedigree was saved.");
+      if(window.HerdHarborApp.commitState(candidate,"Pedigree saved.")!==true)throw new Error("The pedigree could not be stored.");
+      attachmentWritten=false;
+    }catch(error){
+      // Do not restore an old account snapshot or save again on failure.
+      // The candidate was never active unless its durable commit succeeded.
+      if(attachmentWritten)try{await deletePedigreeAttachment(pedigreeId);}catch(cleanupError){console.warn("Uncommitted pedigree attachment cleanup failed.",cleanupError);}
+      toast(error.message||"The pedigree could not be saved.","error");
+      return false;
     }
+    closeModal();
+    navigate("pedigrees");
+    return true;
   }
 
   async function openPedigreeRecord(id) {
