@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync,writeFileSync,mkdtempSync,rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath,pathToFileURL } from "node:url";
-import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { dumpChromiumFixture } from "./lib/chromium-fixture.mjs";
 const dir=fileURLToPath(new URL("../",import.meta.url));
 const read=p=>readFileSync(join(dir,p),"utf8");
 const cloud=read("herdharbor-cloud.js"),app=read("herdharbor-app-runtime.js"),index=read("index.html");
@@ -42,6 +42,7 @@ const tick=()=>new Promise(r=>setTimeout(r,0));
   check(get("hh-signup-tab").disabled,"submission lock");release();await tick();wait=null;
   check(signupCount===2,"duplicate submission prevention");
   check(signupArgs.options.data.hh_normalized_signup_client==="record-cas-v1","normalized compatibility");
+  check(signupArgs.options.data.hh_signup_plan==="free","signup without a selected plan defaults to Free");
   check(get("hh-signin-email").value==="breeder@example.invalid"&&get("hh-signup-form").hidden,"confirmation returns to prefilled signin");
   check(get("hh-signup-password").value===""&&get("hh-signup-confirm").value==="","password cleanup");
   check(!/Account created/.test(get("hh-auth-message").textContent),"confirmation message avoids falsely confirming creation");
@@ -52,6 +53,12 @@ const tick=()=>new Promise(r=>setTimeout(r,0));
   get("hh-auth-root").remove();showAuth("signin");get("hh-signin-email").value="breeder@example.invalid";
   get("hh-resend-confirmation").click();await tick();get("hh-resend-confirmation").click();await tick();
   check(resendCount===1&&!get("hh-signin-tab").disabled,"resend and throttle");
+  showAuth("signup");get("hh-signup-email").value="junior@example.invalid";
+  const junior=document.createElement("input");
+  junior.type="radio";junior.name="smoke-plan";junior.value="junior";junior.checked=true;
+  junior.setAttribute("data-hh-signup-plan","");get("hh-signup-form").append(junior);
+  pass();submit("hh-signup-form");await tick();
+  check(signupCount===3&&signupArgs.options.data.hh_signup_plan==="junior","explicit Junior is sent to Auth");
   const f=get("onboarding-form"),submitSetup=()=>handleOnboarding({preventDefault(){},currentTarget:f});
   session={user:{id:"synthetic",email:"breeder@example.invalid"}};unlockApp();
   check(f.elements.email.value==="breeder@example.invalid","verified email prefill on unlock");
@@ -60,7 +67,7 @@ const tick=()=>new Promise(r=>setTimeout(r,0));
   check(submitSetup()===false&&state.profile===null&&shown===0,"failed local profile storage remains onboarding");
   saveOK=true;check(submitSetup()===true&&state.profile.operationName==="Test Farm"&&shown===1,"successful profile commit");
   check(submitSetup()===false&&writes===2,"double setup cannot overwrite profile");
-  result.dataset.status="pass";result.textContent="Signup validation, fail-closed provisioning, duplicate request lock, network recovery, confirmation resend, email prefill, and durable onboarding passed.";
+  result.dataset.status="pass";result.textContent="Signup validation, Free default, explicit Junior, fail-closed provisioning, duplicate request lock, network recovery, confirmation resend, email prefill, and durable onboarding passed.";
  }catch(e){result.dataset.status="fail";result.textContent=e.stack||String(e);}
 })();
 `;
@@ -68,11 +75,7 @@ const temp=mkdtempSync(join(tmpdir(),"hh-signup-"));
 try{
  const fixture=join(temp,"signup.html");
  writeFileSync(fixture,'<!doctype html><meta charset="utf-8"><output id="signup-result" data-status="pending"></output>'+form+'<script>'+js.replaceAll("</script","<\\/script")+'</script>');
- const binaries=[process.env.CHROME_BIN,"google-chrome","chromium","chromium-browser"].filter(Boolean);let dom="",binary="";
- for(const executable of binaries){
-   try{dom=execFileSync(executable,["--headless","--no-sandbox","--disable-gpu","--disable-dev-shm-usage","--disable-background-networking","--no-first-run","--virtual-time-budget=5000","--dump-dom",pathToFileURL(fixture).href],{encoding:"utf8",timeout:60000,maxBuffer:5*1024*1024,stdio:["ignore","pipe","pipe"]});binary=executable;break;}catch(error){if(error.code==="ENOENT")continue;throw error;}
- }
- assert.ok(binary,"Chromium required");
+ const {html:dom,browser:binary}=dumpChromiumFixture(fixture,{maxBytes:5*1024*1024});
  const result=dom.match(/<output[^>]*id="signup-result"[^>]*>[\s\S]*?<\/output>/)?.[0]||"";
  assert.match(result,/data-status="pass"/,"Signup browser regression failed: "+result.slice(0,1200));
  console.log("Actual Chromium signup/onboarding DOM test: PASS ("+binary+")");console.log(result.replace(/<[^>]+>/g,""));
