@@ -4,7 +4,7 @@
   const CACHE_VERSION = 1;
   const CACHE_PREFIX = "herdharbor_access_profile_v1";
   const VALID_ROLES = new Set(["owner", "admin", "user"]);
-  const VALID_TIERS = new Set(["junior", "founder", "member", "business"]);
+  const VALID_TIERS = new Set(["free", "junior", "founder", "member", "business"]);
   const VALID_SOURCES = new Set(["default", "subscription", "founder", "manual_override"]);
   const VALID_STATUSES = new Set(["active", "disabled"]);
 

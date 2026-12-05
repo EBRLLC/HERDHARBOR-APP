@@ -31,14 +31,16 @@ test("entitlement transitions preserve records and separate Free Adult from Juni
   assert.doesNotMatch(webhook,/from\("herdharbor_user_data"\)\.delete/);
 });
 
-test("Free Adult is fallback-only and cannot be selected during signup",()=>{
+test("ordinary Free is the signup default and Junior requires an explicit choice",()=>{
   assert.match(signupPolicy,/value="junior"/);
   assert.match(signupPolicy,/value="member"/);
   assert.doesNotMatch(signupPolicy,/value="free_adult"/i);
   assert.doesNotMatch(signupPolicy,/value="free adult"/i);
-  assert.match(signupPolicy,/requestedPlan: form\.querySelector\("\[data-hh-signup-plan\]:checked"\)\?\.value === "member" \? "member" : "junior"/);
-  assert.match(registrationReferral,/!\["junior", "member"\]\.includes\(requestedPlan\)/);
-  assert.match(registrationReferral,/Choose Junior or Member/);
+  assert.match(signupPolicy,/value="free" data-hh-signup-plan checked/);
+  assert.doesNotMatch(signupPolicy,/value="junior" data-hh-signup-plan checked/);
+  assert.match(signupPolicy,/requestedPlan: signupPlan\(form\.querySelector\("\[data-hh-signup-plan\]:checked"\)\?\.value\)/);
+  assert.match(registrationReferral,/!\["free", "junior", "member"\]\.includes\(requestedPlan\)/);
+  assert.match(registrationReferral,/Choose Free, Junior, or Member/);
   assert.match(billing,/effectiveStatus = trial\.active \? "trialing" : "free_adult"/);
   assert.match(launch,/membershipSource: "free_adult"/);
 });

@@ -261,11 +261,12 @@
       };
     }
 
-    if (isFreeAdult(snapshot) || hasBackendFreeAdult(base)) {
+    if (isFreeAdult(snapshot)) {
       return freeAdultAccount(base, snapshot, policy);
     }
 
-    if (trustedSnapshot(snapshot) && normalize(snapshot.status) === "trialing" && normalize(snapshot.plan) === MEMBER_TRIAL_TIER) {
+    if (trustedSnapshot(snapshot) && normalize(snapshot.status) === "trialing" && normalize(snapshot.plan) === MEMBER_TRIAL_TIER
+      && (normalize(base.membershipTier) !== "free" || normalize(snapshot.requestedPlan) === "member")) {
       return {
         ...base,
         effectiveMembershipTier: MEMBER_TRIAL_TIER,
@@ -284,7 +285,7 @@
 
     // No account_access row (or first-load offline with no cached access) is
     // ordinary Free access, not youth enrollment or a provisional paid trial.
-    if (normalize(base.effectiveMembershipTier) === "free") {
+    if (hasBackendFreeAdult(base) || normalize(base.effectiveMembershipTier) === "free") {
       return freeAdultAccount(base, snapshot, policy);
     }
 

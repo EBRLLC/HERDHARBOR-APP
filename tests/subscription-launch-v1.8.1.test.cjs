@@ -332,7 +332,7 @@ test("a missing access row uses regular Free, with the same limits and core feat
   const paid = loadPolicy(base, { status: "active", plan: "member", providerSubscriptionId: "sub_test" }, true);
   assert.equal(paid.HerdHarborMembership.getEffectiveEntitlements().tier, "member");
   assert.equal(paid.HerdHarborMembership.getEffectiveEntitlements().maxActiveAnimals, null);
-  const trial = loadPolicy(base, { status: "trialing", plan: "member", initialTrial: true }, true);
+  const trial = loadPolicy(base, { status: "trialing", plan: "member", initialTrial: true, requestedPlan: "member" }, true);
   assert.equal(trial.HerdHarborMembership.getEffectiveEntitlements().accessMode, "trial");
   assert.equal(trial.HerdHarborMembership.getEffectiveEntitlements().maxActiveAnimals, null);
 });

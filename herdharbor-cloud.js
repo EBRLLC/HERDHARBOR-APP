@@ -3405,11 +3405,13 @@
         }
         if(session?.user?.id)return;
         authMessage("Creating your account…","info");
+        const selectedPlan = form.querySelector("[data-hh-signup-plan]:checked")?.value;
+        const signupPlan = selectedPlan === "junior" || selectedPlan === "member" ? selectedPlan : "free";
         const {data,error}=await client.auth.signUp({
           email,password,options:{
             emailRedirectTo: redirect(),
             // Compatibility assertion only; never an authorization claim.
-            data: { hh_normalized_signup_client: "record-cas-v1" }
+            data: { hh_normalized_signup_client: "record-cas-v1", hh_signup_plan: signupPlan }
           }
         });
         if(error){messageIfSignedOut(authError(error,"Registration could not be completed. Try signing in or resending confirmation before attempting signup again."),"error");return;}
