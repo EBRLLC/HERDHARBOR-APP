@@ -100,7 +100,9 @@ test("both protected production workflows require the final release gate", () =>
 
 test("final gate does not imply deployment before the verified Pages artifact publishes", () => {
   const readme = read("README.md");
-  assert.match(readme, /2\.0\.1 candidate cannot publish until the exact approved `main` commit completes the verified GitHub Actions Pages artifact deployment/i);
+  assert.match(readme, /A new release candidate \(for example 2\.0\.4\) cannot publish until the exact approved `main` commit completes the verified GitHub Actions Pages artifact deployment/i);
+  assert.match(readme, /Production: HerdHarbor 2\.0\.2/);
+  assert.match(readme, /Merging to `main` does not publish anything/);
   assert.match(readme, /Google Play:\*\* coming soon/i);
   assert.match(readme, /Apple App Store:\*\* coming soon/i);
 });

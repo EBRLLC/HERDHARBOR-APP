@@ -64,7 +64,7 @@ test("2.0.1 preserves existing dual-write, cloud, and PWA safety contracts", () 
 });
 
 
-test("release instructions authorize #505 only and keep 2.0.2 migration deferred", () => {
+test("release instructions keep #505/#506 history and record 2.0.1/2.0.2 as merged with 2.0.3 not activated", () => {
   const owner = read("docs/2.0.1-owner-acceptance.md");
   const stability = read("docs/2.0.1-stabilization-s17.md");
   const roadmap = read("ROADMAP.md");
@@ -75,4 +75,11 @@ test("release instructions authorize #505 only and keep 2.0.2 migration deferred
   assert.match(stability, /S17-B-LEGACY-TIMER remains an unresolved production upgrade blocker/);
   assert.match(roadmap, /# Release 2\.0\.2 — Normalized Cloud Replacement/);
   assert.match(roadmap, /# Release 2\.0\.3 — Distribution and Install Quality/);
+  assert.match(roadmap, /Production: 2\.0\.2/);
+  assert.match(roadmap, /2\.0\.1 \(\[#505\]\([^)]*\)\) merged 2026-10-26/);
+  assert.match(roadmap, /2\.0\.3 release identity was never activated/);
+  assert.doesNotMatch(roadmap, /Do not merge #506 until #505 is accepted/);
+  const releaseStatus = read("RELEASE-STATUS.md");
+  assert.match(releaseStatus, /Stable production version: 2\.0\.2/);
+  assert.doesNotMatch(releaseStatus, /Stable production version: 2\.0\.0/);
 });

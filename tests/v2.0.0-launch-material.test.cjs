@@ -16,12 +16,12 @@ const fullDescription = read("google-play/listing/en-US/full-description.txt");
 const shortDescription = read("google-play/listing/en-US/short-description.txt");
 const releaseNotes = read("google-play/listing/en-US/release-notes.txt");
 
-test("Google Play submission material identifies stable 2.0.0 instead of an Alpha build", () => {
-  assert.match(playReadme, /HerdHarbor 2\.0\.0/);
-  assert.match(playReadme, /Version name: `2\.0\.0`/);
-  assert.match(playReadme, /Version code: `19`/);
+test("Google Play submission material identifies stable 2.0.2 instead of an Alpha build", () => {
+  assert.match(playReadme, /HerdHarbor 2\.0\.2/);
+  assert.match(playReadme, /Version name: `2\.0\.2`/);
+  assert.match(playReadme, /Version code: `21`/);
   assert.doesNotMatch(playReadme, /Alpha v1\.3\.0|1\.3\.0-alpha|closed alpha/i);
-  assert.match(dataSafety, /HerdHarbor 2\.0\.0 stable behavior/);
+  assert.match(dataSafety, /HerdHarbor 2\.0\.2 stable behavior/);
   assert.doesNotMatch(dataSafety, /Alpha v1\.3\.0/i);
 });
 
@@ -49,5 +49,5 @@ test("distribution status keeps web install available while store releases remai
 });
 
 test("release documentation ties live status to verified Pages deployment", () => {
-  assert.match(readme, /2\.0\.1 candidate cannot publish until the exact approved `main` commit completes the verified GitHub Actions Pages artifact deployment/i);
+  assert.match(readme, /A new release candidate \(for example 2\.0\.4\) cannot publish until the exact approved `main` commit completes the verified GitHub Actions Pages artifact deployment/i);
 });

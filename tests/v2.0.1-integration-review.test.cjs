@@ -86,7 +86,9 @@ test("all canine modules load in one existing app and stable production is not s
   "canine-lineage-v2.0.1.js","canine-pedigree-print-v2.0.1.js"])
   assert.match(shell,new RegExp(name.replace(/\./g,"\\.")));
  const status=fs.readFileSync(path.join(root,"RELEASE-STATUS.md"),"utf8");
- assert.match(status,/Stable production version: 2\.0\.0/);
+ assert.match(status,/Stable production version: 2\.0\.2/);
  assert.match(status,/2\.0\.1 — canine pedigrees, optional AI/);
   assert.match(status,/2\.0\.2 — normalized-primary cloud/);
+  assert.match(status,/2\.0\.4 — .*draft \[PR #545\]/);
+  assert.match(status,/never activated/);
 });
