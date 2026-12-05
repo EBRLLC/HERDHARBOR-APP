@@ -36,7 +36,7 @@
     const doc = root.document;
     if (!doc || !form || typeof form.querySelectorAll !== "function") return false;
     if (!doc.documentElement?.classList?.contains?.("hh-auth-locked")) return false;
-    if (form.isConnected === false) return false;
+    if (form.isConnected === false || form.dataset?.hhManagedSignIn === "1") return false;
     const controls = Array.from(form.querySelectorAll("button, input"));
     if (!controls.some((control) => control.disabled)) return false;
     controls.forEach((control) => { control.disabled = false; });

@@ -18,7 +18,7 @@ test("transaction abort after successful request rejects the attachment write",a
  await assert.rejects(result,/aborted after request/);assert.equal(closed,1);
 });
 const migration=(options={})=>{
- const initial={pedigrees:[{id:"p",sourceDataUrl:"image-A"},{id:"q",sourceDataUrl:"image-B"}],pedigreeDrafts:[]};
+ const initial={pedigrees:[{id:options.rawId||"p",sourceDataUrl:"image-A"},{id:"q",sourceDataUrl:"image-B"}],pedigreeDrafts:[]};
  const stored=new Map(options.conflict?[["p",{dataUrl:"different"}]]:[]);let live=initial,writes=0,commits=0;
  const fn=new Function("initial","stored","options","hooks",`
  let state=initial,accountEpoch=0,lastSavedRaw="saved";
@@ -28,8 +28,9 @@ const migration=(options={})=>{
  const addPedigreeAttachment=async(key,doc)=>{hooks.write();if(options.race){stored.set(key,{dataUrl:"other tab"});throw Error("ConstraintError");}if(options.failSecond&&key==="q")throw Error("write failed");stored.set(key,doc);if(options.switch){accountEpoch++;state={pedigrees:[],pedigreeDrafts:[]};hooks.replace(state);}};
  const window={HerdHarborApp:{commitState(next){hooks.commit();if(options.failCommit)return false;state=next;hooks.replace(next);return true;}}};
  ${extract("  async function migratePedigreeAttachments()","  async function requestDurableDeviceStorage()")}
- return migratePedigreeAttachments;`)(initial,stored,options,{write:()=>writes++,commit:()=>commits++,replace:x=>live=x});
- return {initial,stored,run:fn,live:()=>live,counts:()=>({writes,commits})};
+ ${extract("  async function stateWithPedigreeAttachments()","  window.HerdHarborAttachments")}
+ return {run:migratePedigreeAttachments,exportState:stateWithPedigreeAttachments};`)(initial,stored,options,{write:()=>writes++,commit:()=>commits++,replace:x=>live=x});
+ return {initial,stored,...fn,live:()=>live,counts:()=>({writes,commits})};
 };
 test("migration commits metadata only after every source is durable",async()=>{const f=migration();assert.equal(await f.run(),true);assert.equal(f.initial.pedigrees[0].sourceDataUrl,"image-A");assert.equal(f.live().pedigrees[0].sourceDataUrl,"");assert.equal(f.stored.get("q").dataUrl,"image-B");assert.equal(f.counts().commits,1);});
 test("migration failure preserves every inline attachment",async()=>{const f=migration({failSecond:true});assert.equal(await f.run(),false);assert.equal(f.live(),f.initial);assert.equal(f.initial.pedigrees[0].sourceDataUrl,"image-A");assert.equal(f.counts().commits,0);});
@@ -55,16 +56,41 @@ test("successful pedigree deletion preserves a shared legacy attachment",async()
 test("successful pedigree deletion removes its unreferenced attachment",async()=>{const f=deletion();assert.equal(await f.run(),true);assert.equal(f.live().pedigrees.length,0);assert.equal(f.counts().deleted,1);});
 const restore=(options={})=>{
  const initial={profile:{operationName:"Before"},animals:[],pedigrees:[]};let live=initial,commits=0,migrations=0,ui=0;
- const fn=new Function("initial","options","hooks","structuredClone",`
+ const prompts=[],notices=[];
+ const fn=new Function("initial","options","hooks","structuredClone","integrity",`
  let state=initial,accountEpoch=0,lastSavedRaw="saved";
- const defaultState={settings:{}},canonicalStateStore={getRaw:()=>lastSavedRaw},confirm=()=>true,allowsAnimalTransition=()=>true,toast=()=>{};
- const window={HerdHarborApp:{commitState(next){hooks.commit();if(options.fail)return false;state=next;hooks.replace(next);return true;}}};
+ const defaultState={settings:{}},canonicalStateStore={getRaw:()=>lastSavedRaw},confirm=message=>{hooks.prompt(message);return !options.cancel;},
+ allowsAnimalTransition=()=>!options.overLimit,toast=message=>hooks.notice(message);
+ const saveState=()=>{hooks.commit();if(options.fail)return false;hooks.replace(state);return true;};
+ const window={HerdHarborBreedingIntegrity203:integrity};
  const migratePedigreeAttachments=async()=>hooks.migrate(),applyTheme=()=>{},applySidebarState=()=>{},showApp=()=>hooks.ui();
- ${extract("  async function importData(","  async function clearData()")}
- return ()=>importData({target:{files:[{text:async()=>{if(options.switch){accountEpoch++;state={profile:{operationName:"Other"},animals:[]};hooks.replace(state);}return JSON.stringify({profile:{operationName:"After"},animals:[],pedigrees:[{id:"p",sourceDataUrl:"image"}]});}}],value:"file"}});
- `)(initial,options,{replace:x=>live=x,commit:()=>commits++,migrate:()=>migrations++,ui:()=>ui++},structuredClone);
- return {initial,run:fn,live:()=>live,counts:()=>({commits,migrations,ui})};
+ ${extract("  function commitReplacementState(","  async function clearData()")}
+ return ()=>importData({target:{files:[{text:async()=>{if(options.switch){accountEpoch++;state={profile:{operationName:"Other"},animals:[]};hooks.replace(state);}return JSON.stringify({profile:{operationName:"After"},animals:options.historical?[{id:"old",species:"Rabbit",sireId:"old",tag:"retained"}]:[],pedigrees:[{id:"p",sourceDataUrl:"image"}]});}}],value:"file"}});
+ `)(initial,options,{replace:x=>live=x,commit:()=>commits++,migrate:()=>migrations++,ui:()=>ui++,prompt:v=>prompts.push(v),notice:v=>notices.push(v)},structuredClone,require("../breeding-integrity-v2.0.3.js"));
+ return {initial,run:fn,live:()=>live,prompts,notices,counts:()=>({commits,migrations,ui})};
 };
 test("backup storage failure retains original state and never starts attachment migration",async()=>{const f=restore({fail:true});await f.run();assert.equal(f.live(),f.initial);assert.equal(f.counts().migrations,0);assert.equal(f.counts().ui,0);});
 test("backup account switch before file parsing completes blocks restore",async()=>{const f=restore({switch:true});await f.run();assert.equal(f.live().profile.operationName,"Other");assert.equal(f.counts().commits,0);});
 test("successful restore commits original inline bytes before migrating attachments",async()=>{const f=restore();await f.run();assert.equal(f.live().profile.operationName,"After");assert.equal(f.live().pedigrees[0].sourceDataUrl,"image");assert.equal(f.counts().commits,1);assert.equal(f.counts().migrations,1);});
+test("migration keeps legacy ID bytes intact so document viewing and backup use the same key",async()=>{
+ const f=migration({rawId:"  legacy-id  "});
+ assert.equal(await f.run(),true);
+ assert.equal(f.stored.has("legacy-id"),false);
+ assert.equal(f.stored.get("  legacy-id  ").dataUrl,"image-A");
+ assert.equal((await f.exportState()).pedigrees[0].sourceDataUrl,"image-A");
+});
+test("fresh-device restore preserves legacy issues with explicit warning and leaves the normal guard strict",async()=>{
+ const f=restore({historical:true});await f.run();
+ assert.match(f.prompts[0],/1 existing record issue/);
+ assert.match(f.notices[0],/Review existing parent/);
+ assert.deepEqual(f.live().animals,[{id:"old",species:"Rabbit",sireId:"old",tag:"retained"}]);
+ const guard=require("../breeding-integrity-v2.0.3.js");
+ assert.equal(guard.validateMutation(f.initial,f.live()).ok,false);
+ assert.equal(guard.validateMutation(f.live(),{...f.live(),animals:[{...f.live().animals[0],sireId:""}]}).ok,true);
+});
+test("cancel and plan limit never write a historical backup",async()=>{
+ for(const option of ["cancel","overLimit"]){
+  const f=restore({historical:true,[option]:true});await f.run();
+  assert.equal(f.live(),f.initial);assert.equal(f.counts().commits,0);
+ }
+});

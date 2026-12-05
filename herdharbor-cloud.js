@@ -3298,10 +3298,17 @@
     buildAccountControls();
   }
 
+  const enabledBeforeBusy = new WeakMap();
   function setFormBusy(form, busy) {
-    form.querySelectorAll("button, input").forEach((element) => {
-      element.disabled = busy;
-    });
+    const controls = form.querySelectorAll("button, input");
+    if (busy) {
+      const enabled = Array.from(controls).filter(control=>!control.disabled);
+      enabledBeforeBusy.set(form,enabled);
+      enabled.forEach(control=>{control.disabled=true;});
+    } else {
+      enabledBeforeBusy.get(form)?.forEach(control=>{control.disabled=false;});
+      enabledBeforeBusy.delete(form);
+    }
   }
 
   function bindAuthEvents(root) {
@@ -3368,17 +3375,51 @@
       }
     });
 
-    root.querySelector("#hh-signin-form").addEventListener("submit", async (event) => {
+    const signinForm=root.querySelector("#hh-signin-form");
+    signinForm.dataset.hhManagedSignIn="1";
+    signinForm.addEventListener("submit",async event=>{
       event.preventDefault();
-      const form=event.currentTarget;
-      if(!validEmail("#hh-signin-email")||!beginAction(form))return;
+      if(!validEmail("#hh-signin-email")||!beginAction(signinForm))return;
       authMessage("Signing in…","info");
+      const controller=new AbortController();
+      let expired=false, adopting=false;
+      const timer=setTimeout(()=>{
+        if(adopting){
+          // The persistent SDK may still commit its session. Do not start a
+          // competing session handoff or expose the app while that is pending.
+          messageIfSignedOut("Sign-in is still finishing. If it stays stuck, reload HerdHarbor before trying again.","error");
+          return;
+        }
+        expired=true;
+        controller.abort();
+        endAction(signinForm);
+        messageIfSignedOut("Sign in is taking too long. Check your connection and try again.","error");
+      },window.HerdHarborAuthResilience?.watchdogMs||15000);
       try{
-        const {error}=await client.auth.signInWithPassword({email:emailValue("#hh-signin-email"),password:root.querySelector("#hh-signin-password").value});
-        if(error)messageIfSignedOut(authError(error,"Sign-in failed. Check your connection and credentials, then try again."),"error");
-        else root.querySelector("#hh-signin-password").value="";
-      }catch(error){messageIfSignedOut(authError(error,"Could not reach HerdHarbor. Check your connection and try again."),"error");}
-      finally{endAction(form);}
+        // A timed-out credential check must never persist a session or race
+        // with a newer attempt. Adopt tokens only from the current attempt.
+        const transient=window.supabase.createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,{
+          auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false,storageKey:"herdharbor-signin-temporary"},
+          global:{fetch:(input,init)=>window.fetch(input,{...init,signal:controller.signal})}
+        });
+        const {data,error}=await transient.auth.signInWithPassword({
+          email:emailValue("#hh-signin-email"),password:root.querySelector("#hh-signin-password").value
+        });
+        if(expired||session?.user?.id)return;
+        if(error)throw error;
+        if(!data?.session?.access_token||!data?.session?.refresh_token)throw new Error("No session returned.");
+        adopting=true;
+        const {error:sessionError}=await client.auth.setSession({
+          access_token:data.session.access_token,refresh_token:data.session.refresh_token
+        });
+        if(sessionError)throw sessionError;
+        root.querySelector("#hh-signin-password").value="";
+      }catch(error){
+        if(!expired)messageIfSignedOut(authError(error,"Sign-in failed. Check your connection and credentials, then try again."),"error");
+      }finally{
+        clearTimeout(timer);
+        if(!expired)endAction(signinForm);
+      }
     });
 
     root.querySelector("#hh-signup-form").addEventListener("submit", async (event) => {

@@ -14,9 +14,17 @@ const form=slice(index,'<form id="onboarding-form"','    </div>\n  </section>');
 const js=`
 let session=null,recoveryMode=false,ready=false,throwSignup=false,signupCount=0,resendCount=0,signupArgs=null,signInError=null,wait=null,release=null,mode="";
 const ensureStyles=()=>{},buildAccountControls=()=>{},startFreshAuthOnlyWorkspace=async()=>{},refreshAuthenticatedAccountData=async()=>{};
+const SUPABASE_URL="https://example.invalid", SUPABASE_PUBLISHABLE_KEY="synthetic";
+let handoffs=0,signInAttempts=0,timedOutResponse,linger=false;
+window.HerdHarborAuthResilience={watchdogMs:50};
+window.supabase={createClient(_url,_key,options){
+ if(options.auth.persistSession!==false)throw Error("credential check must not persist a session");
+ return {auth:{signInWithPassword:()=>{signInAttempts++;if(linger)return new Promise(r=>timedOutResponse=r);
+  return Promise.resolve(signInError?{error:signInError}:{data:{session:{access_token:"current",refresh_token:"current"}}});}}};
+}};
 const client={rpc:async name=>{if(wait)await wait;return {data:ready,error:null};},auth:{
  signUp:async args=>{signupCount++;signupArgs=args;if(throwSignup)throw Error("network");return {data:{session:null},error:null};},
- signInWithPassword:async()=>({error:signInError}),
+ setSession:async tokens=>{if(tokens.access_token!=="current")throw Error("Stale credentials reached persistent session");handoffs++;return {error:null};},
  resend:async args=>{if(args.type!=="signup")throw Error("wrong type");resendCount++;return {error:null};},
  resetPasswordForEmail:async()=>({error:null}),updateUser:async()=>({error:null}),signOut:async()=>({error:null})
 }};
@@ -49,6 +57,14 @@ const tick=()=>new Promise(r=>setTimeout(r,0));
   get("hh-resend-confirmation").click();await tick();check(resendCount===0,"confirmation cooldown");
   signInError={code:"email_not_confirmed"};get("hh-signin-password").value="old";submit("hh-signin-form");await tick();
   check(/Confirm your email/.test(get("hh-auth-message").textContent),"unconfirmed account has recovery instructions");
+  signInError=null;linger=true;submit("hh-signin-form");submit("hh-signin-form");await tick();
+  check(signInAttempts===2&&get("hh-signup-tab").disabled,"one request per current attempt");
+  await new Promise(r=>setTimeout(r,75));
+  check(!get("hh-signup-tab").disabled&&/taking too long/.test(get("hh-auth-message").textContent),"timeout clears the sign-in lock");
+  linger=false;submit("hh-signin-form");await tick();
+  check(signInAttempts===3&&handoffs===1,"retry reaches auth and transfers only the current session");
+  timedOutResponse({data:{session:{access_token:"stale",refresh_token:"stale"}}});await tick();
+  check(handoffs===1&&!get("hh-signup-tab").disabled,"late result does not replace the session");
   // Rebind after fresh page-equivalent session so cooldown can be tested without time manipulation.
   get("hh-auth-root").remove();showAuth("signin");get("hh-signin-email").value="breeder@example.invalid";
   get("hh-resend-confirmation").click();await tick();get("hh-resend-confirmation").click();await tick();
@@ -67,7 +83,7 @@ const tick=()=>new Promise(r=>setTimeout(r,0));
   check(submitSetup()===false&&state.profile===null&&shown===0,"failed local profile storage remains onboarding");
   saveOK=true;check(submitSetup()===true&&state.profile.operationName==="Test Farm"&&shown===1,"successful profile commit");
   check(submitSetup()===false&&writes===2,"double setup cannot overwrite profile");
-  result.dataset.status="pass";result.textContent="Signup validation, Free default, explicit Junior, fail-closed provisioning, duplicate request lock, network recovery, confirmation resend, email prefill, and durable onboarding passed.";
+  result.dataset.status="pass";result.textContent="Signup validation, Free default, explicit Junior, fail-closed provisioning, duplicate request lock, network recovery, timeout retry, stale-session rejection, confirmation resend, email prefill, and durable onboarding passed.";
  }catch(e){result.dataset.status="fail";result.textContent=e.stack||String(e);}
 })();
 `;

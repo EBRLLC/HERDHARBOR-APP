@@ -9,7 +9,11 @@ function commitApp(initial,saveState){
  const b=appText.indexOf('\n    refresh: () =>',a);
  assert.ok(a>=0&&b>a);
  const method=appText.slice(a,b).trim().replace(/,\s*$/,"");
- return new Function("initial","saveState","window","toast","let state=initial;const app={"+method+"};return {app,get:()=>state};")(initial,saveState,{HerdHarborBreedingIntegrity203:integrity},()=>{});
+ const helperStart=appText.indexOf("  function commitReplacementState(");
+ const helperEnd=appText.indexOf("  async function importData(",helperStart);
+ assert.ok(helperStart>=0&&helperEnd>helperStart);
+ const helper=appText.slice(helperStart,helperEnd);
+ return new Function("initial","saveState","window","toast","let state=initial;"+helper+"const app={"+method+"};return {app,get:()=>state};")(initial,saveState,{HerdHarborBreedingIntegrity203:integrity},()=>{});
 }
 function fixture(options={}){
  let user="A",dialog=null;

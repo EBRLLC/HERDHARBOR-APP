@@ -538,9 +538,12 @@
       if(!current())throw new Error("Attachment migration state changed.");
       const seen=new Set();
       for(const item of pending){
-        const key=String(item.record.id||"").trim();
-        if(!key||seen.has(key))throw new Error("Ambiguous attachment identity. Inline source retained.");
-        seen.add(key);
+        const key=item.record.id;
+        // Use the exact IndexedDB key read by the viewer, exporter and delete.
+        // A trimmed identity is only useful for detecting ambiguous imports.
+        const normalizedKey=typeof key==="string"?key.trim():Number.isFinite(key)?String(key):"";
+        if(!normalizedKey||seen.has(normalizedKey))throw new Error("Ambiguous attachment identity. Inline source retained.");
+        seen.add(normalizedKey);
         // Do not overwrite an existing different document under a legacy ID.
         const existing=await getPedigreeAttachment(key);
         if(!current())throw new Error("Attachment migration state changed.");
@@ -3948,7 +3951,12 @@
   }
 
   async function exportData() {
-    const exportState = await stateWithPedigreeAttachments();
+    let exportState;
+    try { exportState = await stateWithPedigreeAttachments(); }
+    catch (error) {
+      toast(error.message || "Could not read every pedigree attachment. Backup was stopped.", "error");
+      return;
+    }
     const payload = JSON.stringify({
       app: "HerdHarbor",
       version: APP_VERSION,
@@ -3965,6 +3973,18 @@
     toast("Backup downloaded.", "success");
   }
 
+  function commitReplacementState(next, message) {
+    const previousState = state;
+    state = next;
+    try {
+      if (saveState(message) === true) return true;
+    } catch (error) {
+      console.warn("Replacement state could not be saved.", error);
+    }
+    state = previousState;
+    return false;
+  }
+
   async function importData(event) {
     const file = event.target.files?.[0];
     if (!file) return;
@@ -3974,10 +3994,14 @@
       const parsed = JSON.parse(await file.text());
       if(!current())throw new Error("Account or records changed while reading backup. Import cancelled.");
       const imported = parsed.data || parsed;
-      if (!imported.profile || !Array.isArray(imported.animals)) throw new Error("Invalid backup structure.");
-      if (!confirm("Replace current local data with this backup?")) return;
+      if (!imported.profile || typeof imported.profile !== "object" || Array.isArray(imported.profile) ||
+          !Array.isArray(imported.animals) ||
+          ["animals","breedings","litters"].some(key => imported[key] !== undefined &&
+            (!Array.isArray(imported[key]) || imported[key].some(row => !row || typeof row !== "object" || Array.isArray(row))))) {
+        throw new Error("Invalid backup structure.");
+      }
       if (!allowsAnimalTransition(state.animals, imported.animals)) {
-        throw new Error("This backup would exceed the HerdHarbor Junior limit of 5 active animals. No backup records were imported.");
+        throw new Error("This backup would exceed your plan’s active-animal limit. No backup records were imported.");
       }
       const candidate = {
         ...structuredClone(defaultState),
@@ -3996,10 +4020,19 @@
           : {},
         settings: { ...defaultState.settings, ...(imported.settings || {}) }
       };
+      const integrity = window.HerdHarborBreedingIntegrity203;
+      if (!integrity?.validateMutation) throw new Error("Backup validation is unavailable.");
+      const assessment = integrity.validateMutation({animals:[],breedings:[],litters:[]},candidate);
+      const count = assessment.errors.length;
+      const review = count ? ` This backup contains ${count} existing record issue${count===1?"":"s"}. Records will be preserved as-is. Review parent and breeding links after restoring.` : "";
+      if (!confirm("Replace current local data with this backup?" + review)) return;
       if(!current())throw new Error("Account or records changed. Import cancelled.");
       // Commit inline backup bytes first. A quota error must preserve the
       // previously durable account rather than activate a partial restore.
-      if(window.HerdHarborApp.commitState(candidate,"Backup imported.")!==true)throw new Error("Backup could not be saved. Original records retained.");
+      // A backup restores historical records, not prospective edits. Keep this
+      // path private; the public mutation entry point still rejects new defects.
+      if(!commitReplacementState(candidate,count ? "" : "Backup imported."))throw new Error("Backup could not be saved. Original records retained.");
+      if(count)toast("Backup restored. Review existing parent and breeding record issues.", "info");
       await migratePedigreeAttachments();
       if(accountEpoch!==epoch)return;
       applyTheme(state.settings.theme || "system", false);
@@ -4049,20 +4082,7 @@
         toast("Record validation failed. No changes were saved.", "error");
         return false;
       }
-      // The canonical store may reject a write (quota/storage failure).
-      // A rejected commit must not leave an unpersisted replacement active.
-      const previousState = state;
-      state = next;
-      try {
-        if (saveState(message) !== true) {
-          state = previousState;
-          return false;
-        }
-        return true;
-      } catch (error) {
-        state = previousState;
-        return false;
-      }
+      return commitReplacementState(next,message);
     },
     refresh: () => renderCurrentView(),
     toast,

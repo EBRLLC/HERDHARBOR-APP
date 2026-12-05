@@ -18,3 +18,9 @@ The default trigger gives only Free or Junior; no paid entitlement is granted fr
 - The 2.0.4 PR runs the read-only Pages source check. It does not publish.
 - To run hosted Auth/REST/RPC against the isolated synthetic staging users, manually dispatch the release-candidate CI on `feature/2.0.4-shared-pedigree-integrity` with `run_staging_auth` enabled. This does not send signup emails or verify the inbox confirmation flow.
 - Production Pages remains manual and requires approval, the exact merged main SHA, and the approved app version. The generated build, PWA manifest and monitoring release must agree with that version; monitoring also has to match the approved SHA. Keep the checked-in release at 2.0.2 until the separate coordinated cutover.
+
+### Recovery regression checks
+
+- Restore a backup with an existing pedigree issue into a clean, empty workspace. The restore should warn before replacing records, preserve the original links for review and repair, and still enforce the plan limit. Ordinary edits must continue rejecting new invalid links.
+- Migrate a legacy pedigree with whitespace in its saved ID, then confirm the source can be opened and included in a backup. Attachment writes and reads must use the exact same ID.
+- Simulate a stalled password sign-in. A retry should start after the timeout, and a late credential response from the expired request must not take over the persistent session.
