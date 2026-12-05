@@ -25,16 +25,16 @@ test("2.0.0 workflows are the only active current-release workflow files", () =>
   ]) assert.equal(exists(p), false, p);
 });
 
-test("CI presents 2.0.2 release-candidate names and still validates stacked release PRs", () => {
-  assert.match(ci, /^name: HerdHarbor 2\.0\.2 release-candidate CI$/m);
+test("CI presents 2.0.4 release-candidate names and still validates stacked release PRs", () => {
+  assert.match(ci, /^name: HerdHarbor 2\.0\.4 release-candidate CI$/m);
   assert.match(ci, /branches: \[main,[^\n]*'marketplace-comms\/app-\*'[^\n]*'ownership-transfer\/phase-\*'\]/);
-  assert.match(ci, /group: herdharbor-v2\.0\.2-ci-/);
-  assert.match(ci, /Verify repository governance and current 2\.0\.2 release-candidate contract/);
+  assert.match(ci, /group: herdharbor-v2\.0\.4-ci-/);
+  assert.match(ci, /Verify repository governance and current 2\.0\.4 release-candidate contract/);
   assert.match(ci, /Verify canonical engine ownership explicitly/);
   assert.match(ci, /npm run test:governance/);
-  assert.match(ci, /Android 2\.0\.2 review bundle/);
-  assert.match(ci, /herdharbor-v2\.0\.2-monitoring-bundle/);
-  assert.match(ci, /herdharbor-v2\.0\.2-unsigned-aab/);
+  assert.match(ci, /Android 2\.0\.4 review bundle/);
+  assert.match(ci, /herdharbor-v2\.0\.4-monitoring-bundle/);
+  assert.match(ci, /herdharbor-v2\.0\.4-unsigned-aab/);
   assert.doesNotMatch(ci, /Alpha v1\.8\.4|current v1\.8\.4 release|Android v1\.8\.4/);
 });
 

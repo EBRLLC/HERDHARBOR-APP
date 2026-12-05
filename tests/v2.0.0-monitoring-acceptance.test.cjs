@@ -20,8 +20,8 @@ const index = read("index.html");
 const worker = read("service-worker.js");
 
 test("current 2.0.2 monitoring retains historical production-acceptance context", () => {
-  assert.match(config, /release:\s*"HerdHarbor@2\.0\.2"/);
-  assert.match(config, /build:\s*"v2\.0\.2-release-1"/);
+  assert.match(config, /release:\s*"HerdHarbor@2\.0\.4"/);
+  assert.match(config, /build:\s*"v2\.0\.4-release-1"/);
   assert.match(generator, /HerdHarbor@\$\{releaseBuild.version\}/);
   assert.match(generator, /releaseBuild.buildId/);
   assert.match(acceptance, /release:\s*"HerdHarbor@2\.0\.2"/);
