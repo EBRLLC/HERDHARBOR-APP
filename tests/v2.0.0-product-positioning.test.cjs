@@ -60,7 +60,10 @@ test("onboarding and How To Center avoid tester, version-current, and engine bra
   const index = read("index.html");
   const help = read("how-to/index.html");
 
-  assert.match(index, /AI tools — Coming Soon/);
+  const onboarding=index.slice(index.indexOf('<section id="onboarding"'),index.indexOf('<div id="app-shell"'));
+  assert.match(onboarding,/Set up your operation/);
+  assert.match(onboarding,/Create workspace/);
+  assert.doesNotMatch(onboarding,/AI tools — Coming Soon|release-badge|Now live/);
   assert.doesNotMatch(index, /being tested before wider release/i);
 
   assert.doesNotMatch(help, /\bversion-current\b/i);

@@ -512,9 +512,13 @@
         if (data.pregnancyCheckStatus === "Positive" && ["Planned", "Bred", "Pregnancy check due"].includes(data.status)) data.status = "Confirmed pregnant";
         if (data.pregnancyCheckStatus === "Negative") data.status = "Not pregnant";
         const now = new Date().toISOString();
-        let saved = breeding;
+        let saved;
         const committed = persistMutation(id ? "Breeding and reminders updated." : "Breeding and reminders added.", () => {
-          if (id) Object.assign(saved, data, { updatedAt: now });
+          if (id) {
+            saved = stateNow().breedings.find(record => record.id === id);
+            if (!saved) throw new Error("This breeding is no longer available. Reopen it before saving.");
+            Object.assign(saved, data, { updatedAt: now });
+          }
           else {
             saved = { id: uid("breeding"), ...data, createdAt: now, updatedAt: now };
             stateNow().breedings.push(saved);
@@ -869,7 +873,6 @@
       form.addEventListener("submit", (event) => {
         event.preventDefault();
         const data = Object.fromEntries(new FormData(event.currentTarget));
-        const previousBreedingId = id ? litter.breedingId || "" : "";
         const countFields = ["bornAlive", "stillborn", "fosteredIn", "fosteredOut", "lostBeforeWeaning", "weaned"];
         for (const fieldName of countFields) {
           const count = Number(data[fieldName] || 0);
@@ -890,9 +893,15 @@
         if (maximumWeaned < 0) return toast("Fostered-out young and losses cannot exceed the live young available.", "error");
         if (Number(data.weaned) > Math.max(0, maximumWeaned)) return toast("Weaned cannot exceed the live young remaining after foster-outs and losses.", "error");
         const now = new Date().toISOString();
-        let saved = litter;
+        let saved;
+        let previousBreedingId = "";
         const committed = persistMutation(id ? "Birth, outcomes, and reminders updated." : "Birth recorded and reminders updated.", () => {
-          if (id) Object.assign(saved, data, { updatedAt: now, offspringIds: Array.isArray(saved.offspringIds) ? saved.offspringIds : [] });
+          if (id) {
+            saved = stateNow().litters.find(record => record.id === id);
+            if (!saved) throw new Error("This birth record is no longer available. Reopen it before saving.");
+            previousBreedingId = saved.breedingId || "";
+            Object.assign(saved, data, { updatedAt: now, offspringIds: Array.isArray(saved.offspringIds) ? saved.offspringIds : [] });
+          }
           else {
             saved = {
               id: data.breedingId ? birthRecordIdForBreeding(data.breedingId) : uid("litter"),

@@ -96,7 +96,8 @@ test("essential startup identity agrees with the bounded offline shell, while do
   const required = worker.slice(worker.indexOf("const REQUIRED_SHELL = ["), worker.indexOf("const RUNTIME_CACHE_PATHS = ["));
   const runtime = worker.slice(worker.indexOf("const RUNTIME_CACHE_PATHS = ["), worker.indexOf("];", worker.indexOf("const RUNTIME_CACHE_PATHS = [")));
   const requiredAssets = [...required.matchAll(/"\.\/([^"]+)"/g)].map((match) => match[1]);
-  assert.ok(requiredAssets.length <= 50, "do not grow the required PWA install beyond the bounded operational shell");
+  // Three small, offline-critical genetics modules extend the original 50-file budget.
+  assert.ok(requiredAssets.length <= 53, "do not grow the required PWA install beyond the bounded operational shell");
   for (const asset of [
     "cloud-normalized-upgrade-v2.0.1.js?v=2",
     "herdharbor-cloud.js?v=48",
@@ -106,6 +107,9 @@ test("essential startup identity agrees with the bounded offline shell, while do
     "health-runtime-v1.8.3.js?v=1",
     "task-runtime-v1.8.3.js?v=2",
     "canine-lineage-v2.0.1.js?v=1",
+    "variant-inheritance-v2.0.4.js?v=1",
+    "canine-genetics-v2.0.4.js?v=1",
+    "feline-genetics-v2.0.4.js?v=1",
     "canine-reproductive-core-v2.0.1.js?v=1",
     "canine-whelping-workspace-v2.0.1.js?v=2",
     "canine-reproductive-workspace-v2.0.1.js?v=2",
@@ -131,6 +135,9 @@ test("a missing operational task, health, animal, cloud or canine module aborts 
     "animal-profile-runtime-v1.8.3.js",
     "herdharbor-cloud.js",
     "canine-lineage-v2.0.1.js",
+    "variant-inheritance-v2.0.4.js",
+    "canine-genetics-v2.0.4.js",
+    "feline-genetics-v2.0.4.js",
     "canine-reproductive-core-v2.0.1.js",
     "canine-reproductive-workspace-v2.0.1.js",
     "canine-whelping-workspace-v2.0.1.js"

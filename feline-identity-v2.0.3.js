@@ -1,7 +1,7 @@
-(function(root,factory){"use strict";const api=factory();
+(function(root,factory){"use strict";const api=factory(root);
 if(typeof module==="object"&&module.exports)module.exports=api;
 if(root)root.HerdHarborFelineIdentity203=api;
-})(typeof globalThis!=="undefined"?globalThis:this,function(){"use strict";
+})(typeof globalThis!=="undefined"?globalThis:this,function(root){"use strict";
 const clean=x=>String(x==null?"":x).trim(),isCat=a=>/^(cat|cats|feline)$/i.test(clean(typeof a==="string"?a:a?.species));
 const esc=x=>clean(x).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;");
 const normalize=input=>{const v=input&&typeof input==="object"?input:{};return {
@@ -21,24 +21,17 @@ function validate(input){const value=normalize(input),errors=[];
  return {valid:errors.length===0,errors,value};}
 function pedigree(subject,animals,maxGenerations=4){
  if(!isCat(subject))return {supported:false,rows:[]};
- const rows=[],counts=new Map();
- for(const a of animals||[])if(a?.id)counts.set(String(a.id),(counts.get(String(a.id))||0)+1);
- const byId=new Map((animals||[]).filter(a=>a?.id&&counts.get(String(a.id))===1).map(a=>[String(a.id),a]));
- const visit=(id,depth,role,path)=>{
-  if(!id||depth>maxGenerations)return;
-  const key=String(id);
-  if(path.has(key)){rows.push({id:key,depth,role,status:"cycle-review"});return;}
-  if(counts.get(key)>1){rows.push({id:key,depth,role,status:"duplicate-id-review"});return;}
-  const animal=byId.get(key);
-  if(!animal){rows.push({id:key,depth,role,status:"external-unresolved"});return;}
-  if(!isCat(animal)){rows.push({id:key,depth,role,status:"cross-species-review"});return;}
-  rows.push({id:key,depth,role,status:"recorded",name:animal.feline?.registeredName||animal.name||"",registration:animal.feline?.registrationNumber||""});
-  const trail=new Set(path);trail.add(key);
-  visit(animal.sireId,depth+1,"sire",trail);visit(animal.damId,depth+1,"dam",trail);
- };
- visit(subject.sireId,1,"sire",new Set([String(subject.id)]));
- visit(subject.damId,1,"dam",new Set([String(subject.id)]));
- return {supported:true,subjectId:String(subject.id),rows,unresolved:rows.filter(r=>r.status!=="recorded")};
+ const engine=typeof module==="object"&&module.exports?require("./pedigree-engine-v2.0.0.js"):root?.HerdHarborPedigreeEngine;
+ if(!engine?.ancestorReview)return {supported:true,subjectId:String(subject.id),rows:[],unresolved:[],requiresReview:true,error:"Shared pedigree engine unavailable."};
+ const review=engine.ancestorReview({subject,animals,generations:Math.max(1,Math.trunc(Number(maxGenerations)||0)+1),requireSpecies:true});
+ const statuses={"cycle":"cycle-review","ambiguous-parent":"duplicate-id-review","missing-reference":"external-unresolved","cross-species-parent":"cross-species-review"};
+ const rows=review.rows.map(node=>{
+  const role=node.path[node.path.length-1],id=node.referenceId||node.animalId;
+  if(node.status==="known"||node.status==="repeat")return {id,depth:node.generation,role,status:"recorded",name:node.animal.feline?.registeredName||node.animal.name||"",registration:node.animal.feline?.registrationNumber||""};
+  return {id,depth:node.generation,role,status:statuses[node.issueType||node.status]||"parentage-review",issue:node.issueType||node.status};
+ });
+ const unresolved=rows.filter(r=>r.status!=="recorded");
+ return {supported:true,subjectId:String(subject.id),rows,unresolved,requiresReview:review.graph.root.status!=="known"||unresolved.length>0,issues:review.graph.issues};
 }
 function healthRow(item={}){
  return '<div data-feline-health-row class="canine-entry">'+

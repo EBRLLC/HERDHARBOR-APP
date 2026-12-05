@@ -1,7 +1,7 @@
-(function(root,factory){"use strict";const api=factory();
+(function(root,factory){"use strict";const api=factory(root);
 if(typeof module==="object"&&module.exports)module.exports=api;
 if(root)root.HerdHarborCavyIdentity203=api;
-})(typeof globalThis!=="undefined"?globalThis:this,function(){"use strict";
+})(typeof globalThis!=="undefined"?globalThis:this,function(root){"use strict";
 const clean=x=>String(x==null?"":x).trim(),isCavy=a=>/^(cavy|cavies|guinea pigs?|guinea-pigs?)$/i.test(clean(typeof a==="string"?a:a?.species));
 const esc=x=>clean(x).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;");
 const normalize=x=>{const v=x&&typeof x==="object"?x:{};return {
@@ -56,22 +56,16 @@ function validate(value){
 }
 function pedigree(subject,animals,maxDepth=4){
  if(!isCavy(subject))return {supported:false,ancestors:[]};
- const grouped=new Map();
- for(const a of animals||[])if(clean(a?.id)){const key=clean(a.id);grouped.set(key,[...(grouped.get(key)||[]),a]);}
- const ancestors=[];
- const walk=(id,depth,role,trail)=>{
-  id=clean(id);if(!id||depth>maxDepth)return;
-  if(trail.has(id)){ancestors.push({id,depth,role,status:"ancestry-cycle"});return;}
-  const candidates=grouped.get(id)||[];
-  if(candidates.length!==1){ancestors.push({id,depth,role,status:candidates.length?"ambiguous-identity":"external-ancestor"});return;}
-  const record=candidates[0];
-  if(!isCavy(record)){ancestors.push({id,depth,role,status:"cross-species-reference"});return;}
-  ancestors.push({id,depth,role,status:"recorded",name:record.cavy?.registeredName||record.name||"",registry:record.cavy?.registry||""});
-  const next=new Set(trail);next.add(id);walk(record.sireId,depth+1,"boar",next);walk(record.damId,depth+1,"sow",next);
- };
- walk(subject.sireId,1,"boar",new Set([clean(subject.id)]));
- walk(subject.damId,1,"sow",new Set([clean(subject.id)]));
- return {supported:true,subjectId:subject.id,ancestors,requiresReview:ancestors.some(a=>a.status!=="recorded")};
+ const engine=typeof module==="object"&&module.exports?require("./pedigree-engine-v2.0.0.js"):root?.HerdHarborPedigreeEngine;
+ if(!engine?.ancestorReview)return {supported:true,subjectId:subject.id,ancestors:[],requiresReview:true,error:"Shared pedigree engine unavailable."};
+ const review=engine.ancestorReview({subject,animals,generations:Math.max(1,Math.trunc(Number(maxDepth)||0)+1),requireSpecies:true});
+ const statuses={"cycle":"ancestry-cycle","ambiguous-parent":"ambiguous-identity","missing-reference":"external-ancestor","cross-species-parent":"cross-species-reference"};
+ const ancestors=review.rows.map(node=>{
+  const role=node.path[node.path.length-1]==="sire"?"boar":"sow",id=node.referenceId||node.animalId;
+  if(node.status==="known"||node.status==="repeat")return {id,depth:node.generation,role,status:"recorded",name:node.animal.cavy?.registeredName||node.animal.name||"",registry:node.animal.cavy?.registry||""};
+  return {id,depth:node.generation,role,status:statuses[node.issueType||node.status]||"parentage-review",issue:node.issueType||node.status};
+ });
+ return {supported:true,subjectId:subject.id,ancestors,requiresReview:review.graph.root.status!=="known"||ancestors.some(a=>a.status!=="recorded"),issues:review.graph.issues};
 }
 function evidenceRow(kind,item={}){
  const show=kind==="show",fields=show?["event","date","placement","judge","reference"]:["name","date","result","reference"];

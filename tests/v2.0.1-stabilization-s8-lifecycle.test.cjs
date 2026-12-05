@@ -1,5 +1,6 @@
 "use strict";
 const test=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path");
+const integrity=require("../breeding-integrity-v2.0.3.js");
 const src=n=>fs.readFileSync(path.join(__dirname,"..",n),"utf8");
 const paper=src("paper-pedigree-import-v1.8.2.js"),appText=src("herdharbor-app-runtime.js"),photo=src("photo-assisted-entry-v1.8.3.js");
 async function flush(){for(let i=0;i<12;i++)await Promise.resolve();}
@@ -8,7 +9,11 @@ function commitApp(initial,saveState){
  const b=appText.indexOf('\n    refresh: () =>',a);
  assert.ok(a>=0&&b>a);
  const method=appText.slice(a,b).trim().replace(/,\s*$/,"");
- return new Function("initial","saveState","let state=initial;const app={"+method+"};return {app,get:()=>state};")(initial,saveState);
+ const helperStart=appText.indexOf("  function commitReplacementState(");
+ const helperEnd=appText.indexOf("  async function importData(",helperStart);
+ assert.ok(helperStart>=0&&helperEnd>helperStart);
+ const helper=appText.slice(helperStart,helperEnd);
+ return new Function("initial","saveState","window","toast","let state=initial;"+helper+"const app={"+method+"};return {app,get:()=>state};")(initial,saveState,{HerdHarborBreedingIntegrity203:integrity},()=>{});
 }
 function fixture(options={}){
  let user="A",dialog=null;
@@ -66,6 +71,7 @@ function fixture(options={}){
   }};
   queueMicrotask(()=>request.onsuccess?.());return request;
  }};
+ let importedSequence=0;
  const initial={animals:[{id:"existing",species:"Rabbit"}],pedigrees:[]};
  const state=commitApp(initial,options.save||(()=>true));
  const root={
@@ -85,8 +91,9 @@ function fixture(options={}){
    buildImportPlan:()=>({canCommit:true,conflicts:[],actions:[]}),
    applyImportPlan:input=>{
     const copy=structuredClone(input);
-    copy.animals.push({id:"newrabbit",species:"Rabbit",name:"New Rabbit"});
-    return {state:copy,subjectAnimalId:"newrabbit"};
+    const id="newrabbit-"+(++importedSequence);
+    copy.animals.push({id,species:"Rabbit",name:"New Rabbit"});
+    return {state:copy,subjectAnimalId:id};
    }
   }
  };
@@ -291,4 +298,11 @@ test("auth boundary dispatch excludes same-user token refresh but guards identit
  assert.match(cloud,/const accountChanged = incomingUserId !== currentUserId/);
  assert.match(cloud,/\["SIGNED_IN", "TOKEN_REFRESHED", "USER_UPDATED"\]\.includes\(event\) && accountChanged/);
  assert.match(cloud,/detail: \{ event, previousUserId: currentUserId, nextUserId: incomingUserId \}/);
+});
+
+test("canonical replacement rejects duplicated animal identity before durable save",()=>{
+ const old={animals:[{id:"a",species:"Rabbit"}]};let writes=0;
+ const x=commitApp(old,()=>{writes++;return true;});
+ assert.equal(x.app.commitState({animals:[...old.animals,{id:"a",species:"Rabbit"}]}),false);
+ assert.equal(x.get(),old);assert.equal(writes,0);
 });

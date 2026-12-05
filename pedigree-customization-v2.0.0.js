@@ -93,6 +93,7 @@
   });
 
   const DEFAULT_TEMPLATE = "Standard";
+  const PRINT_ACCENTS = Object.freeze(["brand","charcoal","forest","navy","burgundy","monochrome"]);
 
   function clean(value) {
     return String(value == null ? "" : value).trim();
@@ -130,7 +131,10 @@
       unknownDisplay: source.unknownDisplay,
       density: source.density,
       layout: source.layout,
-      style: source.style
+      style: source.style,
+      printAccent: "brand",
+      showTransfer: true,
+      showContact: true
     };
   }
 
@@ -149,7 +153,10 @@
       unknownDisplay: UNKNOWN_DISPLAYS.includes(config.unknownDisplay) ? config.unknownDisplay : base.unknownDisplay,
       density: DENSITIES.includes(config.density) ? config.density : base.density,
       layout: LAYOUTS.includes(config.layout) ? config.layout : base.layout,
-      style: STYLES.includes(config.style) ? config.style : base.style
+      style: STYLES.includes(config.style) ? config.style : base.style,
+      printAccent: PRINT_ACCENTS.includes(config.printAccent) ? config.printAccent : base.printAccent,
+      showTransfer: config.showTransfer == null ? base.showTransfer : config.showTransfer === true,
+      showContact: config.showContact == null ? base.showContact : config.showContact === true
     };
   }
 
@@ -265,6 +272,11 @@
         </label>
       </div>
       <label class="hh-pedigree-config-photo"><input type="checkbox" name="photos" ${value.photos ? "checked" : ""}><span>Show the animal photo when available</span></label>
+      <div class="form-grid two">
+        <label>Print accent<select name="printAccent">${PRINT_ACCENTS.map(name=>option(name,value.printAccent)).join("")}</select></label>
+        <div><label class="hh-pedigree-config-check"><input type="checkbox" name="showTransfer" ${value.showTransfer?"checked":""}><span>Include sale / transfer section</span></label>
+        <label class="hh-pedigree-config-check"><input type="checkbox" name="showContact" ${value.showContact?"checked":""}><span>Include breeder contact details</span></label></div>
+      </div>
       <div class="hh-pedigree-config-fields">
         <fieldset><legend>Animal fields</legend><div class="hh-pedigree-config-checks">${fieldChecks("rootFields", value.rootFields)}</div></fieldset>
         <fieldset><legend>Ancestor fields</legend><div class="hh-pedigree-config-checks">${fieldChecks("ancestorFields", value.ancestorFields)}</div></fieldset>
@@ -282,7 +294,10 @@
       rootFields: checkedValues(root, "rootFields"),
       ancestorFields: checkedValues(root, "ancestorFields"),
       photos: Boolean(root?.querySelector?.('input[name="photos"]')?.checked),
-      unknownDisplay: value("unknownDisplay") || base.unknownDisplay
+      unknownDisplay: value("unknownDisplay") || base.unknownDisplay,
+      printAccent: value("printAccent") || base.printAccent,
+      showTransfer: root?.querySelector?.('input[name="showTransfer"]')?.checked ?? base.showTransfer,
+      showContact: root?.querySelector?.('input[name="showContact"]')?.checked ?? base.showContact
     });
   }
 

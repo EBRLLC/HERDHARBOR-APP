@@ -46,3 +46,18 @@ test('Cat animal detail reaches existing pedigree print workflow',()=>{
  assert.match(profile,/HerdHarborFelineIdentity203\?\.isCat\(animal\)/);
  assert.match(profile,/\$\("#detail-print-feline"\)\?\.addEventListener\("click", \(\) => deps\.openPrintPedigreeForm\(id\)\)/);
 });
+
+test("Cat adapter uses shared parentage review and preserves four ancestor generations",()=>{
+ const a={id:"a",species:"Cat",sireId:"s",paternityStatus:"unresolved-multiple-sires"};
+ const s={id:"s",species:"Feline",sex:"Male"};
+ const result=cat.pedigree(a,[a,s]);
+ assert.equal(result.rows[0].status,"parentage-review");
+ assert.equal(result.rows[0].issue,"uncertain-sire");
+ assert.equal(result.requiresReview,true);
+ delete a.paternityStatus;
+ s.sireId="g";
+ const g={id:"g",species:"Cat",sireId:"gg"},gg={id:"gg",species:"Cat",sireId:"ggg"},ggg={id:"ggg",species:"Cat"};
+ const rows=cat.pedigree(a,[a,s,g,gg,ggg]).rows;
+ assert.equal(rows[3].depth,4);
+ assert.equal(rows[3].id,"ggg");
+});

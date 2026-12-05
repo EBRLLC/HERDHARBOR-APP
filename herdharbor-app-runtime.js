@@ -311,23 +311,67 @@
 
   let lastInheritanceInput = null;
   let lastInheritanceEngine = null;
-  const rabbitInheritanceInput = (value) => JSON.stringify((value.animals || [])
-    .filter(animal => /^(rabbit|rabbits)$/i.test(String(animal?.species || "").trim()))
-    .map(({ id, species, sex, sireId, damId, sourceBirthId, paternityStatus,
+  let lastCavyInput = null;
+  let lastCavyEngine = null;
+  let lastDogInput = null, lastDogEngine = null;
+  let lastCatInput = null, lastCatEngine = null;
+  const geneticIdentityInput = value => (value.animals || []).map(a => [a?.id, a?.species, a?.sireId, a?.damId]);
+  // An absent species has no inferred records to retract. Avoid serializing
+  // the entire herd or traversing another species' ancestry for that case.
+  const speciesInheritanceInput=(value,pattern,project)=>{
+    const animals=(value.animals||[]).filter(a=>pattern.test(String(a?.species||"").trim()));
+    return animals.length?JSON.stringify([geneticIdentityInput(value),animals.map(project)]):"[]";
+  };
+  const rabbitInheritanceInput = value => speciesInheritanceInput(value,/^(rabbit|rabbits)$/i,
+    ({ id, species, sex, sireId, damId, sourceBirthId, paternityStatus,
       potentialSireIds, ownerId, userId, accountId, color, variety, genetics, viennaStatus, vienna }) =>
       ({ id, species, sex, sireId, damId, sourceBirthId, paternityStatus,
-        potentialSireIds, ownerId, userId, accountId, color, variety, genetics, viennaStatus, vienna })));
+        potentialSireIds, ownerId, userId, accountId, color, variety, genetics, viennaStatus, vienna }));
+  const cavyInheritanceInput = value => speciesInheritanceInput(value,/^(cavy|cavies|guinea pigs?|guinea-pigs?)$/i,
+    a => [a.id,a.sex,a.ownerId,a.userId,a.accountId,a.sourceBirthId,a.paternityStatus,a.potentialSireIds,
+      a.paternityEvidence,a.parentageEvidenceRef,a.genetics,a.cavy?.genetics]);
 
   function prepareRabbitInheritance(value) {
     const inheritance = window.HerdHarborRabbitInheritance;
     const genetics = window.HerdHarborBreedingIntelligenceCore;
     if (!inheritance?.reconcile || !genetics?.possiblePairsForLocus || !genetics?.crossLocus || !(genetics?.RABBIT_LOCI || genetics?.LOCI)) return value;
     const input = rabbitInheritanceInput(value);
-    if (lastInheritanceEngine === genetics && input === lastInheritanceInput) return value;
+    if (input==="[]" || (lastInheritanceEngine === genetics && input === lastInheritanceInput)) return value;
     const candidate = { ...value, animals: value.animals.map(animal =>
       /^(rabbit|rabbits)$/i.test(String(animal?.species || "").trim()) ? { ...animal } : animal) };
     const update = inheritance.reconcile(candidate, genetics);
     return update.changed > 0 ? candidate : value;
+  }
+
+  function prepareCavyInheritance(value) {
+    const genetics = window.HerdHarborCavyGenetics;
+    if (!genetics?.reconcile) return value;
+    const input = cavyInheritanceInput(value);
+    if (input==="[]" || (lastCavyEngine === genetics && input === lastCavyInput)) return value;
+    const update = genetics.reconcile(value);
+    return update?.changed > 0 && update?.state ? update.state : value;
+  }
+
+  const canineInheritanceInput = value => speciesInheritanceInput(value,/^(dog|dogs|canine)$/i,
+    a=>[a.id,a.sex,a.ownerId,a.userId,a.accountId,a.sourceBirthId,a.paternityStatus,a.potentialSireIds,a.canineParentage,a.externalStudId,a.genetics]);
+  function prepareCanineInheritance(value) {
+    const genetics = window.HerdHarborCanineGenetics;
+    if (!genetics?.reconcile) return value;
+    const input=canineInheritanceInput(value);
+    if (input==="[]" || (lastDogEngine===genetics && input===lastDogInput)) return value;
+    const update = genetics.reconcile(value);
+    return update?.changed>0 && update.state ? update.state : value;
+  }
+
+  const felineInheritanceInput = value => speciesInheritanceInput(value,/^(cat|cats|feline)$/i,
+    a=>[a.id,a.sex,a.ownerId,a.userId,a.accountId,a.sourceBirthId,a.paternityStatus,a.potentialSireIds,a.paternityEvidence,a.parentageEvidenceRef,a.genetics]);
+  function prepareFelineInheritance(value) {
+    const genetics = window.HerdHarborFelineGenetics;
+    if (!genetics?.reconcile) return value;
+    const input=felineInheritanceInput(value);
+    if (input==="[]" || (lastCatEngine===genetics && input===lastCatInput)) return value;
+    const update = genetics.reconcile(value);
+    return update?.changed>0 && update.state ? update.state : value;
   }
 
   function scheduleLoadedGenetics() {
@@ -338,14 +382,23 @@
       try {
         // Never race a newer durable cloud/local replacement.
         if (canonicalStateStore?.getRaw?.() !== lastSavedRaw) return;
-        const candidate = prepareRabbitInheritance(state);
+        let candidate = state;
+        try { candidate = prepareRabbitInheritance(candidate); }
+        catch (error) { console.warn("Rabbit genetic inference needs another attempt.", error); }
+        try { candidate = prepareCavyInheritance(candidate); }
+        catch (error) { console.warn("Cavy genetic inference needs another attempt.", error); }
+        try { candidate = prepareCanineInheritance(candidate); }
+        catch (error) { console.warn("Canine genetic inference needs another attempt.", error); }
+        try { candidate = prepareFelineInheritance(candidate); }
+        catch (error) { console.warn("Feline genetic inference needs another attempt.", error); }
         if (candidate !== state && window.HerdHarborApp.commitState(candidate)) renderCurrentView();
-      } catch (error) { console.warn("Rabbit genetic inference needs another attempt.", error); }
+      } catch (error) { console.warn("Loaded genetic reconciliation needs another attempt.", error); }
     }, 0);
   }
   window.addEventListener("herdharbor:genetics-ready", scheduleLoadedGenetics);
 
   function saveState(message = "") {
+    let durable=false;
     try {
       if (localStateLoadError) throw localStateLoadError;
       if (!canonicalStateStore?.commit) {
@@ -355,6 +408,9 @@
       // private candidate. Never mutate the live in-memory state if storage fails.
       let nextState = state;
       let inferenceFailed = false;
+      let cavyInferenceFailed = false;
+      let canineInferenceFailed = false;
+      let felineInferenceFailed = false;
       if (Array.isArray(state.animals)) {
         try {
           // Shallow-copy only rabbit records; the reconciler creates new
@@ -367,21 +423,55 @@
           // saving the breeder's primary animal or litter records.
           console.warn("Rabbit genetic inference was skipped for this save.", error);
         }
+        try {
+          nextState = prepareCavyInheritance(nextState);
+        } catch (error) {
+          cavyInferenceFailed = true;
+          console.warn("Cavy genetic inference was skipped for this save.", error);
+        }
       }
+      if (Array.isArray(nextState.animals)) try { nextState = prepareCanineInheritance(nextState); }
+      catch (error) { canineInferenceFailed = true; console.warn("Canine genetic inference was skipped for this save.", error); }
+      if (Array.isArray(nextState.animals)) try { nextState = prepareFelineInheritance(nextState); }
+      catch (error) { felineInferenceFailed = true; console.warn("Feline genetic inference was skipped for this save.", error); }
       const result = canonicalStateStore.commit(nextState, {
         source: "local",
         reason: message || "state-save"
       });
       if (!result?.ok) throw result?.error || new Error("The local state commit failed.");
+      durable=true;
       if (nextState !== state) state = nextState;
       lastSavedRaw = result.rawValue || JSON.stringify(state);
-      if (!inferenceFailed && window.HerdHarborBreedingIntelligenceCore?.possiblePairsForLocus) {
+      if (!inferenceFailed && window.HerdHarborRabbitInheritance?.reconcile &&
+          window.HerdHarborBreedingIntelligenceCore?.possiblePairsForLocus &&
+          window.HerdHarborBreedingIntelligenceCore?.crossLocus &&
+          (window.HerdHarborBreedingIntelligenceCore?.RABBIT_LOCI || window.HerdHarborBreedingIntelligenceCore?.LOCI)) {
         lastInheritanceInput = rabbitInheritanceInput(state);
         lastInheritanceEngine = window.HerdHarborBreedingIntelligenceCore;
+      }
+      if (!cavyInferenceFailed && window.HerdHarborCavyGenetics?.reconcile) {
+        lastCavyInput = cavyInheritanceInput(state);
+        lastCavyEngine = window.HerdHarborCavyGenetics;
+      }
+      if (!canineInferenceFailed && window.HerdHarborCanineGenetics?.reconcile) {
+        lastDogInput = canineInheritanceInput(state);
+        lastDogEngine = window.HerdHarborCanineGenetics;
+      }
+      if (!felineInferenceFailed && window.HerdHarborFelineGenetics?.reconcile) {
+        lastCatInput = felineInheritanceInput(state);
+        lastCatEngine = window.HerdHarborFelineGenetics;
       }
       if (message) toast(message, "success");
       return true;
     } catch (error) {
+      // The canonical transaction is authoritative. A post-commit cache
+      // or notification exception cannot turn a durable success into a
+      // failed save (which would roll back the UI or delete attachments).
+      if(durable){
+        lastInheritanceInput=lastCavyInput=lastDogInput=lastCatInput=null;
+        console.warn("Post-save bookkeeping needs another attempt.",error);
+        return true;
+      }
       toast("This device could not durably save the change. Download a safety backup before adding more records or photos.", "error");
       return false;
     }
@@ -408,8 +498,11 @@
         const transaction = db.transaction(ATTACHMENT_STORE, mode);
         const store = transaction.objectStore(ATTACHMENT_STORE);
         const request = action(store);
-        request.onsuccess = () => resolve(request.result);
+        // Request success is not durability. A later transaction abort
+        // must reject instead of allowing canonical data to drop the source.
         request.onerror = () => reject(request.error || new Error("Attachment storage failed."));
+        transaction.oncomplete = () => resolve(request.result);
+        transaction.onerror = () => reject(transaction.error || new Error("Attachment storage failed."));
         transaction.onabort = () => reject(transaction.error || new Error("Attachment storage was interrupted."));
       });
     } finally {
@@ -419,42 +512,63 @@
 
   const putPedigreeAttachment = (id, document) =>
     attachmentRequest("readwrite", (store) => store.put(document, id));
+  const addPedigreeAttachment = (id, document) =>
+    attachmentRequest("readwrite", (store) => store.add(document, id));
   const getPedigreeAttachment = (id) =>
     attachmentRequest("readonly", (store) => store.get(id));
   const deletePedigreeAttachment = (id) =>
     attachmentRequest("readwrite", (store) => store.delete(id));
 
   async function migratePedigreeAttachments() {
+    const original=state, epoch=accountEpoch, raw=lastSavedRaw;
+    const current=()=>state===original&&accountEpoch===epoch&&lastSavedRaw===raw&&canonicalStateStore?.getRaw?.()===raw;
     const pending = [];
-    state.pedigrees.forEach((record) => {
-      if (!record.sourceDataUrl) return;
-      pending.push({ id: record.id, record, document: {
-        dataUrl: record.sourceDataUrl,
-        fileName: record.fileName || "Pedigree source",
-        mimeType: record.mimeType || "",
-        size: record.fileSize || 0
-      }});
-    });
-    state.pedigreeDrafts.forEach((draft) => {
-      if (!draft.sourceDocument?.dataUrl) return;
-      pending.push({ id: draft.id, record: draft, document: draft.sourceDocument, draft: true });
-    });
-    if (!pending.length) return;
-    try {
-      for (const item of pending) {
-        await putPedigreeAttachment(item.id, item.document);
-        if (item.draft) item.record.sourceDocument = { ...item.document, dataUrl: "", attachmentStored: true };
-        else {
-          item.record.sourceDataUrl = "";
-          item.record.attachmentStored = true;
-        }
-      }
-      saveState();
-      if (currentRoute === "pedigrees") renderPedigrees();
-      toast(`${pending.length} pedigree attachment${pending.length === 1 ? " was" : "s were"} moved to expanded device storage.`, "success");
-    } catch (error) {
-      console.error("Pedigree attachment migration was safely paused:", error);
+    const pedigrees=(original.pedigrees||[]).map(record=>({...record}));
+    const pedigreeDrafts=(original.pedigreeDrafts||[]).map(record=>({...record}));
+    for(const record of pedigrees){
+      if(!record.sourceDataUrl)continue;
+      pending.push({record,document:{dataUrl:record.sourceDataUrl,fileName:record.fileName||"Pedigree source",mimeType:record.mimeType||"",size:record.fileSize||0}});
     }
+    for(const record of pedigreeDrafts){
+      if(!record.sourceDocument?.dataUrl)continue;
+      pending.push({record,document:record.sourceDocument,draft:true});
+    }
+    if(!pending.length)return true;
+    try{
+      if(!current())throw new Error("Attachment migration state changed.");
+      const seen=new Set();
+      for(const item of pending){
+        const key=item.record.id;
+        // Use the exact IndexedDB key read by the viewer, exporter and delete.
+        // A trimmed identity is only useful for detecting ambiguous imports.
+        const normalizedKey=typeof key==="string"?key.trim():Number.isFinite(key)?String(key):"";
+        if(!normalizedKey||seen.has(normalizedKey))throw new Error("Ambiguous attachment identity. Inline source retained.");
+        seen.add(normalizedKey);
+        // Do not overwrite an existing different document under a legacy ID.
+        const existing=await getPedigreeAttachment(key);
+        if(!current())throw new Error("Attachment migration state changed.");
+        if(existing!==undefined&&existing?.dataUrl!==item.document.dataUrl)throw new Error("Conflicting stored attachment. Inline source retained.");
+        // add() is atomic: another tab winning this key between get and add
+        // rejects the transaction rather than overwriting its document.
+        if(existing===undefined)await addPedigreeAttachment(key,item.document);
+        if(!current())throw new Error("Attachment migration state changed.");
+        if(item.draft)item.record.sourceDocument={...item.document,dataUrl:"",attachmentStored:true};
+        else{item.record.sourceDataUrl="";item.record.attachmentStored=true;}
+      }
+      if(!current())throw new Error("Attachment migration state changed.");
+      const candidate={...original,pedigrees,pedigreeDrafts};
+      if(window.HerdHarborApp.commitState(candidate)!==true)throw new Error("Attachment migration metadata could not be stored.");
+    }catch(error){
+      // Keep the original inline data and any successfully written copy.
+      // Never delete a legacy key that another saved snapshot may reference.
+      console.warn("Pedigree attachment migration was safely paused:",error);
+      return false;
+    }
+    if(accountEpoch===epoch){
+      if(currentRoute==="pedigrees")renderPedigrees();
+      toast(`${pending.length} pedigree attachment${pending.length===1?" was":"s were"} moved to expanded device storage.`,"success");
+    }
+    return true;
   }
 
   async function requestDurableDeviceStorage() {
@@ -1011,6 +1125,9 @@
   }
 
   function showOnboarding() {
+    const email=$("#onboarding-form")?.elements?.email;
+    const verifiedEmail=window.HerdHarborCloud?.getSession?.()?.user?.email;
+    if(email&&verifiedEmail&&!email.value)email.value=verifiedEmail;
     $("#onboarding").classList.remove("hidden");
     $("#app-shell").classList.add("hidden");
   }
@@ -1050,16 +1167,18 @@
 
   function handleOnboarding(event) {
     event.preventDefault();
-    const data = new FormData(event.currentTarget);
-    state.profile = {
-      operationName: data.get("operationName").trim(),
-      ownerName: data.get("ownerName").trim(),
-      email: data.get("email").trim(),
-      createdAt: new Date().toISOString()
-    };
-    recordActivity("Created the HerdHarbor workspace.", "setup");
-    saveState();
+    if(state.profile||document.documentElement.classList.contains("hh-auth-locked"))return false;
+    const data=new FormData(event.currentTarget);
+    const operationName=String(data.get("operationName")||"").trim(),ownerName=String(data.get("ownerName")||"").trim();
+    const email=String(data.get("email")||"").trim();
+    if(!operationName||!ownerName||operationName.length>80||ownerName.length>80||!email){
+      toast("Enter your operation name, your name and a contact email.","error");return false;
+    }
+    const candidate={...state,profile:{operationName,ownerName,email,createdAt:new Date().toISOString()},
+      activity:[{id:uid("activity"),text:"Created the HerdHarbor workspace.",type:"setup",date:new Date().toISOString()},...(state.activity||[])].slice(0,30)};
+    if(window.HerdHarborApp.commitState(candidate,"Workspace created.")!==true)return false;
     showApp();
+    return true;
   }
 
   function navigate(route) {
@@ -1636,6 +1755,10 @@
   }
 
   async function openPedigreeImport(subjectAnimalId = "", draftId = "") {
+    const openedState=state,openedEpoch=accountEpoch,openedRaw=lastSavedRaw;
+    const session=()=>String(window.HerdHarborCloud?.getSession?.()?.user?.id||"");
+    const openedAccount=session();
+    const sameWorkspace=()=>state===openedState&&accountEpoch===openedEpoch&&session()===openedAccount&&lastSavedRaw===openedRaw;
     if (!state.animals.some((animal) => animal.status !== "Ancestor Only")) {
       toast("Add the animal receiving the pedigree before building it.", "error");
       navigate("animals");
@@ -1648,6 +1771,7 @@
     if (storedDraft && sourceDocument?.attachmentStored && !sourceDocument.dataUrl) {
       sourceDocument = await getPedigreeAttachment(storedDraft.id).catch(() => sourceDocument);
     }
+    if(!sameWorkspace())return toast("Account or records changed. Reopen the pedigree builder.","error");
     let currentStep = Math.min(5, Math.max(1, Number(storedDraft?.step || 1)));
     const selectedSubjectId = subjectAnimalId || initial.subjectAnimalId || "";
 
@@ -1743,6 +1867,10 @@
     const dropZone = $("#pedigree-drop");
     const preview = $("#pedigree-source-preview");
     let applyingInheritedAncestry = false;
+    let saving=false,fileSequence=0;
+    const current=()=>sameWorkspace()&&form.isConnected;
+    const busy=value=>{saving=value;$("#save-pedigree-draft").disabled=value;$("#pedigree-confirm").disabled=value;};
+    const requireCurrent=()=>{if(current())return true;toast("Account or records changed. Reopen the pedigree builder.","error");return false;};
 
     const applyExistingAncestry = (animalId, ownerKey = "subject", replaceBranch = false) => {
       const inherited = existingPedigreeAncestry(animalId);
@@ -1805,6 +1933,7 @@
           ? `<object data="${sourceDocument.dataUrl}" type="application/pdf"><a href="${sourceDocument.dataUrl}" download="${esc(sourceDocument.fileName)}">Open PDF</a></object>`
           : `<img src="${sourceDocument.dataUrl}" alt="Uploaded pedigree preview">`}`;
       $("#remove-pedigree-source")?.addEventListener("click", () => {
+        fileSequence++;
         sourceDocument = null;
         fileInput.value = "";
         renderSource();
@@ -1813,18 +1942,23 @@
     renderSource();
 
     const handleFile = async (file) => {
-      if (!file) return;
+      if (!file||saving||!requireCurrent()) return;
+      const attempt=++fileSequence;
       dropZone.classList.add("busy");
       dropZone.querySelector("strong").textContent = "Preparing pedigree document…";
       try {
-        sourceDocument = await preparePedigreeDocument(file);
+        const prepared=await preparePedigreeDocument(file);
+        if(!current()||attempt!==fileSequence||saving)return;
+        sourceDocument=prepared;
         renderSource();
         toast(sourceDocument.compressed ? "Large photo compressed and attached." : "Pedigree source attached.", "success");
       } catch (error) {
         toast(error.message || "The pedigree document could not be prepared.", "error");
       } finally {
-        dropZone.classList.remove("busy", "dragging");
-        dropZone.querySelector("strong").textContent = "Drop a pedigree here or choose a file";
+        if(current()&&attempt===fileSequence){
+          dropZone.classList.remove("busy", "dragging");
+          dropZone.querySelector("strong").textContent = "Drop a pedigree here or choose a file";
+        }
       }
     };
 
@@ -1919,46 +2053,50 @@
     $("#cancel-pedigree-import").addEventListener("click", closeModal);
 
     $("#save-pedigree-draft").addEventListener("click", async () => {
+      if(saving||!requireCurrent())return;
       if (!subjectSelect.value) return toast("Choose an animal before saving the draft.", "error");
+      busy(true);fileSequence++;
       const data = collectPedigreeFormData(form);
       const draft = {
-        id: storedDraft?.id || uid("pedigreeDraft"),
-        subjectAnimalId: data.subjectAnimalId,
-        step: currentStep,
-        data,
-        sourceDocument,
-        savedAt: new Date().toISOString()
+        // Use a new attachment key so a failed replacement cannot overwrite
+        // the previously committed draft or its source document.
+        id: uid("pedigreeDraft"),
+        subjectAnimalId: data.subjectAnimalId,step:currentStep,data,sourceDocument,
+        savedAt:new Date().toISOString()
       };
-      if (sourceDocument?.dataUrl) {
-        try {
+      let stored=false;
+      try{
+        if(sourceDocument?.attachmentStored&&!sourceDocument.dataUrl)throw new Error("The previous draft attachment is missing. Recover it before replacing this draft.");
+        if (sourceDocument?.dataUrl) {
           await putPedigreeAttachment(draft.id, sourceDocument);
-          draft.sourceDocument = { ...sourceDocument, dataUrl: "", attachmentStored: true };
-        } catch (error) {
-          return toast(error.message || "The pedigree attachment could not be stored safely.", "error");
+          stored=true;
+          draft.sourceDocument={...sourceDocument,dataUrl:"",attachmentStored:true};
         }
-      }
-      const index = state.pedigreeDrafts.findIndex((item) => item.id === draft.id);
-      if (index >= 0) state.pedigreeDrafts[index] = draft;
-      else state.pedigreeDrafts.push(draft);
-      recordActivity(`Saved a pedigree draft for ${animalName(data.subjectAnimalId)}.`, "pedigree");
-      if (!saveState("Pedigree draft saved.")) return;
-      closeModal();
-      navigate("pedigrees");
+        if(!current())throw new Error("Account or records changed. No draft was saved.");
+        const candidate={...openedState,pedigreeDrafts:[...(openedState.pedigreeDrafts||[]).filter(item=>item.id!==storedDraft?.id),draft],
+          activity:[{id:uid("activity"),text:`Saved a pedigree draft for ${animalName(data.subjectAnimalId)}.`,type:"pedigree",date:new Date().toISOString()},...(openedState.activity||[])].slice(0,30)};
+        if(window.HerdHarborApp.commitState(candidate,"Pedigree draft saved.")!==true)throw new Error("Draft storage failed.");
+        stored=false;
+        if(storedDraft?.id)await deletePedigreeAttachment(storedDraft.id).catch(error=>console.warn("Old draft attachment cleanup failed.",error));
+        if(accountEpoch===openedEpoch&&session()===openedAccount&&form.isConnected){closeModal();navigate("pedigrees");}
+      }catch(error){
+        if(stored)await deletePedigreeAttachment(draft.id).catch(cleanup=>console.warn("Uncommitted draft attachment cleanup failed.",cleanup));
+        toast(error.message||"The pedigree draft could not be saved.","error");
+      }finally{if(form.isConnected)busy(false);}
     });
 
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
-      if (!validateStep(1)) return;
+      if(saving||!requireCurrent()||!validateStep(1))return;
       const data = collectPedigreeFormData(form);
       const subject = state.animals.find((a) => a.id === data.subjectAnimalId);
       if (!subject) return toast("Choose the animal receiving this pedigree.", "error");
-      await savePedigreeImport({
-        fd: new FormData(form),
-        subject,
-        draft: data.ancestors,
-        sourceDocument,
-        draftId: storedDraft?.id || ""
-      });
+      busy(true);fileSequence++;
+      try{
+        await savePedigreeImport({
+          fd: new FormData(form),subject,draft:data.ancestors,sourceDocument,draftId:storedDraft?.id||""
+        });
+      }finally{if(form.isConnected)busy(false);}
     });
 
     showStep(currentStep);
@@ -2034,10 +2172,14 @@
     const draft = state.pedigreeDrafts.find((item) => item.id === id);
     if (!draft) return;
     if (!confirm(`Delete the unfinished pedigree draft for ${animalName(draft.subjectAnimalId)}?`)) return;
-    state.pedigreeDrafts = state.pedigreeDrafts.filter((item) => item.id !== id);
-    await deletePedigreeAttachment(id).catch(() => {});
-    saveState("Pedigree draft deleted.");
-    renderPedigrees();
+    const epoch=accountEpoch;
+    const candidate={...state,pedigreeDrafts:state.pedigreeDrafts.filter(item=>item.id!==id)};
+    if(window.HerdHarborApp.commitState(candidate,"Pedigree draft deleted.")!==true)return false;
+    if(!(state.pedigrees||[]).some(p=>p.id===id)&&!(state.pedigreeDrafts||[]).some(d=>d.id===id)){
+      await deletePedigreeAttachment(id).catch(error=>console.warn("Deleted draft attachment cleanup failed.",error));
+    }
+    if(accountEpoch===epoch)renderPedigrees();
+    return true;
   }
 
   async function preparePedigreeDocument(file) {
@@ -2265,96 +2407,113 @@
   }
 
   async function savePedigreeImport({ fd, subject, draft, sourceDocument, draftId = "" }) {
-    const backupState = structuredClone(state);
+    const original = state, epoch = accountEpoch, raw = lastSavedRaw;
+    const session = () => String(window.HerdHarborCloud?.getSession?.()?.user?.id || "");
+    const account = session();
+    const current = () => state === original && accountEpoch === epoch && session() === account &&
+      lastSavedRaw === raw && canonicalStateStore?.getRaw?.() === raw;
     const ancestorIds = {};
     const now = new Date().toISOString();
+    let pedigreeId = "", attachmentWritten = false;
+    const ownerOf = row => String(row?.ownerId || row?.userId || row?.accountId || "").trim();
+    const speciesOf = row => {
+      const v=String(row?.species||"").trim().toLowerCase();
+      return /^(dog|dogs|canine)$/.test(v)?"dog":/^(cat|cats|feline)$/.test(v)?"cat":
+        /^(rabbit|rabbits)$/.test(v)?"rabbit":/^(cavy|cavies|guinea pigs?|guinea-pigs?)$/.test(v)?"cavy":v;
+    };
 
     try {
+      if(!current())throw new Error("Account or records changed. Reopen the pedigree builder.");
+      if(sourceDocument?.attachmentStored&&!sourceDocument.dataUrl)throw new Error("The stored draft attachment is missing. Recover it before completing the pedigree.");
+      // Copy only the affected collections and animal records. Attachment
+      // contents and unrelated farm records are not cloned or modified.
+      const animals=(original.animals||[]).map(animal=>({...animal}));
+      const byId=new Map(), ambiguous=new Set();
+      for(const animal of animals){
+        const key=String(animal.id||"").trim();
+        if(byId.has(key))ambiguous.add(key);else byId.set(key,animal);
+      }
+      const target=byId.get(String(subject.id||"").trim());
+      if(!target||ambiguous.has(String(subject.id||"").trim())||!speciesOf(target))throw new Error("The receiving animal must have a unique ID and recorded species.");
+      const compatible=animal=>speciesOf(animal)===speciesOf(target)&&ownerOf(animal)===ownerOf(target);
+      const stagedMatches=new Map();
+      const keyFor=manual=>[manual.registrationNumber,manual.tag].map(normalizePedigreeValue).filter(Boolean);
       PEDIGREE_SLOTS.forEach((slot) => {
-        const entry = draft[slot.key];
-        if (entry.existingId) {
-          ancestorIds[slot.key] = entry.existingId;
+        const entry=draft[slot.key]||{}, manual=entry.manual||{};
+        if(entry.existingId){
+          const id=String(entry.existingId).trim(),record=byId.get(id);
+          if(!record||ambiguous.has(id)||!compatible(record))throw new Error(slot.label+": choose a unique animal of the same species and account.");
+          if(record.id===target.id)throw new Error(slot.label+": an animal cannot be its own ancestor.");
+          ancestorIds[slot.key]=record.id;
           return;
         }
-        const manual = entry.manual;
-        if (!(manual.name || manual.tag || manual.registrationNumber)) {
-          ancestorIds[slot.key] = "";
-          return;
+        if(!(manual.name||manual.tag||manual.registrationNumber)){ancestorIds[slot.key]="";return;}
+        if(!manual.name)throw new Error(slot.label+": enter the ancestor's name.");
+        const ids=keyFor(manual);
+        const duplicate=animals.find(row=>compatible(row)&&ids.some(key=>[row.registrationNumber,row.tag,row.tattoo,row.earTagNumber].map(normalizePedigreeValue).includes(key)));
+        if(duplicate){
+          const staged=stagedMatches.get(duplicate.id);
+          const same=staged&&["name","tag","registrationNumber","breed","color","breeder","sex"].every(field=>normalizePedigreeValue(staged[field])===normalizePedigreeValue(manual[field]));
+          if(!same)throw new Error(slot.label+": an identifier matches an existing record. Select the existing animal or correct the conflicting draft fields.");
+          ancestorIds[slot.key]=duplicate.id;return;
         }
-        const id = uid("animal");
-        state.animals.push({
-          id,
-          name: manual.name || manual.tag || manual.registrationNumber || slot.label,
-          tag: manual.tag,
-          tattoo: manual.tag,
-          registrationNumber: manual.registrationNumber,
-          breeder: manual.breeder,
-          species: subject.species || "Rabbit",
-          breed: manual.breed || subject.breed || "",
-          sex: manual.sex,
-          dob: "",
-          color: manual.color,
-          location: "",
-          status: "Ancestor Only",
-          isAncestorOnly: true,
-          sireId: "",
-          damId: "",
-          notes: `Created from pedigree import for ${subject.name}.`,
-          createdAt: now
-        });
-        ancestorIds[slot.key] = id;
+        const id=uid("animal");
+        const record={id,name:manual.name,tag:manual.tag,tattoo:manual.tag,registrationNumber:manual.registrationNumber,
+          breeder:manual.breeder,species:target.species,breed:manual.breed||target.breed||"",sex:slot.sex,dob:"",
+          color:manual.color,location:"",status:"Ancestor Only",isAncestorOnly:true,sireId:"",damId:"",
+          ...(ownerOf(target)?{ownerId:ownerOf(target)}:{}),
+          notes:`Created from pedigree import for ${target.name}.`,createdAt:now};
+        animals.push(record);byId.set(id,record);stagedMatches.set(id,manual);ancestorIds[slot.key]=id;
       });
 
-      Object.assign(subject, {
-        tattoo: String(fd.get("subjectTattoo") || "").trim(),
-        registrationNumber: String(fd.get("subjectRegistrationNumber") || "").trim(),
-        breeder: String(fd.get("subjectBreeder") || "").trim(),
-        color: String(fd.get("subjectColor") || "").trim(),
-        updatedAt: now
+      // This is an explicit reviewed edit of the subject's identity, not
+      // permission to overwrite existing recorded ancestry elsewhere.
+      Object.assign(target,{
+        tattoo:String(fd.get("subjectTattoo")||"").trim(),registrationNumber:String(fd.get("subjectRegistrationNumber")||"").trim(),
+        breeder:String(fd.get("subjectBreeder")||"").trim(),color:String(fd.get("subjectColor")||"").trim(),updatedAt:now
       });
-
-      const allIds = { subject: subject.id, ...ancestorIds };
-      PEDIGREE_RELATIONS.forEach(([ownerKey, relationField, parentKey]) => {
-        const ownerId = allIds[ownerKey];
-        const parentId = allIds[parentKey];
+      const allIds={subject:target.id,...ancestorIds};
+      PEDIGREE_RELATIONS.forEach(([ownerKey,relationField,parentKey])=>{
+        const ownerId=allIds[ownerKey],parentId=allIds[parentKey];
         if (!ownerId || !parentId) return;
-        const owner = state.animals.find((animal) => animal.id === ownerId);
-        if (owner) owner[relationField] = parentId;
+        const record=byId.get(String(ownerId).trim());
+        if(!record)throw new Error("An ancestor record could not be found.");
+        if(record[relationField]&&String(record[relationField]).trim()!==String(parentId).trim())throw new Error((record.name||record.id)+": existing "+relationField+" conflicts with this draft. Correct the source animal record first.");
+        record[relationField]=parentId;
       });
-
-      const pedigreeId = uid("pedigree");
-      if (sourceDocument?.dataUrl) await putPedigreeAttachment(pedigreeId, sourceDocument);
-      state.pedigrees.push({
-        id: pedigreeId,
-        subjectAnimalId: subject.id,
-        ancestorIds,
-        sourceNotes: String(fd.get("sourceNotes") || "").trim(),
-        notes: String(fd.get("notes") || "").trim(),
-        fileName: sourceDocument?.fileName || "Manual pedigree",
-        mimeType: sourceDocument?.mimeType || "",
-        fileSize: sourceDocument?.size || 0,
-        sourceDataUrl: "",
+      if(!allowsAnimalTransition(original.animals,animals))return false;
+      pedigreeId=uid("pedigree");
+      const candidate={...original,animals,pedigrees:[...(original.pedigrees||[]),{
+        id:pedigreeId,subjectAnimalId:target.id,ancestorIds,sourceNotes:String(fd.get("sourceNotes")||"").trim(),
+        notes:String(fd.get("notes")||"").trim(),fileName:sourceDocument?.fileName||"Manual pedigree",
+        mimeType:sourceDocument?.mimeType||"",fileSize:sourceDocument?.size||0,sourceDataUrl: "",
         attachmentStored: Boolean(sourceDocument?.dataUrl),
-        importedAt: now,
-        mode: "guided-manual-review",
-        builderVersion: "0.2.1"
-      });
-
-      if (draftId) state.pedigreeDrafts = state.pedigreeDrafts.filter((item) => item.id !== draftId);
-      recordActivity(`Completed a pedigree for ${subject.name}.`, "pedigree");
-
-      if (!saveState("Pedigree saved.")) throw new Error("The pedigree could not be stored.");
-
-      closeModal();
-      navigate("pedigrees");
-    } catch (error) {
-      state = backupState;
-      saveState();
-      toast(error.message || "The pedigree could not be saved.", "error");
+        importedAt:now,mode:"guided-manual-review",builderVersion:"0.2.1"
+      }],pedigreeDrafts:(original.pedigreeDrafts||[]).filter(item=>item.id!==draftId),
+        activity:[{id:uid("activity"),text:`Completed a pedigree for ${target.name}.`,type:"pedigree",date:now},...(original.activity||[])].slice(0,30)};
+      const integrity=window.HerdHarborBreedingIntegrity203?.validateMutation?.(original,candidate);
+      if(!integrity?.ok)throw new Error(integrity?.errors?.[0]?.detail||"Pedigree validation is unavailable.");
+      if (sourceDocument?.dataUrl) {
+        await putPedigreeAttachment(pedigreeId, sourceDocument);
+        attachmentWritten=true;
+      }
+      if(!current())throw new Error("Account or records changed while storing the attachment. No pedigree was saved.");
+      if(window.HerdHarborApp.commitState(candidate,"Pedigree saved.")!==true)throw new Error("The pedigree could not be stored.");
+      attachmentWritten=false;
+      if(draftId)await deletePedigreeAttachment(draftId).catch(error=>console.warn("Completed draft attachment cleanup failed.",error));
+    }catch(error){
+      // Do not restore an old account snapshot or save again on failure.
+      // The candidate was never active unless its durable commit succeeded.
+      if(attachmentWritten)try{await deletePedigreeAttachment(pedigreeId);}catch(cleanupError){console.warn("Uncommitted pedigree attachment cleanup failed.",cleanupError);}
+      toast(error.message||"The pedigree could not be saved.","error");
+      return false;
     }
+    if(accountEpoch===epoch&&session()===account){closeModal();navigate("pedigrees");}
+    return true;
   }
 
   async function openPedigreeRecord(id) {
+    const original=state,epoch=accountEpoch,raw=lastSavedRaw;
     const record = state.pedigrees.find((p) => p.id === id);
     if (!record) return;
     const subject = state.animals.find((a) => a.id === record.subjectAnimalId);
@@ -2366,6 +2525,7 @@
     const storedSource = record.sourceDataUrl || (record.attachmentStored
       ? (await getPedigreeAttachment(record.id).catch(() => null))?.dataUrl || ""
       : "");
+    if(state!==original||accountEpoch!==epoch||lastSavedRaw!==raw)return;
     const sourcePreview = storedSource
       ? record.mimeType === "application/pdf"
         ? `<div class="pedigree-source-action panel-header"><div><strong>PDF source attached</strong><small>${esc(record.fileName || "Pedigree source.pdf")}</small></div><a class="button button-ghost" href="${storedSource}" download="${esc(record.fileName || "pedigree-source.pdf")}">Open or download PDF</a></div>`
@@ -2406,11 +2566,17 @@
     const record = state.pedigrees.find((p) => p.id === id);
     if (!record) return;
     if (!confirm("Delete this imported pedigree and its attached source document? Linked animal records will remain.")) return;
-    state.pedigrees = state.pedigrees.filter((p) => p.id !== id);
-    await deletePedigreeAttachment(id).catch(() => {});
-    recordActivity(`Deleted a pedigree import for ${animalName(record.subjectAnimalId)}.`, "pedigree");
-    saveState("Pedigree import deleted.");
-    renderPedigrees();
+    const epoch=accountEpoch;
+    const candidate={...state,pedigrees:state.pedigrees.filter(p=>p.id!==id),
+      activity:[{id:uid("activity"),text:`Deleted a pedigree import for ${animalName(record.subjectAnimalId)}.`,type:"pedigree",date:new Date().toISOString()},...(state.activity||[])].slice(0,30)};
+    if(window.HerdHarborApp.commitState(candidate,"Pedigree import deleted.")!==true)return false;
+    // A legacy draft may share the same attachment key. Never remove a
+    // document still referenced by another retained record.
+    if(!(state.pedigreeDrafts||[]).some(d=>d.id===id)&&!(state.pedigrees||[]).some(p=>p.id===id)){
+      await deletePedigreeAttachment(id).catch(error=>console.warn("Deleted pedigree attachment cleanup failed.",error));
+    }
+    if(accountEpoch===epoch)renderPedigrees();
+    return true;
   }
 
   function readFileAsDataURL(file) {
@@ -3599,11 +3765,14 @@
     </select></label>`;
   }
 
-  function selectAnimalField(label, name, selected = "", sex = "", required = false) {
+  function selectAnimalField(label, name, selected = "", sex = "", required = false, preserveRecorded = false) {
     const animals = state.animals.filter((a) => !sex || a.sex === sex);
+    const recorded = preserveRecorded && selected && !animals.some((a) => String(a.id) === String(selected));
+    const recordedName = recorded ? state.animals.find((a) => String(a.id) === String(selected))?.name : "";
     return `<label>${esc(label)}<select name="${name}" ${required ? "required" : ""}>
       <option value="">${required ? "Choose an animal" : "None / not set"}</option>
-      ${animals.map((a) => `<option value="${a.id}" ${a.id === selected ? "selected" : ""}>${esc(a.name)}${a.earTagNumber || a.tag ? ` · ${esc(a.earTagNumber || a.tag)}` : ""}</option>`).join("")}
+      ${recorded ? `<option value="${esc(selected)}" selected>${esc(recordedName || selected)} · Existing parent (review)</option>` : ""}
+      ${animals.map((a) => `<option value="${esc(a.id)}" ${String(a.id) === String(selected) ? "selected" : ""}>${esc(a.name)}${a.earTagNumber || a.tag ? ` · ${esc(a.earTagNumber || a.tag)}` : ""}</option>`).join("")}
     </select></label>`;
   }
 
@@ -3782,7 +3951,12 @@
   }
 
   async function exportData() {
-    const exportState = await stateWithPedigreeAttachments();
+    let exportState;
+    try { exportState = await stateWithPedigreeAttachments(); }
+    catch (error) {
+      toast(error.message || "Could not read every pedigree attachment. Backup was stopped.", "error");
+      return;
+    }
     const payload = JSON.stringify({
       app: "HerdHarbor",
       version: APP_VERSION,
@@ -3799,18 +3973,61 @@
     toast("Backup downloaded.", "success");
   }
 
+  function commitReplacementState(next, message) {
+    const previousState = state;
+    state = next;
+    try {
+      if (saveState(message) === true) return true;
+    } catch (error) {
+      console.warn("Replacement state could not be saved.", error);
+    }
+    state = previousState;
+    return false;
+  }
+
+  function validateBackupStructure(imported) {
+    const record=value=>Boolean(value)&&typeof value==="object"&&!Array.isArray(value);
+    if(!record(imported)||!record(imported.profile)||!Array.isArray(imported.animals)){
+      throw new Error("Invalid backup structure. No records were restored.");
+    }
+    // Validate every supplied workspace collection before any durable write.
+    // Omitted collections are allowed for older backup versions.
+    for(const [key,defaults] of Object.entries(defaultState)){
+      if(!Object.hasOwn(imported,key))continue;
+      const value=imported[key];
+      if(Array.isArray(defaults)&&(!Array.isArray(value)||value.some(row=>!record(row)))){
+        throw new Error(`Invalid backup collection: ${key}. No records were restored.`);
+      }
+      if(record(defaults)&&!record(value)){
+        throw new Error(`Invalid backup section: ${key}. No records were restored.`);
+      }
+    }
+    // Settings contain nested arrays and objects consumed directly by UI.
+    const checkSettings=(value,defaults,key)=>{
+      if(Array.isArray(defaults)&&!Array.isArray(value))throw new Error(`Invalid backup setting: ${key}. No records were restored.`);
+      if(!record(defaults))return;
+      if(!record(value))throw new Error(`Invalid backup setting: ${key}. No records were restored.`);
+      for(const [field,expected] of Object.entries(defaults)){
+        if(Object.hasOwn(value,field))checkSettings(value[field],expected,key+"."+field);
+      }
+    };
+    if(imported.settings)checkSettings(imported.settings,defaultState.settings,"settings");
+  }
+
   async function importData(event) {
     const file = event.target.files?.[0];
     if (!file) return;
+    const original=state,epoch=accountEpoch,raw=lastSavedRaw;
+    const current=()=>state===original&&accountEpoch===epoch&&lastSavedRaw===raw&&canonicalStateStore?.getRaw?.()===raw;
     try {
       const parsed = JSON.parse(await file.text());
-      const imported = parsed.data || parsed;
-      if (!imported.profile || !Array.isArray(imported.animals)) throw new Error("Invalid backup structure.");
-      if (!confirm("Replace current local data with this backup?")) return;
+      if(!current())throw new Error("Account or records changed while reading backup. Import cancelled.");
+      const imported = parsed?.data ?? parsed;
+      validateBackupStructure(imported);
       if (!allowsAnimalTransition(state.animals, imported.animals)) {
-        throw new Error("This backup would exceed the HerdHarbor Junior limit of 5 active animals. No backup records were imported.");
+        throw new Error("This backup would exceed your plan’s active-animal limit. No backup records were imported.");
       }
-      state = {
+      const candidate = {
         ...structuredClone(defaultState),
         ...imported,
         pedigreeDrafts: Array.isArray(imported.pedigreeDrafts) ? imported.pedigreeDrafts : [],
@@ -3827,8 +4044,21 @@
           : {},
         settings: { ...defaultState.settings, ...(imported.settings || {}) }
       };
+      const integrity = window.HerdHarborBreedingIntegrity203;
+      if (!integrity?.validateMutation) throw new Error("Backup validation is unavailable.");
+      const assessment = integrity.validateMutation({animals:[],breedings:[],litters:[]},candidate);
+      const count = assessment.errors.length;
+      const review = count ? ` This backup contains ${count} existing record issue${count===1?"":"s"}. Records will be preserved as-is. Review parent and breeding links after restoring.` : "";
+      if (!confirm("Replace current local data with this backup?" + review)) return;
+      if(!current())throw new Error("Account or records changed. Import cancelled.");
+      // Commit inline backup bytes first. A quota error must preserve the
+      // previously durable account rather than activate a partial restore.
+      // A backup restores historical records, not prospective edits. Keep this
+      // path private; the public mutation entry point still rejects new defects.
+      if(!commitReplacementState(candidate,count ? "" : "Backup imported."))throw new Error("Backup could not be saved. Original records retained.");
+      if(count)toast("Backup restored. Review existing parent and breeding record issues.", "info");
       await migratePedigreeAttachments();
-      saveState("Backup imported.");
+      if(accountEpoch!==epoch)return;
       applyTheme(state.settings.theme || "system", false);
       applySidebarState(false);
       showApp();
@@ -3865,20 +4095,18 @@
     commitState: (next, message = "") => {
       if (!next || typeof next !== "object") return false;
       if (next === state) return saveState(message);
-      // The canonical store may reject a write (quota/storage failure).
-      // A rejected commit must not leave an unpersisted replacement active.
-      const previousState = state;
-      state = next;
       try {
-        if (saveState(message) !== true) {
-          state = previousState;
+        const assessment = window.HerdHarborBreedingIntegrity203?.validateMutation?.(state,next);
+        if (!assessment?.ok) {
+          toast(assessment?.errors?.[0]?.detail || "Breeding integrity safeguards are unavailable.", "error");
           return false;
         }
-        return true;
       } catch (error) {
-        state = previousState;
+        console.warn("Replacement state validation failed.", error);
+        toast("Record validation failed. No changes were saved.", "error");
         return false;
       }
+      return commitReplacementState(next,message);
     },
     refresh: () => renderCurrentView(),
     toast,

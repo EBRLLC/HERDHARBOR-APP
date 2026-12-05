@@ -9,9 +9,9 @@
   const SOURCE = "family-inferred";
   const UNKNOWN = "_";
   const own = (o, k) => Object.prototype.hasOwnProperty.call(o || {}, k);
-  const id = value => String(value == null ? "" : value);
+  const id = value => String(value == null ? "" : value).trim();
   const isRabbit = a => /^(rabbit|rabbits)$/i.test(String(a?.species || "").trim());
-  const valid = p => Array.isArray(p) && p.length === 2 && p.every(a => a && a !== UNKNOWN);
+  const valid = p => Array.isArray(p) && p.length === 2 && p[0] && p[1] && p[0] !== UNKNOWN && p[1] !== UNKNOWN;
   const key = p => Array.isArray(p) ? p.join("\u0000") : "";
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   const alleleList = pair => pair.filter(a => a !== UNKNOWN);
@@ -20,40 +20,45 @@
     const genetics = animal?.genetics || {};
     const loci = { ...(genetics.loci || {}) };
     for (const locus of Object.keys(loci)) if (auto(loci[locus])) delete loci[locus];
-    return { ...animal, genetics: { ...genetics, loci } };
+    const evidence = Array.isArray(genetics.evidence) ? genetics.evidence.filter(row => !auto(row)) : [];
+    const conflicts = Array.isArray(genetics.conflicts) ? genetics.conflicts.filter(row => !auto(row)) : [];
+    return { ...animal, genetics: { ...genetics, loci, evidence, conflicts } };
   };
   const unique = pairs => [...new Map((pairs || []).map(p => [key(p), p])).values()];
   const has = (p, allele) => p.includes(allele);
   const ownerKey = animal => id(animal?.ownerId || animal?.userId || animal?.accountId).trim();
   const parentageAllowed = child => {
     const status = id(child?.paternityStatus).trim().toLowerCase();
-    if (["unknown", "unresolved", "recorded-unverified", "disputed"].includes(status)) return false;
+    if (["unknown", "unresolved", "unresolved-multiple-sires", "recorded-unverified", "disputed"].includes(status)) return false;
     if (!id(child?.sireId).trim() || !id(child?.damId).trim() ||
         id(child?.sireId) === id(child?.damId)) return false;
     const choices = Array.isArray(child?.potentialSireIds)
       ? child.potentialSireIds.filter(Boolean).map(id) : [];
     return !choices.length || (choices.length === 1 && choices[0] === id(child.sireId));
   };
-  const safeFamily = (child, sire, dam, byId) => {
+  // Index every recorded edge once. A cycle and all downstream records
+  // are excluded from evidence, without recursion or arbitrary depth limits.
+  function ancestryOrder(byId) {
+    const degree=new Map(), children=new Map();
+    for(const [key,a] of byId){
+      const parents=[...new Set([id(a.sireId),id(a.damId)].filter(p=>byId.has(p)))];
+      degree.set(key,parents.length);
+      for(const p of parents){if(!children.has(p))children.set(p,[]);children.get(p).push(key);}
+    }
+    const ordered=[...degree].filter(([,n])=>n===0).map(([key])=>key);
+    for(let i=0;i<ordered.length;i++)for(const child of children.get(ordered[i])||[]){
+      const left=degree.get(child)-1;degree.set(child,left);if(left===0)ordered.push(child);
+    }
+    return {ordered,safe:new Set(ordered)};
+  }
+  const safeFamily = (child, sire, dam, safe) => {
     if (!child || !sire || !dam || !parentageAllowed(child)) return false;
     if (sire === dam || child === sire || child === dam) return false;
     if (sire.sex && !/^(male|buck)$/i.test(String(sire.sex).trim())) return false;
     if (dam.sex && !/^(female|doe)$/i.test(String(dam.sex).trim())) return false;
     const owners = [child, sire, dam].map(ownerKey);
     if (owners.some(Boolean) && (!owners.every(Boolean) || !owners.every(o => o === owners[0]))) return false;
-    // Ancestry loops cannot be treated as independent Mendelian evidence.
-    const seen = new Set(), pending = [id(child.sireId), id(child.damId)];
-    while (pending.length) {
-      const next = pending.pop();
-      if (!next) continue;
-      if (next === id(child.id)) return false;
-      if (seen.has(next)) continue;
-      seen.add(next);
-      if (seen.size > 256) return false;
-      const parent = byId.get(next);
-      if (parent) pending.push(id(parent.sireId), id(parent.damId));
-    }
-    return true;
+    return safe.has(id(child.id));
   };
 
   function reconcile(state, engine) {
@@ -72,16 +77,19 @@
     const uniqueId = animalId => !!animalId && counts.get(animalId) === 1;
     const safeRabbits = rabbits.filter(a => uniqueId(id(a.id)));
     const byId = new Map(safeRabbits.map(a => [id(a.id), a]));
+    const graph = ancestryOrder(new Map(state.animals.filter(a=>uniqueId(id(a?.id))).map(a=>[id(a.id),a])));
     const childrenByParent = new Map();
+    const trustedFamilies = new Set();
     for (const child of safeRabbits) {
-      if (!safeFamily(child, byId.get(id(child.sireId)), byId.get(id(child.damId)), byId)) continue;
+      if (!safeFamily(child, byId.get(id(child.sireId)), byId.get(id(child.damId)), graph.safe)) continue;
+      trustedFamilies.add(id(child.id));
       for (const parentId of new Set([id(child.sireId), id(child.damId)])) {
         if (!uniqueId(parentId) || parentId === id(child.id) || !byId.has(parentId)) continue;
         if (!childrenByParent.has(parentId)) childrenByParent.set(parentId, []);
         childrenByParent.get(parentId).push(child);
       }
     }
-    const base = new Map(rabbits.map(a => [id(a.id), stripAuto(a)]));
+    const base = new Map(safeRabbits.map(a => [id(a.id), stripAuto(a)]));
     const locusDefinitions = engine.RABBIT_LOCI || engine.LOCI;
     const loci = engine.RABBIT_LOCI
       ? (engine.DISPLAY_LOCI || Object.keys(locusDefinitions))
@@ -100,8 +108,46 @@
       optionsCache.set(cacheKey, pairs);
       return pairs;
     };
+    // Rebuild domains from recorded evidence on every reconciliation. A
+    // parent's newly derived possibilities can constrain its descendants in
+    // this pass; no saved automatic result is used as its own evidence.
+    const pending = new Map(safeRabbits.map(animal => [id(animal.id), trustedFamilies.has(id(animal.id)) ? 2 : 0]));
+    const queue = safeRabbits.filter(animal => pending.get(id(animal.id)) === 0);
+    const ordered = [];
+    for (let cursor = 0; cursor < queue.length; cursor++) {
+      const animal = queue[cursor];
+      ordered.push(animal);
+      for (const child of childrenByParent.get(id(animal.id)) || []) {
+        const childId = id(child.id), remaining = pending.get(childId) - 1;
+        pending.set(childId, remaining);
+        if (remaining === 0) queue.push(child);
+      }
+    }
+    // safeFamily excludes cycles. Defensively disable any remaining families
+    // rather than relying on an incomplete or order-dependent traversal.
+    if (ordered.length !== safeRabbits.length) {
+      for (const animal of safeRabbits) if (pending.get(id(animal.id)) > 0) {
+        trustedFamilies.delete(id(animal.id));
+        ordered.push(animal);
+      }
+    }
+    const derived = new Map();
+    const blocked = new Set();
+    const domainKey = (animal,locus) => JSON.stringify([id(animal?.id),locus]);
+    const domain = (animal,locus) => animal ? (derived.get(domainKey(animal,locus)) || options(animal,locus)) : [];
     let changed = 0, conflicts = 0;
-    for (const animal of safeRabbits) {
+    for(const animal of rabbits){
+      if(uniqueId(id(animal.id)))continue;
+      const previous=animal.genetics;
+      if(!previous)continue;
+      const loci=Object.fromEntries(Object.entries(previous.loci||{}).filter(([,v])=>!auto(v)));
+      const evidence=Array.isArray(previous.evidence)?previous.evidence.filter(v=>!auto(v)):previous.evidence;
+      const issues=Array.isArray(previous.conflicts)?previous.conflicts.filter(v=>!auto(v)):previous.conflicts;
+      if(!same(loci,previous.loci||{})||!same(evidence,previous.evidence)||!same(issues,previous.conflicts)){
+        animal.genetics={...previous,loci,...(Array.isArray(evidence)?{evidence}:{}),...(Array.isArray(issues)?{conflicts:issues}:{})};changed++;
+      }
+    }
+    for (const animal of ordered) {
       const parents = [byId.get(id(animal.sireId)), byId.get(id(animal.damId))]
         .filter(p => p && id(p.id) !== id(animal.id));
       const children = childrenByParent.get(id(animal.id)) || [];
@@ -127,12 +173,16 @@
         const notes = [];
         const sire = byId.get(id(animal.sireId));
         const dam = byId.get(id(animal.damId));
-        const validParents = safeFamily(animal, sire, dam, byId);
-        const safeSire = validParents ? sire : null;
-        const safeDam = validParents ? dam : null;
-        const sireOptions = options(safeSire, locus), damOptions = options(safeDam, locus);
+        const validParents = trustedFamilies.has(id(animal.id));
+        const upstreamConflict = validParents && (blocked.has(domainKey(sire,locus)) || blocked.has(domainKey(dam,locus)));
+        const safeSire = validParents && !upstreamConflict ? sire : null;
+        const safeDam = validParents && !upstreamConflict ? dam : null;
+        const sireOptions = domain(safeSire, locus), damOptions = domain(safeDam, locus);
         const crossWeight = new Map();
-        const exactParents = safeSire && safeDam && sireOptions.length === 1 && damOptions.length === 1;
+        // Conditional cross weights are only published from independently
+        // recorded/observed singleton parents, not inferred ancestor domains.
+        const exactParents = safeSire && safeDam && sireOptions.length === 1 && damOptions.length === 1 &&
+          options(safeSire,locus).length === 1 && options(safeDam,locus).length === 1;
         if (safeSire && safeDam && sireOptions.length && damOptions.length) {
           for (const a of sireOptions) for (const b of damOptions) {
             const cross = engine.crossLocus(locus, a, b);
@@ -149,7 +199,8 @@
           // Both parents having entirely unknown alleles is NOT family evidence.
           const informative = unrestrictedPairs > 0
             ? (sireOptions.length < unrestrictedPairs || damOptions.length < unrestrictedPairs)
-            : (sireOptions.length === 1 || damOptions.length === 1);
+            : (sireOptions.length === 1 || damOptions.length === 1 ||
+              sireOptions.length < options(safeSire,locus).length || damOptions.length < options(safeDam,locus).length);
           if (crossWeight.size && informative) {
             candidates = candidates.filter(p => crossWeight.has(key(p)));
             constrained = true;
@@ -172,7 +223,10 @@
           constrained = true;
           notes.push("homozygous offspring " + id(child.id));
         }
-        if (constrained && baseOptions.length && !candidates.length) {
+        const localConflict = constrained && baseOptions.length && !candidates.length;
+        if (localConflict || upstreamConflict) blocked.add(domainKey(animal,locus));
+        derived.set(domainKey(animal,locus), candidates);
+        if (localConflict) {
           familyConflicts.push({
             source: SOURCE, locus, resolution: "review-required",
             animalId: id(animal.id), sireId: id(animal.sireId), damId: id(animal.damId),
@@ -202,11 +256,14 @@
         // A recorded parent cross also provides useful *possible* genotype
         // evidence even when it cannot identify one genotype for the kit.
         // Store this separately from exact locus alleles so unknowns stay unknown.
+        // If recorded phenotype/offspring evidence filters the cross, the
+        // remaining pre-observation weights are not individual probabilities.
+        const completeCross = exactParents && candidates.length === crossWeight.size &&
+          candidates.every(p => crossWeight.has(key(p)));
         const possibleRows = constrained && candidates.length && !manual
           ? candidates.map(p => ({
               alleles: p.slice(),
-              probability: exactParents && crossWeight.has(key(p))
-                ? crossWeight.get(key(p)) : null
+              probability: completeCross ? crossWeight.get(key(p)) : null
             })) : [];
         if (next || possibleRows.length) familyEvidence.push({
           id: SOURCE + ":" + id(animal.id) + ":" + locus,

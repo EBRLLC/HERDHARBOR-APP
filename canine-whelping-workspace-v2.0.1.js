@@ -206,6 +206,7 @@
       }
       const puppy = { id, name: `Puppy ${order}`, species: "Dog", breed: dam.breed || "", sex: "Unknown", color: "", dob: nextLitter.birthDate,
         status: "Growing", damId: dam.id, sireId: sire.id || "", sourceBirthId: whelpingId, litterId: nextLitter.id,
+        ...(clean(dam.ownerId||dam.userId||dam.accountId) ? { ownerId: clean(dam.ownerId||dam.userId||dam.accountId) } : {}),
         birthOrder: order, caninePuppyId: `${whelpingId}:${order}`, canineParentage: { damId: dam.id, sireRef, status: sireRef.type === "unknown" ? "pending_or_multiple_potential_sires" : "breeder_recorded_from_all_mating_events", evidenceNote: "" },
         canine: Identity()?.normalize?.({}) || {}, createdAt: now, updatedAt: now };
       next.animals.push(puppy);

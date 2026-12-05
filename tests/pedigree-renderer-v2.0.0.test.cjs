@@ -36,9 +36,11 @@ function graph() {
         currentWeight: "3 lb 4 oz",
         genotype: "aa B_ C_ D_ ee",
         photoData: "data:image/png;base64,AAAA",
-        sireId: "shared",
-        damId: "shared"
+        sireId: "sire",
+        damId: "dam"
       },
+      { id: "sire", name: "Sire", species: "Rabbit", sex: "Male", sireId: "shared" },
+      { id: "dam", name: "Dam", species: "Rabbit", sex: "Female", sireId: "shared" },
       { id: "shared", name: "Shared Ancestor", species: "Rabbit", sex: "Male", sireId: "", damId: "" }
     ],
     subjectId: "subject",
@@ -60,7 +62,7 @@ test("private herd renderer consumes the canonical graph and emits one reusable 
   assert.match(html, /data-pedigree-key="sire"/);
   assert.match(html, /data-pedigree-key="dam"/);
   assert.match(html, /Repeated ancestor/);
-  assert.match(html, /Also appears as sire/);
+  assert.match(html, /Also appears as sireSire/);
 });
 
 test("collapsed ancestor cards keep details hidden while subject starts expanded", () => {
@@ -136,4 +138,11 @@ test("shared renderer accepts optional breeder document branding without creatin
   assert.match(html, /Bluegrass Rabbitry/);
   assert.match(html, /Quality stock/);
   assert.match(html, /data:image\/png;base64,LOGO/);
+});
+
+test("invalid dual-role parent is not presented as repeated ancestry",()=>{
+ const tree=Engine.buildGraph({animals:[{id:"subject",species:"Rabbit",sireId:"p",damId:"p"},{id:"p",species:"Rabbit"}],subjectId:"subject",generations:3});
+ const html=Renderer.render({graph:tree,mode:"private-herd"});
+ assert.doesNotMatch(html,/Repeated ancestor/);
+ assert.ok(tree.issues.some(i=>i.type==="same-parent"));
 });

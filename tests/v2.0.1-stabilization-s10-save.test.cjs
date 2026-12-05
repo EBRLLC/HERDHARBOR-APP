@@ -2,6 +2,7 @@
 const test=require("node:test"), assert=require("node:assert/strict");
 const fs=require("node:fs"),path=require("node:path");
 const app=fs.readFileSync(path.join(__dirname,"../herdharbor-app-runtime.js"),"utf8");
+const integrity=require("../breeding-integrity-v2.0.3.js");
 const profile=fs.readFileSync(path.join(__dirname,"../animal-profile-runtime-v1.8.3.js"),"utf8");
 function runAnimalSave(original,animalId,accepted){
  const state=structuredClone(original);
@@ -31,9 +32,9 @@ function runAnimalSave(original,animalId,accepted){
    toast:()=>{}
  };
  const $$=()=>({addEventListener:(_event,fn)=>{handler=fn;}});
- const create=new Function("$","stateNow","FormData","id","deps","canineIdentity","canineLineage","photoPreparationPromise","photoStatus","animal","pendingPhotoData","pendingPhotoFileName",
+ const create=new Function("root","$","stateNow","FormData","id","deps","canineIdentity","canineLineage","photoPreparationPromise","photoStatus","animal","pendingPhotoData","pendingPhotoFileName",
    profile.slice(start,end)+"return true;");
- create($$,()=>state,FormDataStub,animalId,deps,
+ create({HerdHarborBreedingIntegrity203:integrity},$$,()=>state,FormDataStub,animalId,deps,
    {isDog:()=>false},{validateMutation:()=>({valid:true})},null,null,{canine:{}}, "", "");
  const capture=handler;
  assert.equal(typeof capture,"function");

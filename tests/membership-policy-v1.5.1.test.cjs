@@ -139,8 +139,19 @@ flagOffContext.HerdHarborMembership.applyAccessProfile({
 });
 assert.equal(
   flagOffContext.HerdHarborMembership.validateAnimalTransition(five, [...five, active("flag-off")]).allowed,
-  true,
-  "the Junior limit is inactive when the release feature flag is disabled"
+  false,
+  "an existing Junior account stays limited when new Junior enrollment is disabled"
 );
 
 console.log("Alpha v1.6.5 centralized membership and Junior policy tests passed");
+
+policy.applyAccessProfile({ account_role: "user", membership_tier: "free", membership_source: "default" });
+assert.equal(policy.getTier(), "free");
+assert.equal(policy.getEffectiveEntitlements().maxActiveAnimals, 5);
+assert.equal(policy.getEffectiveEntitlements().features.cloudSync, true);
+assert.equal(policy.canAccessAdmin(), false);
+assert.equal(policy.validateAnimalTransition(five, [...five, active("free-sixth")]).allowed, false);
+assert.equal(policy.validateAnimalTransition(overLimit, overLimit).allowed, true);
+assert.equal(policy.validateAnimalTransition(overLimit, overLimit.slice(0, 16)).allowed, true);
+flagOffContext.HerdHarborMembership.applyAccessProfile({ membership_tier: "free" });
+assert.equal(flagOffContext.HerdHarborMembership.validateAnimalTransition(five, [...five, active("sixth")]).allowed, false);

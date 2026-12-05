@@ -165,3 +165,58 @@ test("all breeding/litter CRUD and puppy generation paths use the transactional 
   assert.match(renderer, /\$\$\('\[data-edit-litter\]'/);
   assert.match(renderer, /\$\$\('\[data-create-offspring\]'/);
 });
+
+for (const kind of ["breeding", "litter"]) {
+  test(`retrying an existing ${kind} after a rejected write saves the live record and reminder`, () => {
+    const state = makeState(1);
+    const dam = state.animals[0], sire = state.animals[1];
+    state.breedings.push({ id: "breeding-1", femaleId: dam.id, maleId: sire.id, notes: "original" });
+    state.litters[0].notes = "original";
+    const record = kind === "breeding" ? () => state.breedings[0] : () => state.litters[0];
+    const nodes = new Map();
+    const $ = selector => {
+      if (!nodes.has(selector)) nodes.set(selector, {
+        value: "",
+        addEventListener(type, handler) { this[type] = handler; }
+      });
+      return nodes.get(selector);
+    };
+    const persisted = [];
+    let attempts = 0, closed = 0;
+    const api = Runtime.create(baseDeps(state, {
+      $,
+      saveState: () => {
+        if (++attempts === 1) return false;
+        persisted.push(structuredClone(state));
+        return true;
+      },
+      closeModal: () => { closed++; }
+    }));
+    if (kind === "breeding") api.openBreedingForm(record().id);
+    else api.openLitterForm(record().id);
+    const form = $(`#${kind}-form`);
+    const data = kind === "breeding"
+      ? { femaleId: dam.id, maleId: sire.id, dueDate: "2026-11-01", notes: "corrected", status: "Bred" }
+      : { damId: dam.id, sireId: sire.id, breedingId: "", bornAlive: "2", expectedWeanDate: "2026-11-01", notes: "corrected" };
+    const OriginalFormData = global.FormData;
+    try {
+      global.FormData = class {
+        constructor(target) { assert.equal(target, form); }
+        *[Symbol.iterator]() { yield* Object.entries(data); }
+      };
+      const submit = () => form.submit({ currentTarget: form, preventDefault() {} });
+      submit();
+      assert.equal(record().notes, "original");
+      assert.equal(closed, 0);
+      assert.equal(state.tasks.length, 0);
+      submit();
+      assert.equal(record().notes, "corrected");
+      assert.equal(closed, 1);
+      assert.equal(persisted[0][kind === "breeding" ? "breedings" : "litters"][0].notes, "corrected");
+      const reminder = persisted[0].tasks.find(row => row.sourceRecordId === record().id);
+      assert.equal(reminder?.dueDate, "2026-11-01");
+    } finally {
+      global.FormData = OriginalFormData;
+    }
+  });
+}

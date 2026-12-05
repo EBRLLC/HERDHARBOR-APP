@@ -30,7 +30,7 @@ function alleles(record,locus){
  return Array.isArray(arr)?arr.map(clean):[];
 }
 function exactCross(locus,sire,dam){
- const definition=LOCI[locus];
+ const definition=Object.hasOwn(LOCI,locus)?LOCI[locus]:null;
  if(!definition)return {locus,status:"unsupported",probabilities:false,outcomes:[]};
  const a=alleles(sire,locus),b=alleles(dam,locus);
  if(a.length!==2||b.length!==2||[...a,...b].some(v=>!definition.alleles.includes(v)))
@@ -54,41 +54,41 @@ const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const clone=value=>value==null?value:JSON.parse(JSON.stringify(value));
 const familySource="cavy-family-inferred";
 const recordOwner=a=>clean(a?.ownerId||a?.userId||a?.accountId);
-// A pedigree, even an imported one, is not a trusted source if a parent path cycles.
-// Return "unsafe" for abnormally deep chains rather than silently using a truncated tree.
-function ancestryCycle(id,byId){
- const visiting=new Set(),visited=new Set();
- const visit=(animalId,depth)=>{
-   if(!animalId||!byId.has(animalId))return false;
-   if(depth>128||visiting.has(animalId))return true;
-   if(visited.has(animalId))return false;
-   visiting.add(animalId);
-   const animal=byId.get(animalId);
-   const cyclic=[clean(animal.sireId),clean(animal.damId)].some(parentId=>visit(parentId,depth+1));
-   visiting.delete(animalId);visited.add(animalId);
-   return cyclic;
- };
- return visit(id,0);
-}
+  // Index every recorded edge once. A cycle and all downstream records
+  // are excluded from evidence, without recursion or arbitrary depth limits.
+  function ancestryOrder(byId) {
+    const degree=new Map(), children=new Map();
+    for(const [key,a] of byId){
+      const parents=[...new Set([clean(a.sireId),clean(a.damId)].filter(p=>byId.has(p)))];
+      degree.set(key,parents.length);
+      for(const p of parents){if(!children.has(p))children.set(p,[]);children.get(p).push(key);}
+    }
+    const ordered=[...degree].filter(([,n])=>n===0).map(([key])=>key);
+    for(let i=0;i<ordered.length;i++)for(const child of children.get(ordered[i])||[]){
+      const left=degree.get(child)-1;degree.set(child,left);if(left===0)ordered.push(child);
+    }
+    return {ordered,safe:new Set(ordered)};
+  }
 function sharedAccount(animal,sire,dam){
  const ids=[animal,sire,dam].map(recordOwner);
  return ids.every(v=>!v)||ids.every(v=>!!v&&v===ids[0]);
 }
 function parentageSupported(animal){
  const status=clean(animal?.paternityStatus).toLowerCase();
- if(["unresolved","unknown","recorded-unverified"].includes(status))return false;
- const potential=Array.isArray(animal?.potentialSireIds)?animal.potentialSireIds.filter(Boolean):[];
- if(!clean(animal?.sireId)&&potential.length)return false;
+ if(["unresolved","unresolved-multiple-sires","unknown","recorded-unverified","disputed"].includes(status))return false;
+ const potential=[...new Set((Array.isArray(animal?.potentialSireIds)?animal.potentialSireIds:[]).map(clean).filter(Boolean))];
+ const sireId=clean(animal?.sireId);
+ const attributed=status==="breeder-attributed"&&!!clean(animal?.paternityEvidence?.reference||animal?.parentageEvidenceRef);
+ if(potential.length&&(!potential.includes(sireId)||(potential.length>1&&!attributed)))return false;
  // A birth-linked pup must have explicit, traceable paternity to inherit
  // a specific model genotype; old records without evidence remain unverified.
- if(clean(animal?.sourceBirthId))return status==="breeder-attributed"&&
-   !!clean(animal?.paternityEvidence?.reference||animal?.parentageEvidenceRef);
+ if(clean(animal?.sourceBirthId))return attributed;
  return true;
 }
 function familyLocus(locus,sire,dam){
- const definition=LOCI[locus];
+ const definition=Object.hasOwn(LOCI,locus)?LOCI[locus]:null;
  if(!definition)return null;
- const valid=pair=>Array.isArray(pair)&&pair.length===2&&pair.every(a=>definition.alleles.includes(a));
+ const valid=pair=>Array.isArray(pair)&&pair.length===2&&definition.alleles.includes(pair[0])&&definition.alleles.includes(pair[1]);
  const name=pair=>pair.slice().sort((a,b)=>definition.alleles.indexOf(a)-definition.alleles.indexOf(b)).join("/");
  const options=record=>{
    const fixed=alleles(record,locus);
@@ -128,18 +128,12 @@ function reconcile(state){
  for(const a of state.animals){const id=clean(a?.id);if(id)counts.set(id,(counts.get(id)||0)+1);}
  const unique=id=>!!id&&counts.get(id)===1;
  const byId=new Map(state.animals.filter(a=>unique(clean(a?.id))).map(a=>[clean(a.id),a]));
- const resolved=new Map(),visiting=new Set();
+ const {ordered,safe:acyclic}=ancestryOrder(byId);
+ const resolved=new Map();
  let changed=0;
  const resolve=id=>{
-   if(!byId.has(id))return null;
-   if(resolved.has(id))return resolved.get(id);
-   if(visiting.has(id))return byId.get(id); // no inferred use from a cyclic pedigree
-   visiting.add(id);
    const animal=byId.get(id);
-   for(const parentId of [clean(animal.sireId),clean(animal.damId)]){
-     if(parentId&&unique(parentId))resolve(parentId);
-   }
-   visiting.delete(id);
+   const unsafeAncestry=!acyclic.has(id);
    if(!isCavy(animal)){resolved.set(id,animal);return animal;}
    const sire=resolved.get(clean(animal.sireId)),dam=resolved.get(clean(animal.damId));
    const birthLinked=!!clean(animal.sourceBirthId);
@@ -147,7 +141,7 @@ function reconcile(state){
    const safe=sire&&dam&&sire!==dam&&sire!==animal&&dam!==animal&&
      isCavy(sire)&&isCavy(dam)&&parentageSupported(animal)&&
      clean(sire.sex).toLowerCase()==="male"&&clean(dam.sex).toLowerCase()==="female"&&
-     sharedAccount(animal,sire,dam)&&!ancestryCycle(id,byId);
+     sharedAccount(animal,sire,dam)&&!unsafeAncestry;
    const oldLoci=animal.genetics?.loci||{};
    let loci=null;
    for(const locus of Object.keys(LOCI)){
@@ -164,10 +158,17 @@ function reconcile(state){
    resolved.set(id,next);
    return next;
  };
- for(const id of byId.keys())resolve(id);
- if(!changed)return {state,changed:0,skipped:false};
- const animals=state.animals.map(a=>unique(clean(a?.id))?resolved.get(clean(a.id))||a:a);
- return {state:{...state,animals},changed,skipped:false};
+ for(const id of ordered)resolve(id);
+ for(const id of byId.keys())if(!acyclic.has(id))resolve(id);
+ const animals=state.animals.map(a=>{
+   if(unique(clean(a?.id)))return resolved.get(clean(a.id))||a;
+   if(!isCavy(a))return a;
+   const old=a.genetics?.loci||{},loci={...old};
+   for(const key of Object.keys(LOCI))if(loci[key]?.source===familySource)delete loci[key];
+   if(same(loci,old))return a;
+   changed++;return {...a,genetics:{...a.genetics,loci}};
+ });
+ return {state:changed?{...state,animals}:state,changed,skipped:false};
 }
 const familyRoan=(sire,dam)=>familyLocus("roan",sire,dam);
 
@@ -176,10 +177,11 @@ function pedigreeConflicts(state){
  const counts=new Map();
  for(const a of animals){const id=clean(a?.id);if(id)counts.set(id,(counts.get(id)||0)+1);}
  const byId=new Map(animals.filter(a=>clean(a?.id)&&counts.get(clean(a.id))===1).map(a=>[clean(a.id),a]));
+ const {safe:acyclic}=ancestryOrder(byId);
  const conflicts=[];
  for(const animal of animals){
   if(!isCavy(animal)||counts.get(clean(animal.id))!==1)continue;
-  if(!parentageSupported(animal)||ancestryCycle(clean(animal.id),byId))continue;
+  if(!parentageSupported(animal)||!acyclic.has(clean(animal.id)))continue;
   const sire=byId.get(clean(animal.sireId)),dam=byId.get(clean(animal.damId));
   if(!sire||!dam||!isCavy(sire)||!isCavy(dam)||sire===animal||dam===animal||sire===dam)continue;
   if(clean(sire.sex).toLowerCase()!=="male"||clean(dam.sex).toLowerCase()!=="female")continue;

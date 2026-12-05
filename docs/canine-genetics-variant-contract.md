@@ -1,0 +1,5 @@
+# Canine variant inheritance foundation
+
+Four explicit variants are modeled, not complete coat phenotype or breed health clearance. Sources: UC Davis VGL [dilution](https://vgl.ucdavis.edu/test/dilute-dog), [coat length](https://vgl.ucdavis.edu/test/coat-length-dog), [EIC](https://vgl.ucdavis.edu/test/exercise-induced-collapse), [prcd-PRA](https://vgl.ucdavis.edu/test/pra-prcd), and [merle](https://vgl.ucdavis.edu/test/merle). Reviewed 2026-12-03.
+
+N means the named variant was reported absent, not all variants in the gene. User-entered test reports are not independently authenticated. Both parental records must be explicit and reference-backed for exact conditional transmission percentages. Family-inferred domains are propagated without exact numerical weights; invalidated parentage retracts only automatic results. Merle is review-only because PMEL length alleles and mosaicism require more than a binary model. No breed-specific clearance claims or whole-color prediction. All values live under distinct dog-prefixed keys in the canonical animal genetics record. No changes to cloud authority or schema.

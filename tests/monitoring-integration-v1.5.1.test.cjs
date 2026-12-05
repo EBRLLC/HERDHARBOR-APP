@@ -30,8 +30,8 @@ assert.doesNotMatch(config, /https:\/\/[^"']+@[^"']*sentry/i, "DSN is not hard-c
 assert.match(config, /HerdHarbor@2\.0\.2/);
 assert.match(config, /build: "v2.0.2-release-1"/);
 assert.match(config, /enableTestCrash: false/);
-assert.match(generator, /release: "HerdHarbor@2\.0\.2"/);
-assert.match(generator, /v2.0.2-release-1/);
+assert.match(generator, /HerdHarbor@\$\{releaseBuild.version\}/);
+assert.match(generator, /releaseBuild.buildId/);
 
 assert.match(core, /beforeSend:/);
 assert.match(core, /beforeBreadcrumb:/);

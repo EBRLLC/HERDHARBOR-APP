@@ -38,11 +38,11 @@ test("CI presents 2.0.2 release-candidate names and still validates stacked rele
   assert.doesNotMatch(ci, /Alpha v1\.8\.4|current v1\.8\.4 release|Android v1\.8\.4/);
 });
 
-test("production Pages verification validates 2.0.2 without becoming a second publisher", () => {
-  assert.match(pages, /^name: HerdHarbor 2\.0\.2 production Pages verification$/m);
+test("production Pages verification validates an approved version without becoming a second publisher", () => {
+  assert.match(pages, /^name: HerdHarbor production Pages verification$/m);
   assert.match(pages, /npm run test:v2\.0\.0/);
-  assert.match(pages, /version: "2\.0\.2"/);
-  assert.match(pages, /HerdHarbor@2\.0\.2/);
+  assert.match(pages, /release_version:/);
+  assert.match(pages, /verify-release-candidate-artifact\.mjs _site "\$APPROVED_RELEASE_VERSION" "\$RELEASE_SHA"/);
   assert.match(pages, /Verify reviewed PR provenance/);
   assert.match(pages, /commits\/\{sha\}\/pulls/);
   assert.match(pages, /Production verification blocked: main commit is not traceable to a merged PR/);
@@ -62,4 +62,17 @@ test("production acceptance identifies and tests the 2.0.2 release", () => {
   assert.match(acceptance, /npm run test:v2\.0\.0/);
   assert.match(acceptance, /HerdHarbor 2\.0\.2 protected production acceptance finished/);
   assert.doesNotMatch(acceptance, /Alpha v1\.8\.4|test:v1\.8\.4|v1\.8\.4-production-acceptance/);
+});
+
+test("2.0.4 Pages readiness is read-only and hosted Auth is manual and staging-only", () => {
+  const pagesGate = ci.slice(ci.indexOf("  pages-release-readiness:"), ci.indexOf("  canine-pdf-render-acceptance:"));
+  assert.match(pagesGate, /github.head_ref == 'feature\/2\.0\.4-shared-pedigree-integrity'/);
+  assert.match(pagesGate, /head.repo.full_name == github.repository/);
+  assert.match(pagesGate, /pages: read/);
+  assert.doesNotMatch(pagesGate, /deploy-pages|pages: write/);
+  const staging = ci.slice(ci.indexOf("  staging-authenticated-http:"));
+  const prGate = staging.slice(staging.indexOf("(github.event_name == 'pull_request'"));
+  assert.match(staging, /workflow_dispatch'[\s\S]*inputs\.run_staging_auth[\s\S]*refs\/heads\/feature\/2\.0\.4-shared-pedigree-integrity/);
+  assert.doesNotMatch(prGate, /2\.0\.4-shared-pedigree-integrity/);
+  assert.match(staging, /environment: staging/);
 });
