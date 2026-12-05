@@ -162,6 +162,12 @@ async function buildSnapshot(admin: ReturnType<typeof createClient>, user: AuthU
     effectiveStatus = "founder";
     effectivePlan = "founder";
     effectiveTrialEndsAt = null;
+  } else if (!liveProviderSubscription && !administrativeProtectedAccess && !juniorAccess && storedTier === "free" && requestedPlan !== "member") {
+    effectiveStatus = "free_adult";
+    effectivePlan = "free";
+    effectiveTrialEndsAt = null;
+    freeAdult = true;
+    maxActiveAnimals = FREE_ADULT_MAX_ACTIVE_ANIMALS;
   } else if (!liveProviderSubscription && !administrativeProtectedAccess && !juniorAccess) {
     effectiveStatus = trial.active ? "trialing" : "free_adult";
     effectivePlan = founderEligible ? "founder" : "member";

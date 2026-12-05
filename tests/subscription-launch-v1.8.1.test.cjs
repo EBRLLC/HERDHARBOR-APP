@@ -103,7 +103,7 @@ test("expired adult trial falls back to adult Free and never becomes Junior", ()
     providerSubscriptionId: null
   };
   const resolved = loadPolicy({}, snapshot, true).HerdHarborSubscriptionLaunch.__test.resolveAccount();
-  assert.equal(resolved.effectiveMembershipTier, "member");
+  assert.equal(resolved.effectiveMembershipTier, "free");
   assert.equal(resolved.membershipSource, "free_adult");
   assert.equal(resolved.subscriptionStatus, "free_adult");
   assert.equal(resolved.maxActiveAnimals, 5);
@@ -313,4 +313,65 @@ test("upgrading from Free Adult to trusted paid Member restores unlimited active
   assert.equal(account.accessMode, "paid");
   assert.equal(account.maxActiveAnimals, null);
   assert.equal(paid.HerdHarborMembership.validateAnimalTransition(five, six).allowed, true);
+});
+
+test("a missing access row uses regular Free, with the same limits and core features as Junior", () => {
+  const base = { membershipTier: "free", effectiveMembershipTier: "free", maxActiveAnimals: 5 };
+  const free = loadPolicy(base, { status: "trialing", plan: "member" }, false);
+  const junior = loadPolicy({ membershipTier: "junior" }, {}, false);
+  const access = free.HerdHarborMembership.getEffectiveEntitlements();
+  assert.equal(access.tier, "free");
+  assert.equal(access.maxActiveAnimals, junior.HerdHarborMembership.getEffectiveEntitlements().maxActiveAnimals);
+  assert.deepEqual(access.features, junior.HerdHarborMembership.getEffectiveEntitlements().features);
+  assert.equal(access.readOnly, false);
+  assert.equal(free.HerdHarborSubscriptionLaunch.getExperienceState().label, "Free");
+  assert.equal(free.HerdHarborSubscriptionLaunch.getExperienceState().verified, false);
+  const five = Array.from({ length: 5 }, (_, id) => ({ id, status: "active" }));
+  assert.equal(free.HerdHarborMembership.validateAnimalTransition(five, [...five, { id: 6 }]).allowed, false);
+  assert.equal(free.HerdHarborMembership.validateAnimalTransition(five, [...five, { id: 6, status: "archived" }]).allowed, true);
+  const paid = loadPolicy(base, { status: "active", plan: "member", providerSubscriptionId: "sub_test" }, true);
+  assert.equal(paid.HerdHarborMembership.getEffectiveEntitlements().tier, "member");
+  assert.equal(paid.HerdHarborMembership.getEffectiveEntitlements().maxActiveAnimals, null);
+  const trial = loadPolicy(base, { status: "trialing", plan: "member", initialTrial: true, requestedPlan: "member" }, true);
+  assert.equal(trial.HerdHarborMembership.getEffectiveEntitlements().accessMode, "trial");
+  assert.equal(trial.HerdHarborMembership.getEffectiveEntitlements().maxActiveAnimals, null);
+});
+
+test("cloud access: an empty server profile uses Free; transient failure retains cached access", async () => {
+  const source = fs.readFileSync("herdharbor-cloud.js", "utf8");
+  const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end));
+  const code = section("  function fallbackAccessProfile(", "  function dispatchAuthSession(")
+    + section("  async function loadAccessProfile(", "  async function callAdminRpc(")
+    + "\nloadAccessProfile();";
+  const offlineMember = { membership_tier: "member", account_role: "user", membership_source: "subscription" };
+  async function run(data, error, cached = offlineMember) {
+    const removed = [];
+    let reports = 0;
+    const ctx = {
+      session: { user: { id: "test-user" } }, accessProfile: null,
+      captureAccountOperation() {}, isAccountOperationCurrent: () => true,
+      reportAccountOperationFailure() { reports++; },
+      client: {
+        from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data, error }) }) }) }),
+        rpc: async () => ({ data: "user" })
+      },
+      ACCESS_TABLE: "account_access",
+      window: { HerdHarborAccessCache: { read: () => cached, remove: (id) => removed.push(id) } },
+      document: { dispatchEvent() {} }, CustomEvent: class {}
+    };
+    return { profile: await vm.runInNewContext(code, ctx), removed, reports };
+  }
+  const missing = await run(null, null);
+  assert.equal(missing.profile.membership_tier, "free");
+  assert.equal(missing.profile.backend_ready, false);
+  assert.deepEqual(missing.removed, ["test-user"]);
+  assert.equal(missing.reports, 0);
+  const offline = await run(null, { code: "offline" });
+  assert.equal(offline.profile.membership_tier, "member");
+  assert.equal(offline.profile.offline_cached, true);
+  assert.deepEqual(offline.removed, []);
+  assert.equal((await run(null, { code: "offline" }, null)).profile.membership_tier, "free");
+  const explicit = await run({ membership_tier: "junior", membership_source: "default" }, null, null);
+  assert.equal(explicit.profile.membership_tier, "junior");
+  assert.equal(explicit.profile.backend_ready, true);
 });

@@ -307,7 +307,8 @@ test("S20 signup preflight fails closed on missing or failing RPC and permits ve
     root,client,(_,kind)=>notices.push(kind),
     (_,flag)=>{busy=flag;},windowMock,{warn:()=>{}}
   );
-  const formEvent = { preventDefault(){}, currentTarget:{} };
+  let selectedPlan;
+  const formEvent = { preventDefault(){}, currentTarget:{ querySelector: () => selectedPlan == null ? null : { value: selectedPlan } } };
   await handler(formEvent);
   assert.equal(signups,0,"readiness false must prevent signup");
   assert.equal(busy,false,"failed readiness must release the form");
@@ -321,4 +322,10 @@ test("S20 signup preflight fails closed on missing or failing RPC and permits ve
   assert.ok(notices.includes("error"));
   assert.equal(lastSignup?.options?.data?.hh_normalized_signup_client, "record-cas-v1",
     "new browser signups must identify record-writer compatibility");
+  assert.equal(lastSignup.options.data.hh_signup_plan, "free");
+  selectedPlan = "junior";
+  fields["#hh-signup-password"].value = fields["#hh-signup-confirm"].value = "longpassword123";
+  await handler(formEvent);
+  assert.equal(signups, 2);
+  assert.equal(lastSignup.options.data.hh_signup_plan, "junior");
 });
