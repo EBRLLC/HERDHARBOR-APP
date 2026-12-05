@@ -21,6 +21,6 @@ The default trigger gives only Free or Junior; no paid entitlement is granted fr
 
 ### Recovery regression checks
 
-- Restore a backup with an existing pedigree issue into a clean, empty workspace. The restore should warn before replacing records, preserve the original links for review and repair, and still enforce the plan limit. Ordinary edits must continue rejecting new invalid links.
+- Restore a backup with an existing pedigree issue into a clean, empty workspace. The restore should warn before replacing records, preserve the original links for review and repair, and still enforce the plan limit. Ordinary edits must continue rejecting new invalid links. Also try a malformed record collection and confirm the original workspace reloads unchanged, with no restore or attachment migration started.
 - Migrate a legacy pedigree with whitespace in its saved ID, then confirm the source can be opened and included in a backup. Attachment writes and reads must use the exact same ID.
-- Simulate a stalled password sign-in. A retry should start after the timeout, and a late credential response from the expired request must not take over the persistent session.
+- Simulate a stalled password sign-in. A retry should start after the timeout, and a late credential response from the expired request must not take over the persistent session. The cancelable credential exchange does not create a second Supabase client.

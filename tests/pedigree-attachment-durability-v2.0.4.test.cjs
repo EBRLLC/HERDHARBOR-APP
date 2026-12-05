@@ -59,13 +59,13 @@ const restore=(options={})=>{
  const prompts=[],notices=[];
  const fn=new Function("initial","options","hooks","structuredClone","integrity",`
  let state=initial,accountEpoch=0,lastSavedRaw="saved";
- const defaultState={settings:{}},canonicalStateStore={getRaw:()=>lastSavedRaw},confirm=message=>{hooks.prompt(message);return !options.cancel;},
+ const defaultState={settings:{species:["Rabbit"]},animals:[],breedings:[],litters:[],pedigrees:[],health:[],tasks:[]},canonicalStateStore={getRaw:()=>lastSavedRaw},confirm=message=>{hooks.prompt(message);return !options.cancel;},
  allowsAnimalTransition=()=>!options.overLimit,toast=message=>hooks.notice(message);
  const saveState=()=>{hooks.commit();if(options.fail)return false;hooks.replace(state);return true;};
  const window={HerdHarborBreedingIntegrity203:integrity};
  const migratePedigreeAttachments=async()=>hooks.migrate(),applyTheme=()=>{},applySidebarState=()=>{},showApp=()=>hooks.ui();
  ${extract("  function commitReplacementState(","  async function clearData()")}
- return ()=>importData({target:{files:[{text:async()=>{if(options.switch){accountEpoch++;state={profile:{operationName:"Other"},animals:[]};hooks.replace(state);}return JSON.stringify({profile:{operationName:"After"},animals:options.historical?[{id:"old",species:"Rabbit",sireId:"old",tag:"retained"}]:[],pedigrees:[{id:"p",sourceDataUrl:"image"}]});}}],value:"file"}});
+ return ()=>importData({target:{files:[{text:async()=>{if(options.switch){accountEpoch++;state={profile:{operationName:"Other"},animals:[]};hooks.replace(state);}return JSON.stringify({profile:{operationName:"After"},animals:options.historical?[{id:"old",species:"Rabbit",sireId:"old",tag:"retained"}]:[],pedigrees:[{id:"p",sourceDataUrl:"image"}],...options.override});}}],value:"file"}});
  `)(initial,options,{replace:x=>live=x,commit:()=>commits++,migrate:()=>migrations++,ui:()=>ui++,prompt:v=>prompts.push(v),notice:v=>notices.push(v)},structuredClone,require("../breeding-integrity-v2.0.3.js"));
  return {initial,run:fn,live:()=>live,prompts,notices,counts:()=>({commits,migrations,ui})};
 };
@@ -93,4 +93,38 @@ test("cancel and plan limit never write a historical backup",async()=>{
   const f=restore({historical:true,[option]:true});await f.run();
   assert.equal(f.live(),f.initial);assert.equal(f.counts().commits,0);
  }
+});
+
+test("malformed backup collections or settings do not prompt, overwrite, or begin migration",async()=>{
+ for(const override of [{pedigrees:{}},{pedigrees:[null]},{tasks:"not a list"},{health:[17]},{breedings:null},{settings:[]},{settings:{species:{}}}]){
+  const f=restore({override});
+  await f.run();
+  assert.equal(f.live(),f.initial,JSON.stringify(override));
+  assert.deepEqual(f.counts(),{commits:0,migrations:0,ui:0});
+  assert.equal(f.prompts.length,0);
+  assert.match(f.notices[0],/Invalid backup.*No records were restored/);
+ }
+});
+
+test("malformed pedigree collection leaves canonical storage and reload intact",async()=>{
+ const {create}=require("../herdharbor-state-store-v1.8.4.js");
+ const integrity=require("../breeding-integrity-v2.0.3.js");
+ const saved=new Map(),localStorage={getItem:key=>saved.get(key)??null,setItem:(key,value)=>saved.set(key,value),removeItem:key=>saved.delete(key)};
+ const store=create({storage:localStorage,root:{}});
+ const initial={profile:{operationName:"Existing farm"},settings:{},animals:[{id:"a"}],pedigrees:[]};
+ assert.equal(store.commit(initial).ok,true);
+ const before=store.getRaw();
+ const harness=new Function("canonicalStateStore","integrity","localStorage",`
+   const defaultState={profile:null,settings:{},animals:[],pedigrees:[]};
+   let state=canonicalStateStore.getState(),lastSavedRaw=canonicalStateStore.getRaw(),accountEpoch=0,localStateLoadError=null;
+   const STORAGE_KEY=canonicalStateStore.stateKey,notices=[],window={HerdHarborBreedingIntegrity203:integrity};
+   const saveState=()=>canonicalStateStore.commit(state).ok,confirm=()=>true,allowsAnimalTransition=()=>true,toast=message=>notices.push(message);
+   ${extract("  function loadState()","  let lastInheritanceInput")}
+   ${extract("  function commitReplacementState(","  async function clearData()")}
+   return {notices,load:()=>loadState(),importData};
+ `)(store,integrity,localStorage);
+ await harness.importData({target:{value:"backup",files:[{text:async()=>JSON.stringify({profile:{operationName:"Broken farm"},animals:[],pedigrees:{}})}]}});
+ assert.equal(store.getRaw(),before);
+ assert.equal(harness.load().profile.operationName,"Existing farm");
+ assert.match(harness.notices[0],/Invalid backup collection: pedigrees/);
 });

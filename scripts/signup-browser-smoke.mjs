@@ -17,11 +17,20 @@ const ensureStyles=()=>{},buildAccountControls=()=>{},startFreshAuthOnlyWorkspac
 const SUPABASE_URL="https://example.invalid", SUPABASE_PUBLISHABLE_KEY="synthetic";
 let handoffs=0,signInAttempts=0,timedOutResponse,linger=false;
 window.HerdHarborAuthResilience={watchdogMs:50};
-window.supabase={createClient(_url,_key,options){
- if(options.auth.persistSession!==false)throw Error("credential check must not persist a session");
- return {auth:{signInWithPassword:()=>{signInAttempts++;if(linger)return new Promise(r=>timedOutResponse=r);
-  return Promise.resolve(signInError?{error:signInError}:{data:{session:{access_token:"current",refresh_token:"current"}}});}}};
-}};
+window.fetch=(url,options)=>{
+ const body=JSON.parse(options.body);
+ if(url!==SUPABASE_URL+"/auth/v1/token?grant_type=password"||options.method!=="POST"||
+    options.headers.apikey!==SUPABASE_PUBLISHABLE_KEY||typeof body.email!=="string"||
+    typeof body.password!=="string"||!(options.signal instanceof AbortSignal)||options.redirect!=="error")throw Error("Invalid one-client password exchange");
+ signInAttempts++;
+ if(linger)return new Promise(resolve=>{timedOutResponse=(response)=>{
+  if(!options.signal.aborted)throw Error("Expired credential request was not aborted");
+  resolve(response);
+ };});
+ return Promise.resolve(signInError
+  ? {ok:false,status:400,json:async()=>signInError}
+  : {ok:true,status:200,json:async()=>({access_token:"current",refresh_token:"current"})});
+};
 const client={rpc:async name=>{if(wait)await wait;return {data:ready,error:null};},auth:{
  signUp:async args=>{signupCount++;signupArgs=args;if(throwSignup)throw Error("network");return {data:{session:null},error:null};},
  setSession:async tokens=>{if(tokens.access_token!=="current")throw Error("Stale credentials reached persistent session");handoffs++;return {error:null};},
@@ -63,7 +72,7 @@ const tick=()=>new Promise(r=>setTimeout(r,0));
   check(!get("hh-signup-tab").disabled&&/taking too long/.test(get("hh-auth-message").textContent),"timeout clears the sign-in lock");
   linger=false;submit("hh-signin-form");await tick();
   check(signInAttempts===3&&handoffs===1,"retry reaches auth and transfers only the current session");
-  timedOutResponse({data:{session:{access_token:"stale",refresh_token:"stale"}}});await tick();
+  timedOutResponse({ok:true,status:200,json:async()=>({access_token:"stale",refresh_token:"stale"})});await tick();
   check(handoffs===1&&!get("hh-signup-tab").disabled,"late result does not replace the session");
   // Rebind after fresh page-equivalent session so cooldown can be tested without time manipulation.
   get("hh-auth-root").remove();showAuth("signin");get("hh-signin-email").value="breeder@example.invalid";

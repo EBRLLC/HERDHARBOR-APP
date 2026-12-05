@@ -3985,6 +3985,35 @@
     return false;
   }
 
+  function validateBackupStructure(imported) {
+    const record=value=>Boolean(value)&&typeof value==="object"&&!Array.isArray(value);
+    if(!record(imported)||!record(imported.profile)||!Array.isArray(imported.animals)){
+      throw new Error("Invalid backup structure. No records were restored.");
+    }
+    // Validate every supplied workspace collection before any durable write.
+    // Omitted collections are allowed for older backup versions.
+    for(const [key,defaults] of Object.entries(defaultState)){
+      if(!Object.hasOwn(imported,key))continue;
+      const value=imported[key];
+      if(Array.isArray(defaults)&&(!Array.isArray(value)||value.some(row=>!record(row)))){
+        throw new Error(`Invalid backup collection: ${key}. No records were restored.`);
+      }
+      if(record(defaults)&&!record(value)){
+        throw new Error(`Invalid backup section: ${key}. No records were restored.`);
+      }
+    }
+    // Settings contain nested arrays and objects consumed directly by UI.
+    const checkSettings=(value,defaults,key)=>{
+      if(Array.isArray(defaults)&&!Array.isArray(value))throw new Error(`Invalid backup setting: ${key}. No records were restored.`);
+      if(!record(defaults))return;
+      if(!record(value))throw new Error(`Invalid backup setting: ${key}. No records were restored.`);
+      for(const [field,expected] of Object.entries(defaults)){
+        if(Object.hasOwn(value,field))checkSettings(value[field],expected,key+"."+field);
+      }
+    };
+    if(imported.settings)checkSettings(imported.settings,defaultState.settings,"settings");
+  }
+
   async function importData(event) {
     const file = event.target.files?.[0];
     if (!file) return;
@@ -3993,13 +4022,8 @@
     try {
       const parsed = JSON.parse(await file.text());
       if(!current())throw new Error("Account or records changed while reading backup. Import cancelled.");
-      const imported = parsed.data || parsed;
-      if (!imported.profile || typeof imported.profile !== "object" || Array.isArray(imported.profile) ||
-          !Array.isArray(imported.animals) ||
-          ["animals","breedings","litters"].some(key => imported[key] !== undefined &&
-            (!Array.isArray(imported[key]) || imported[key].some(row => !row || typeof row !== "object" || Array.isArray(row))))) {
-        throw new Error("Invalid backup structure.");
-      }
+      const imported = parsed?.data ?? parsed;
+      validateBackupStructure(imported);
       if (!allowsAnimalTransition(state.animals, imported.animals)) {
         throw new Error("This backup would exceed your plan’s active-animal limit. No backup records were imported.");
       }

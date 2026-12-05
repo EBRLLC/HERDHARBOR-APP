@@ -3311,6 +3311,30 @@
     }
   }
 
+  async function requestPasswordSignIn(email,password,signal) {
+    // Exchange credentials without granting the fetch ownership of the
+    // persistent session. Only the current attempt can hand tokens to the
+    // single Supabase client below.
+    const response=await window.fetch(SUPABASE_URL+"/auth/v1/token?grant_type=password",{
+      method:"POST",
+      headers:{
+        apikey:SUPABASE_PUBLISHABLE_KEY,
+        Authorization:"Bearer "+SUPABASE_PUBLISHABLE_KEY,
+        "Content-Type":"application/json",
+        "X-Supabase-Api-Version":"2024-01-01"
+      },
+      body:JSON.stringify({email,password,gotrue_meta_security:{}}),
+      credentials:"omit",cache:"no-store",redirect:"error",signal
+    });
+    const data=await response.json().catch(()=>null);
+    if(!response.ok)throw Object.assign(new Error("Credential check failed."),{
+      code:String(data?.code||data?.error_code||data?.error||""),status:response.status
+    });
+    if(typeof data?.access_token!=="string"||!data.access_token||
+       typeof data?.refresh_token!=="string"||!data.refresh_token)throw new Error("No session returned.");
+    return {access_token:data.access_token,refresh_token:data.refresh_token};
+  }
+
   function bindAuthEvents(root) {
     let authActionBusy=false;
     let resendAfter=0;
@@ -3396,22 +3420,10 @@
         messageIfSignedOut("Sign in is taking too long. Check your connection and try again.","error");
       },window.HerdHarborAuthResilience?.watchdogMs||15000);
       try{
-        // A timed-out credential check must never persist a session or race
-        // with a newer attempt. Adopt tokens only from the current attempt.
-        const transient=window.supabase.createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,{
-          auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false,storageKey:"herdharbor-signin-temporary"},
-          global:{fetch:(input,init)=>window.fetch(input,{...init,signal:controller.signal})}
-        });
-        const {data,error}=await transient.auth.signInWithPassword({
-          email:emailValue("#hh-signin-email"),password:root.querySelector("#hh-signin-password").value
-        });
-        if(expired||session?.user?.id)return;
-        if(error)throw error;
-        if(!data?.session?.access_token||!data?.session?.refresh_token)throw new Error("No session returned.");
+        const tokens=await requestPasswordSignIn(emailValue("#hh-signin-email"),root.querySelector("#hh-signin-password").value,controller.signal);
+        if(expired||controller.signal.aborted||session?.user?.id)return;
         adopting=true;
-        const {error:sessionError}=await client.auth.setSession({
-          access_token:data.session.access_token,refresh_token:data.session.refresh_token
-        });
+        const {error:sessionError}=await client.auth.setSession(tokens);
         if(sessionError)throw sessionError;
         root.querySelector("#hh-signin-password").value="";
       }catch(error){
