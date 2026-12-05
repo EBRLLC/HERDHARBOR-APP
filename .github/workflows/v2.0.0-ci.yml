@@ -2,7 +2,7 @@ name: HerdHarbor 2.0.2 release-candidate CI
 
 on:
   pull_request:
-    branches: [main, 'feature/2.0.3-*', 'feature/2.0.1-canine-*', 'herdharbor-2.0.1/**', 'release-2.0.0-phase-*', 'breeder-docs/phase-*', 'breeding-intel/phase-*', 'marketplace-site/app-*', 'marketplace-comms/app-*', 'ownership-transfer/phase-*']
+    branches: [main, 'feature/2.0.3-*', 'feature/2.0.4-*', 'feature/2.0.1-canine-*', 'herdharbor-2.0.1/**', 'release-2.0.0-phase-*', 'breeder-docs/phase-*', 'breeding-intel/phase-*', 'marketplace-site/app-*', 'marketplace-comms/app-*', 'ownership-transfer/phase-*']
   workflow_dispatch:
     inputs:
       run_staging_auth:
@@ -198,14 +198,18 @@ jobs:
           retention-days: 14
 
   pages-release-readiness:
-    name: Pages source readiness (2.0.2 release hold)
-    if: github.event_name == 'pull_request' && github.head_ref == 'release/2.0.2-normalized-cloud'
+    name: Pages source readiness (release hold)
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (github.head_ref == 'release/2.0.2-normalized-cloud' ||
+       github.head_ref == 'feature/2.0.4-shared-pedigree-integrity')
     runs-on: ubuntu-latest
     permissions:
       contents: read
       pages: read
     steps:
-      - name: Verify Pages source is GitHub Actions before 2.0.2 merge
+      - name: Verify Pages source is GitHub Actions before release merge
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -224,13 +228,13 @@ jobs:
               with urllib.request.urlopen(request, timeout=20) as response:
                   settings = json.load(response)
           except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, ValueError) as exc:
-              print(f"::error title=Pages source not verified::Could not read GitHub Pages source: {type(exc).__name__}. A verified GitHub Actions Pages source is required before #505 merges.")
+              print(f"::error title=Pages source not verified::Could not read GitHub Pages source: {type(exc).__name__}. A verified GitHub Actions Pages source is required before the release PR merges.")
               sys.exit(1)
           kind = settings.get("build_type")
           if kind != "workflow":
-              print(f"::error title=Unsafe Pages publishing configuration::Pages build_type={kind!r}. Open Settings > Pages > Build and deployment > Source and select GitHub Actions BEFORE merging #505. Branch publishing could expose unverified raw main files.")
+              print(f"::error title=Unsafe Pages publishing configuration::Pages build_type={kind!r}. Open Settings > Pages > Build and deployment > Source and select GitHub Actions BEFORE merging the release PR. Branch publishing could expose unverified raw main files.")
               sys.exit(1)
-          print("2.0.2 pre-merge Pages source check PASS: GitHub Actions workflow.")
+          print("Pre-merge Pages source check PASS: GitHub Actions workflow.")
           PY
 
   canine-pdf-render-acceptance:
@@ -255,13 +259,14 @@ jobs:
   staging-authenticated-http:
     name: Real GoTrue staging Auth/REST/RPC (manual isolated gate)
     # Run against synthetic users in the isolated staging environment for an
-    # explicitly dispatched 2.0.2/2.0.3 validation or the repository-owned B14 PR.
+    # explicitly dispatched release validation or the repository-owned B14 PR.
     # External/fork PRs never receive staging credentials.
     if: >-
       (github.event_name == 'workflow_dispatch' &&
        inputs.run_staging_auth &&
        (github.ref == 'refs/heads/release/2.0.2-normalized-cloud' ||
-        github.ref == 'refs/heads/feature/2.0.3-b14-integration-hardening')) ||
+        github.ref == 'refs/heads/feature/2.0.3-b14-integration-hardening' ||
+        github.ref == 'refs/heads/feature/2.0.4-shared-pedigree-integrity')) ||
       (github.event_name == 'pull_request' &&
        github.head_ref == 'feature/2.0.3-b14-integration-hardening' &&
        github.event.pull_request.head.repo.full_name == github.repository)

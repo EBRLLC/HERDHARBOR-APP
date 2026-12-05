@@ -190,8 +190,8 @@
             ${deps.field("Location / cage / pen", "location", animal.location)}
             ${deps.selectField("Status", "status", ["Active", "Breeding", "Growing", "Retired", "For Sale", "Reserved", "Sold", "Deceased", "Archived", "Ancestor Only"], animal.status || "Active", true)}
             ${deps.field("Asking price (optional)", "askingPrice", animal.askingPrice, false, "number")}
-            ${deps.selectAnimalField("Sire", "sireId", animal.sireId, "Male")}
-            ${deps.selectAnimalField("Dam", "damId", animal.damId, "Female")}
+            ${deps.selectAnimalField("Sire", "sireId", animal.sireId, "Male", false, true)}
+            ${deps.selectAnimalField("Dam", "damId", animal.damId, "Female", false, true)}
           </div>
           ${canineIdentity?.editorHtml?.(animal) || ""}
           ${globalThis.HerdHarborFelineIdentity203?.editorHtml?.(animal) || ""}

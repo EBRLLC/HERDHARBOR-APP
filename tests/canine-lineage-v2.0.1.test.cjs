@@ -40,3 +40,30 @@ test("rabbit lineage is not changed by canine validator",()=>{
   assert.match(profile,/canineLineage\?\.validateMutation\?\./);
   assert.match(profile,/if \(canineIdentity\?\.isDog\(data\.species\)\)/);
 });
+
+test("imported dogs can repair one link while leaving an unrelated historical finding unchanged", () => {
+  const original = dog("imported", "Female", { sireId: "imported", damId: "external" });
+  const puppy = dog("puppy", "Female", { damId: "imported" });
+  const animals = [original, puppy];
+  const repaired = { ...original, sireId: "" };
+  assert.equal(lineage.validateMutation(animals, repaired).valid, true);
+  assert.equal(lineage.validate([repaired], repaired).valid, false, "full pedigree output remains strict");
+  assert.equal(lineage.validateMutation(animals, { ...repaired, damId: "different-external" }).valid, false);
+  assert.equal(lineage.validateMutation(animals, { ...repaired, damId: "External" }).valid, false, "ID comparison is case-sensitive");
+  assert.equal(lineage.validateMutation(animals, { ...repaired, sireId: "puppy" }).valid, false);
+  assert.equal(lineage.validateMutation([], { ...repaired, id: "new-dog" }).valid, false);
+});
+
+test("the animal profile preserves a missing recorded parent until explicitly changed", () => {
+  const vm = require("node:vm");
+  const app = fs.readFileSync(path.join(__dirname, "../herdharbor-app-runtime.js"), "utf8");
+  const start = app.indexOf("  function selectAnimalField(");
+  const end = app.indexOf("\n  async function handleSpreadsheetImport", start);
+  const select = vm.runInNewContext(app.slice(start, end) + "\nselectAnimalField", {
+    state: { animals: [dog("present", "Female")] },
+    esc: value => String(value).replace(/"/g, "&quot;")
+  });
+  assert.match(select("Dam", "damId", "external", "Female", false, true), /value="external" selected/);
+  assert.doesNotMatch(select("Dam", "damId", "external", "Female"), /value="external"/);
+  assert.match(select("Dam", "damId", "present", "Male", false, true), /value="present" selected/);
+});

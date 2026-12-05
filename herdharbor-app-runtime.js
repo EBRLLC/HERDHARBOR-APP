@@ -3762,11 +3762,14 @@
     </select></label>`;
   }
 
-  function selectAnimalField(label, name, selected = "", sex = "", required = false) {
+  function selectAnimalField(label, name, selected = "", sex = "", required = false, preserveRecorded = false) {
     const animals = state.animals.filter((a) => !sex || a.sex === sex);
+    const recorded = preserveRecorded && selected && !animals.some((a) => String(a.id) === String(selected));
+    const recordedName = recorded ? state.animals.find((a) => String(a.id) === String(selected))?.name : "";
     return `<label>${esc(label)}<select name="${name}" ${required ? "required" : ""}>
       <option value="">${required ? "Choose an animal" : "None / not set"}</option>
-      ${animals.map((a) => `<option value="${a.id}" ${a.id === selected ? "selected" : ""}>${esc(a.name)}${a.earTagNumber || a.tag ? ` · ${esc(a.earTagNumber || a.tag)}` : ""}</option>`).join("")}
+      ${recorded ? `<option value="${esc(selected)}" selected>${esc(recordedName || selected)} · Existing parent (review)</option>` : ""}
+      ${animals.map((a) => `<option value="${esc(a.id)}" ${String(a.id) === String(selected) ? "selected" : ""}>${esc(a.name)}${a.earTagNumber || a.tag ? ` · ${esc(a.earTagNumber || a.tag)}` : ""}</option>`).join("")}
     </select></label>`;
   }
 

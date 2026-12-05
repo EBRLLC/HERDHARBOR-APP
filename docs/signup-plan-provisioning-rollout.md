@@ -12,3 +12,9 @@ The default trigger gives only Free or Junior; no paid entitlement is granted fr
 - Generate and verify the staged asset manifest; record the required offline shell count and review budget before adding mandatory modules.
 - Before treating imported pedigree changes as production-safe, test a sanitized copy of a representative messy import in a non-production environment. Verify unrelated edits still save, existing errors can be corrected, and net-new invalid links are rejected without changing the original records. Do not use production records directly.
 - Track skipped hosted Auth and Pages gates separately from local browser or SQL results. Document any explicitly waived acceptance test without marking it as passed.
+
+### 2.0.4 release workflow
+
+- The 2.0.4 PR runs the read-only Pages source check. It does not publish.
+- To run hosted Auth/REST/RPC against the isolated synthetic staging users, manually dispatch the release-candidate CI on `feature/2.0.4-shared-pedigree-integrity` with `run_staging_auth` enabled. This does not send signup emails or verify the inbox confirmation flow.
+- Production Pages remains manual and requires approval, the exact merged main SHA, and the approved app version. The generated build, PWA manifest and monitoring release must agree with that version; monitoring also has to match the approved SHA. Keep the checked-in release at 2.0.2 until the separate coordinated cutover.
