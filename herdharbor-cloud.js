@@ -155,10 +155,10 @@
   const ADMIN_AUDIT_TABLE = "admin_audit_log";
   const ADMIN_DIRECTORY_RPC = "admin_member_directory_v2";
 
-  function fallbackAccessProfile() {
+  function fallbackAccessProfile(signedIn = Boolean(session?.user?.id)) {
     return {
       account_role: "user",
-      membership_tier: "member",
+      membership_tier: signedIn ? "free" : "member",
       membership_source: "default",
       account_status: "active",
       override_expires_at: null,
@@ -403,9 +403,14 @@
       return publishCachedOrFallback();
     }
     if (!stillCurrent()) return accessProfile;
-    if (recordResult.error || !recordResult.data) {
+    if (recordResult.error) {
       reportAccountOperationFailure("load_access");
       return publishCachedOrFallback();
+    }
+    if (!recordResult.data) {
+      // A successful empty result is not a network error: retire stale access.
+      window.HerdHarborAccessCache?.remove?.(userId);
+      return publishAccessProfile(fallbackAccessProfile(true));
     }
     const role = !roleResult.error && ["owner", "admin", "user"].includes(String(roleResult.data || "").toLowerCase())
       ? String(roleResult.data).toLowerCase()

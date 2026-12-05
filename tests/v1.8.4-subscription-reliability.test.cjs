@@ -25,7 +25,7 @@ test("member checkout and portal remain server-authoritative with secrets off th
 test("entitlement transitions preserve records and separate Free Adult from Junior",()=>{
   assert.match(webhook,/free_adult_fallback/);
   assert.match(launch,/accessMode:\s*"junior"/);
-  assert.match(launch,/FREE_ADULT_MAX_ACTIVE_ANIMALS = 5/);
+  assert.match(launch,/FREE_ADULT_MAX_ACTIVE_ANIMALS = window\.HerdHarborMembership\?\.includedAnimals \?\? 5/);
   assert.match(launch,/Your existing records stay available/);
   assert.doesNotMatch(launch,/state\.(?:animals|health|pedigrees)\s*=\s*\[\]/);
   assert.doesNotMatch(webhook,/from\("herdharbor_user_data"\)\.delete/);

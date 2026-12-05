@@ -4,7 +4,7 @@
   const VERSION = "1.8.2";
   const HARD_LAUNCH_AT = "2026-10-01T00:00:00-04:00";
   const MEMBER_TRIAL_TIER = "member";
-  const FREE_ADULT_MAX_ACTIVE_ANIMALS = 5;
+  const FREE_ADULT_MAX_ACTIVE_ANIMALS = window.HerdHarborMembership?.includedAnimals ?? 5;
   const ACTIVE_PAID_STATUSES = new Set(["active", "trialing", "past_due", "founder", "resubscribed"]);
   const PAID_TIERS = new Set(["founder", "member", "business"]);
   const BACKEND_FREE_ADULT_STATUSES = new Set(["free_adult", "expired", "canceled", "unpaid", "incomplete_expired"]);
@@ -111,7 +111,7 @@
     const snapshotTrusted = trustedSnapshot(snapshot);
     return {
       ...base,
-      effectiveMembershipTier: MEMBER_TRIAL_TIER,
+      effectiveMembershipTier: "free",
       membershipSource: "free_adult",
       subscriptionStatus: "free_adult",
       maxActiveAnimals: FREE_ADULT_MAX_ACTIVE_ANIMALS,
@@ -155,7 +155,7 @@
         key: "junior",
         label: "Junior",
         upgradeAvailable: true,
-        maxActiveAnimals: 5,
+        maxActiveAnimals: FREE_ADULT_MAX_ACTIVE_ANIMALS,
         verified: account.backendReady === true || trusted
       });
     }
@@ -189,7 +189,7 @@
     if (mode === "free_adult" || hasBackendFreeAdult(account)) {
       return Object.freeze({
         key: "free_adult",
-        label: "Free Adult",
+        label: "Free",
         maxActiveAnimals: FREE_ADULT_MAX_ACTIVE_ANIMALS,
         upgradeAvailable: true,
         verified: account.backendTrialVerified === true || account.backendReady === true || trusted
@@ -230,7 +230,7 @@
         effectiveMembershipTier: "junior",
         membershipSource: currentSource || "junior",
         subscriptionStatus: trustedSnapshot(snapshot) ? normalize(snapshot.status || "free_junior") : base.subscriptionStatus,
-        maxActiveAnimals: 5,
+        maxActiveAnimals: FREE_ADULT_MAX_ACTIVE_ANIMALS,
         subscriptionRequired: false,
         readOnly: false,
         accessMode: "junior",
@@ -282,6 +282,12 @@
       };
     }
 
+    // No account_access row (or first-load offline with no cached access) is
+    // ordinary Free access, not youth enrollment or a provisional paid trial.
+    if (normalize(base.effectiveMembershipTier) === "free") {
+      return freeAdultAccount(base, snapshot, policy);
+    }
+
     // An unverified browser snapshot can never create or extend a trial.
     // Keep the already-resolved account usable while the asynchronous server
     // snapshot settles, but do not attach trial dates or Free Adult status until
@@ -325,7 +331,7 @@
       <section class="hh-membership-dialog" role="dialog" aria-modal="true" aria-labelledby="hh-free-adult-limit-title">
         <span class="hh-membership-kicker">HerdHarbor Free</span>
         <h2 id="hh-free-adult-limit-title">Your free herd is full</h2>
-        <p>Free Adult includes up to 5 active animals. Your existing records stay available. Archive or mark an animal as sold when it leaves your herd, or upgrade to Member for unlimited active animals.</p>
+        <p>Free includes up to ${FREE_ADULT_MAX_ACTIVE_ANIMALS} active animals. Your existing records stay available. Archive or mark an animal as sold when it leaves your herd, or upgrade to Member for unlimited active animals.</p>
         ${Number.isFinite(details.before) ? `<p class="hh-membership-usage"><strong>${details.before} active animal${details.before === 1 ? "" : "s"}</strong> · 5 included</p>` : ""}
         <div class="hh-membership-actions">
           <button type="button" class="button button-primary" data-hh-free-upgrade-member>Upgrade to Member</button>
