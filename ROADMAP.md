@@ -1,10 +1,22 @@
-# HerdHarbor Product Roadmap — Post 2.0.0
+# HerdHarbor Product Roadmap — Post 2.0.2
 
-Updated: 2026-10-26 (release split; prior roadmap superseded where versions conflict)
+Updated: 2026-12-05 (production is 2.0.2; 2.0.4 in draft [PR #545](https://github.com/EBRLLC/HERDHARBOR-APP/pull/545); prior roadmap superseded where versions conflict)
+
+## Current status
+
+- **Production: 2.0.2** — live since 2026-11-25 via manual Pages verification run #83 on `main` commit `51bd762` (build `v2.0.2-release-1`); see `RELEASE_NOTES-v2.0.2.md`.
+- 2.0.1 ([#505](https://github.com/EBRLLC/HERDHARBOR-APP/pull/505)) merged 2026-10-26; superseded as the production identity by 2.0.2.
+- 2.0.2 ([#506](https://github.com/EBRLLC/HERDHARBOR-APP/pull/506)) merged 2026-10-29.
+- 2.0.3: B01–B14 code merged 2026-11-17, identity never activated (`prepared-not-activated`).
+- 2.0.4: draft [PR #545](https://github.com/EBRLLC/HERDHARBOR-APP/pull/545), not merged or deployed.
+
+The sections below keep the original release plans for history; where a section's state line says merged, the release gates it lists were the pre-merge contract.
+
+Phase 0 status: a branch ruleset on `main` (pull request required, force pushes and deletion blocked, repository-admin bypass) was enabled on 2026-12-05. Required status checks are not yet configured.
 
 ## Baseline
 
-This roadmap starts from the current production `main` branch after HerdHarbor 2.0.0, Stack E ownership-transfer hardening, and owner-only admin-promotion enforcement.
+This roadmap started from the production `main` branch after HerdHarbor 2.0.0, Stack E ownership-transfer hardening, and owner-only admin-promotion enforcement.
 
 The 2.0.0 baseline already includes the core farm-management application, rabbit-specialized breeding/litter/pedigree/genetics workflows, protected cloud sync, subscriptions/referrals, document export, ownership transfer, installable PWA support, Android packaging, and production monitoring.
 
@@ -45,7 +57,7 @@ This roadmap replaces older planning that treated 1.8.x as the active product li
 
 # Release 2.0.1 — Canine Foundation + Optional AI Public Release
 
-**Priority:** highest product feature release. **State:** development, not public-enabled.
+**Priority:** highest product feature release. **State:** merged 2026-10-26 as [PR #505](https://github.com/EBRLLC/HERDHARBOR-APP/pull/505); superseded as the production identity by 2.0.2 (never deployed on its own). Public AI and canine feature flags remain controlled-access.
 
 **Goal:** add canine identities, breeder-maintained registrations, titles and safe pedigrees to the shared animal-first application, while independently preparing existing optional paper-pedigree/photo/voice AI for public readiness. Neither feature may be silently enabled in production.
 
@@ -61,13 +73,13 @@ K0 audit/governance → K1 canine catalog/registry/title model → K2 animal-fir
 - Separate canine feature control and AI operation-level server-authoritative gates; public entitlement matrix requires owner approval.
 - Any missing owner approval leaves public flags off, without blocking safe review of complete implementation.
 
-### Exit and stop contract
-2.0.1 release gate is **draft PR #505**, branched at the S17 stabilization boundary. It contains K0–K5, A1–A3, and S1–S17 safety fixes but **no S18–S22 normalized-primary migration**. Automated tests must be green at the exact head and owner/device/2.0.0 PWA-upgrade acceptance must be completed before the PR can be marked merge-ready. Do not merge, enable public AI, publish, or change production cloud authority from CI alone.
+### Exit and stop contract (historical)
+The 2.0.1 release gate was **PR #505** (merged 2026-10-26), branched at the S17 stabilization boundary. It contains K0–K5, A1–A3, and S1–S17 safety fixes but **no S18–S22 normalized-primary migration**. Automated tests must be green at the exact head and owner/device/2.0.0 PWA-upgrade acceptance must be completed before the PR can be marked merge-ready. Do not merge, enable public AI, publish, or change production cloud authority from CI alone.
 ---
 
 # Release 2.0.2 — Normalized Cloud Replacement and Account Cutover
 
-**Priority:** after an accepted 2.0.1 release; **state:** draft and blocked pending staging/database/device acceptance. [Release PR #506](https://github.com/EBRLLC/HERDHARBOR-APP/pull/506) targets the 2.0.1 release branch for review and must be rebased/retargeted to the actually merged `main` before approval.
+**Priority:** after an accepted 2.0.1 release; **state:** merged 2026-10-29 as [Release PR #506](https://github.com/EBRLLC/HERDHARBOR-APP/pull/506) and live in production since 2026-11-25 (Pages run #83, `main` commit `51bd762`). See `RELEASE_NOTES-v2.0.2.md`.
 
 **Goal:** make the normalized per-record store the verified source of truth while protecting every existing device and all ten known Auth accounts. Never treat missing cloud data as proof of an empty offline device. Keep the legacy snapshots available for recovery until their retirement is independently approved.
 
@@ -78,7 +90,7 @@ K0 audit/governance → K1 canine catalog/registry/title model → K2 animal-fir
 - S21: fail-closed authority reads, update consent and cross-account/session fencing.
 - S22: old-client signup compatibility, stale authority response protection, normalized-only downgrade prevention and explicit reconciliation of pre-existing Auth-only accounts.
 
-### 2.0.2 hard release gates
+### 2.0.2 hard release gates (historical pre-merge contract; completion evidence lives in PR #506 and `docs/2.0.2-*`)
 - [ ] Explicit owner authorization for any paid isolated Supabase staging resources; no cost incurred without approval.
 - [ ] Actual staging Auth-trigger, RLS, first-record, dual-write-to-normalized, rollback and downgrade tests on a disposable, isolated database.
 - [ ] Independently exported and restored backups of each account before any promotion, with digest/readback verification and tested recovery.
@@ -89,11 +101,13 @@ K0 audit/governance → K1 canine catalog/registry/title model → K2 animal-fir
 ### Exit criteria
 - New accounts use normalized authority after validated server initializer deployment; existing accounts move only after recoverable, individually verified migrations.
 - Cloud saves and refreshes remain accurate across offline, dirty drafts, two devices and changed accounts; no successful-save claims while uncommitted work exists.
-- Legacy snapshots remain intact until an independent later deprecation decision. **Do not merge #506 until #505 is accepted and merged.**
+- Legacy snapshots remain intact until an independent later deprecation decision. (#506 was merged after #505, as required.)
 
 ---
 
 # Release 2.0.3 — Distribution and Install Quality
+
+**State:** the 2.0.3 B01–B14 development stack (rabbit genetics, breeding integrity, canine/feline/cavy identity and reproduction, breeder dashboard, integration hardening) was merged into `main` on 2026-11-17, but the 2.0.3 release identity was never activated (`docs/2.0.3-release-candidate.json`: `prepared-not-activated`); production reports 2.0.2. The distribution/install scope below is still planned.
 
 **Goal:** finish platform distribution without mixing store work into feature or storage migration releases.
 
@@ -117,6 +131,12 @@ K0 audit/governance → K1 canine catalog/registry/title model → K2 animal-fir
 - Store availability claims match actual store status.
 - App updates preserve user data/session boundaries.
 - PWA and packaged-app release identities remain traceable to reviewed commits.
+
+---
+
+# Release 2.0.4 — Shared Pedigree Integrity and Species Genetics Foundation
+
+**State:** draft [PR #545](https://github.com/EBRLLC/HERDHARBOR-APP/pull/545); not merged, not deployed, version identity not bumped. It must pass its own release gates (exact-head CI, staging and upgrade acceptance, owner approval) and a separate manual Pages dispatch.
 
 ---
 
@@ -228,9 +248,9 @@ These are not allowed to silently enter an earlier release:
 ## Priority order
 
 1. Phase 0 — repository/release governance
-2. 2.0.1 — canine pedigrees, optional AI and S1–S17 stability
-3. 2.0.2 — normalized cloud primary, account migration and recovery
-4. 2.0.3 — distribution/install quality
+2. 2.0.1 — canine pedigrees, optional AI and S1–S17 stability (merged 2026-10-26)
+3. 2.0.2 — normalized cloud primary, account migration and recovery (merged 2026-10-29; production)
+4. 2.0.3 — distribution/install quality (B01–B14 code on `main`, identity not activated); 2.0.4 — pedigree integrity and species genetics (draft #545)
 5. 2.1.0 — Marketplace production completion
 6. 2.1.1 — Business membership
 7. 2.2.0 — farm operations/decision support

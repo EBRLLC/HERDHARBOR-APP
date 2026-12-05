@@ -53,14 +53,19 @@ Established runtime components may keep older component identities in filenames 
 
 Historical SQL migration files and historical release documentation remain intact as implementation history.
 
-## 2.0.1 review candidate
+## Current release status
 
-HerdHarbor 2.0.1 (canine breeder-maintained identities/pedigrees and optional AI public readiness) is staged in an **unmerged PR stack**, not yet production. Current public release remains 2.0.0.
+Updated: 2026-12-05.
 
+- **Production: HerdHarbor 2.0.2** (web / installable PWA at `https://app.herdharbor.com`). It went live on 2026-11-25 through the manually dispatched [Pages verification run #83](https://github.com/EBRLLC/HERDHARBOR-APP/actions/runs/45749904984) for `main` commit `51bd762` (build `v2.0.2-release-1`). See `RELEASE_NOTES-v2.0.2.md`.
+- **2.0.1** (canine pedigrees, optional AI, S1–S17 stability; [PR #505](https://github.com/EBRLLC/HERDHARBOR-APP/pull/505)) was merged on 2026-10-26 and is superseded as the production identity by 2.0.2. It was never a separate production deployment. See `RELEASE_NOTES-v2.0.1.md`.
+- **2.0.2** (normalized-primary cloud storage; [PR #506](https://github.com/EBRLLC/HERDHARBOR-APP/pull/506)) was merged on 2026-10-29.
+- **2.0.3**: the 2.0.3 B01–B14 work was merged into `main` on 2026-11-17, but the 2.0.3 release identity was never activated (`docs/2.0.3-release-candidate.json` is `prepared-not-activated`). Production still reports 2.0.2.
+- **2.0.4**: in progress as [draft PR #545](https://github.com/EBRLLC/HERDHARBOR-APP/pull/545). It is not merged, not deployed, and the version identity is not bumped.
 - Dog registrations and title records are breeder-entered; printed HerdHarbor canine pedigrees are not official AKC documents.
 - AI remains entirely optional; broad public eligibility is disabled pending an owner-approved tier matrix, provider/quotas/privacy acceptance and user opt-in.
 - Paper pedigree AI image recognition currently supports rabbit pedigrees only; canine images are deliberately not supported until reference corpus testing proves quality.
-- See `RELEASE_NOTES-v2.0.1.md` and `docs/2.0.1-owner-acceptance.md` for exact work-in-review scope and outstanding release gates.
+- Merging to `main` does not publish anything. Production is deployed only by a manual dispatch of the production Pages workflow.
 
 ## Development and verification
 
@@ -84,8 +89,8 @@ On iPhone/iPad, Safari can install the web app through **Share → Add to Home S
 
 Production static assets must be generated, fingerprinted, verified, and uploaded as one `_site` artifact from the exact reviewed `main` commit through the protected GitHub Actions Pages workflow. GitHub Pages must be configured to use **GitHub Actions** rather than branch-source publishing; otherwise the workflow fails closed. A PR or release document alone does not mean that version is live.
 
-### Distribution status for the 2.0.0 release
+### Distribution status for the current 2.0.2 production release
 
-- **Web / installable web app:** HerdHarbor's production web channel is `https://app.herdharbor.com`, and the web app can be installed on supported mobile and desktop browsers. The 2.0.1 candidate cannot publish until the exact approved `main` commit completes the verified GitHub Actions Pages artifact deployment. Existing 2.0.0 production status is separate.
-- **Google Play:** coming soon. The Android 2.0.0 package and Play submission material are prepared, but store publication must not be claimed until Play Console confirms the production release.
+- **Web / installable web app:** HerdHarbor's production web channel is `https://app.herdharbor.com`, and the web app can be installed on supported mobile and desktop browsers. A new release candidate (for example 2.0.4) cannot publish until the exact approved `main` commit completes the verified GitHub Actions Pages artifact deployment. Production is currently 2.0.2.
+- **Google Play:** coming soon. The Android 2.0.2 package (version code 21) and Play submission material are prepared, but store publication must not be claimed until Play Console confirms the production release.
 - **Apple App Store:** coming soon. This repository does not currently contain an iOS App Store release package, so App Store availability must not be claimed until that separate release is completed.
