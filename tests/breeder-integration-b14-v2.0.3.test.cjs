@@ -298,7 +298,7 @@ test('2.0.3 candidate metadata is prepared but active PWA release remains 2.0.2 
  assert.equal(candidate.release,'2.0.3');
  assert.equal(candidate.status,'prepared-not-activated');
  assert.equal(candidate.productionChanged,false);
- assert.match(build,/version: "2\.0\.2"/);
- assert.match(worker,/const CACHE_NAME = "herdharbor-shell-v2\.0\.2-normalized-cloud-1"/);
+ assert.match(build,/version: "2\.0\.4"/);
+ assert.match(worker,/const CACHE_NAME = "herdharbor-shell-v2\.0\.4-release-1"/);
  assert.match(worker,/allOpenClientsReadyForUpdate\(\)/);
 });

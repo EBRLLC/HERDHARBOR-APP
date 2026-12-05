@@ -51,16 +51,16 @@ test("every dedicated 2.0.0 release phase gate remains wired into the aggregate 
   ]) assert.ok(pkg.scripts["test:v2.0.0-regression"].includes(token), token);
 });
 
-test("authoritative production identities agree on candidate 2.0.2", () => {
-  assert.equal(pkg.version, "2.0.2");
-  assert.equal(manifest.version, "2.0.2");
-  assert.equal(String(twa.appVersion), "2.0.2");
-  assert.equal(Number(twa.appVersionCode), 21);
+test("authoritative production identities agree on candidate 2.0.4", () => {
+  assert.equal(pkg.version, "2.0.4");
+  assert.equal(manifest.version, "2.0.4");
+  assert.equal(String(twa.appVersion), "2.0.4");
+  assert.equal(Number(twa.appVersionCode), 22);
   assert.match(build, /channel:\s*"Stable"/);
-  assert.match(build, /version:\s*"2\.0\.2"/);
-  assert.match(gradle, /versionName\s+"2\.0\.2"/);
-  assert.match(gradle, /versionCode\s+21/);
-  assert.match(worker, /herdharbor-shell-v2\.0\.2-normalized-cloud-1/);
+  assert.match(build, /version:\s*"2\.0\.4"/);
+  assert.match(gradle, /versionName\s+"2\.0\.4"/);
+  assert.match(gradle, /versionCode\s+22/);
+  assert.match(worker, /herdharbor-shell-v2\.0\.4-release-1/);
   assert.match(index, /herdharbor-cloud\.js\?v=48/);
 });
 
