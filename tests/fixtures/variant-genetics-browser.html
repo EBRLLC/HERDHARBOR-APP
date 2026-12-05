@@ -1,0 +1,36 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Dog and cat genetics transactions</title></head><body>
+<output id="variant-genetics-result" data-status="pending">Running</output>
+<script src="../../pedigree-engine-v2.0.0.js"></script>
+<script src="../../breeding-integrity-v2.0.3.js"></script>
+<script src="../../variant-inheritance-v2.0.4.js"></script>
+<script src="../../canine-genetics-v2.0.4.js"></script>
+<script src="../../feline-genetics-v2.0.4.js"></script>
+<script>
+window.addEventListener("load",()=>{
+ const output=document.getElementById("variant-genetics-result"),check=(v,m)=>{if(!v)throw Error(m);};
+ const dog=HerdHarborCanineGenetics,cat=HerdHarborFelineGenetics;
+ const d="dog-dnm1-eic",c="cat-pkd1";
+ const animal=(id,species,sex)=>({id,species,sex,ownerId:"A",name:id});
+ const enter=(engine,a,locus,alleles)=>engine.editEvidence(a,locus,{alleles,source:"test-reported",evidenceRef:"Lab 1"}).animal;
+ let state={animals:[animal("dogS","Dog","Male"),enter(dog,animal("dogD","Dog","Female"),d,["N","EIC"]),animal("catS","Cat","Male"),enter(cat,animal("catD","Cat","Female"),c,["N","N"]),{...animal("kit","Cat","Female"),sireId:"catS",damId:"catD"},{...animal("pup","Dog","Female"),sireId:"dogS",damId:"dogD"}]},account="A",writes=0,fail=false;
+ window.HerdHarborCloud={getSession:()=>({user:{id:account}})};
+ window.HerdHarborApp={getState:()=>state,commitState(next){writes++;if(fail||!HerdHarborBreedingIntegrity203.validateMutation(state,next).ok)return false;state=cat.reconcile(dog.reconcile(next).state).state;return true;},refresh(){}};
+ const get=id=>state.animals.find(a=>a.id===id),open=(engine,id)=>{check(engine.openForAnimal(id),"open "+id);return document.querySelector("dialog[open]");},field=(box,type,locus)=>box.querySelector("[data-"+type+'="'+locus+'"]');
+ const fill=(box,locus,value)=>{field(box,"genotype",locus).value=value;field(box,"reference",locus).value="Lab report";field(box,"source",locus).value="test-reported";};
+ try{
+  let box=open(dog,"dogS");check(![...box.querySelector("[data-partner]").options].some(x=>x.value==="catD"),"cross species partner");
+  fill(box,d,"N/EIC");fail=true;box.querySelector("[data-save]").click();check(box.open&&!get("dogS").genetics&&/not saved/.test(box.querySelector("[data-error]").textContent),"failed save rollback");
+  fail=false;box.querySelector("[data-save]").click();check(!box.open&&get("dogS").genetics.loci[d].source==="test-reported","dog evidence saved");
+  check(get("pup").genetics.loci[d].possibleGenotypes.length===3,"puppy reconciliation");
+  box=open(dog,"dogS");check(field(box,"genotype",d).disabled,"lab evidence protected");
+  box.querySelector("[data-partner]").value="dogD";box.querySelector("[data-partner]").dispatchEvent(new Event("change"));check(/Risk-associated conception genotypes: 25%/.test(box.querySelector("[data-result]").textContent),"carrier pairing result");box.close();
+  box=open(cat,"catS");fill(box,c,"N/PKD1");
+  const before=writes;account="B";document.dispatchEvent(new CustomEvent("herdharbor:auth-boundary"));account="A";document.dispatchEvent(new CustomEvent("herdharbor:auth-boundary"));
+  box.querySelector("[data-save]").click();check(writes===before&&!get("catS").genetics,"A-B-A stale editor");box.close();
+  box=open(cat,"catS");fill(box,c,"N/PKD1");box.querySelector("[data-save]").click();check(get("kit").genetics.loci[c].possibleGenotypes.length===2,"kitten reconciliation");
+  box=open(cat,"catS");box.querySelector("[data-partner]").value="catD";box.querySelector("[data-partner]").dispatchEvent(new Event("change"));check(/Risk-associated conception genotypes: 50%/.test(box.querySelector("[data-result]").textContent),"dominant genotype pairing");
+  check(get("dogS").genetics.loci[c]===undefined&&get("catS").genetics.loci[d]===undefined,"species evidence separation");box.close();
+  output.dataset.status="pass";output.textContent="Dog/cat evidence save, failed save rollback, protected evidence, pair selection, conditional risk, offspring reconciliation and A-B-A account invalidation passed.";
+ }catch(e){output.dataset.status="fail";output.textContent=e.stack||String(e);}
+});
+</script></body></html>

@@ -51,3 +51,16 @@ test('Cavy animal detail exposes canonical pedigree printing',()=>{
  assert.match(src,/HerdHarborCavyIdentity203\?\.isCavy\(animal\)/);
  assert.match(src,/\$\("#detail-print-cavy"\)\?\.addEventListener\("click", \(\) => deps\.openPrintPedigreeForm\(id\)\)/);
 });
+
+test("Cavy adapter uses shared parentage rules and keeps species-specific roles",()=>{
+ const a={id:"a",species:"Guinea Pig",sireId:"s",ownerId:"one"};
+ const s={id:"s",species:"Cavy",sex:"Female",ownerId:"one"};
+ const result=cavy.pedigree(a,[a,s]);
+ assert.equal(result.ancestors[0].role,"boar");
+ assert.equal(result.ancestors[0].issue,"parent-sex-conflict");
+ assert.equal(result.requiresReview,true);
+ s.sex="Male";s.ownerId="two";
+ assert.equal(cavy.pedigree(a,[a,s]).ancestors[0].issue,"cross-account-parent");
+ s.ownerId="one";
+ assert.equal(cavy.pedigree(a,[a,s]).ancestors[0].status,"recorded");
+});

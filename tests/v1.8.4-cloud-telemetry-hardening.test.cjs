@@ -3,13 +3,17 @@ const test=require("node:test");
 const assert=require("node:assert/strict");
 const fs=require("node:fs");
 const path=require("node:path");
+const vm=require("node:vm");
 const root=path.resolve(__dirname,"..");
 const cloud=fs.readFileSync(path.join(root,"herdharbor-cloud.js"),"utf8");
 const instrumentation=fs.readFileSync(path.join(root,"monitoring","herdharbor-monitoring-instrumentation.mjs"),"utf8");
 const core=fs.readFileSync(path.join(root,"monitoring","herdharbor-monitoring-core.mjs"),"utf8");
 
 test("cloud telemetry reports current app release independently from component build",()=>{
-  assert.match(cloud,/CLOUD_SYNC_APP_RELEASE = "2\.0\.2"/);
+  const release=cloud.match(/const CLOUD_SYNC_APP_RELEASE = ([^;]+);/)[1];
+  assert.equal(vm.runInNewContext(release,{HerdHarborBuild:{version:"2.0.4"},HerdHarborRelease:{version:"2.0.2"}}),"2.0.4");
+  assert.equal(vm.runInNewContext(release,{HerdHarborRelease:{version:"2.0.2"}}),"2.0.2");
+  assert.equal(vm.runInNewContext(release,{}),"unknown");
   assert.match(cloud,/CLOUD_SYNC_COMPONENT_BUILD = "legacy-full-state-observability-3"/);
   assert.match(cloud,/app_release: CLOUD_SYNC_APP_RELEASE/);
   assert.match(cloud,/component_build: CLOUD_SYNC_COMPONENT_BUILD/);

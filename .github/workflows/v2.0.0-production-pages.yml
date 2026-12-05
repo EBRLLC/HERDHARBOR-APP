@@ -1,4 +1,4 @@
-name: HerdHarbor 2.0.2 production Pages verification
+name: HerdHarbor production Pages verification
 
 on:
   # Merging to main must never publish automatically. An owner must launch
@@ -7,6 +7,10 @@ on:
     inputs:
       release_sha:
         description: 'Exact reviewed main commit SHA approved for deployment'
+        required: true
+        type: string
+      release_version:
+        description: 'Exact app version in the approved SHA (for example 2.0.4)'
         required: true
         type: string
       approve_production_deploy:
@@ -68,7 +72,7 @@ jobs:
               raise SystemExit("Production verification blocked: main commit is not traceable to a merged PR.")
           print("Reviewed PR provenance:", ", ".join(f"#{pr['number']}" for pr in merged))
           PY
-      - name: Verify 2.0.2 candidate and complete inherited web regression contract
+      - name: Verify the candidate and complete inherited web regression contract
         run: |
           npm run test:v2.0.0-final
           npm run test:v2.0.2-review
@@ -89,6 +93,8 @@ jobs:
           HERDHARBOR_BUILD_ID="$RELEASE_SHA" NODE_ENV=production npm run build:monitoring
           HERDHARBOR_BUILD_ID="$RELEASE_SHA" npm run build:monitoring-config
       - name: Stage and verify static Pages artifact
+        env:
+          APPROVED_RELEASE_VERSION: ${{ inputs.release_version }}
         run: |
           RELEASE_SHA="$(git rev-parse HEAD)"
           mkdir -p _site
@@ -104,7 +110,7 @@ jobs:
             --exclude='package-lock.json' \
             ./ _site/
           node scripts/generate-release-assets.mjs _site
-          node scripts/verify-release-candidate-artifact.mjs _site
+          node scripts/verify-release-candidate-artifact.mjs _site "$APPROVED_RELEASE_VERSION" "$RELEASE_SHA"
           test -s _site/release-asset-manifest.json
           test -s _site/herdharbor-monitoring-config.js
           test -s _site/vendor/herdharbor-monitoring-v1.6.1.min.js
@@ -135,12 +141,7 @@ jobs:
           test -s _site/photo-assisted-entry-v1.8.3.js
           test -s _site/how-to-navigation-v1.8.1.js
           test -s _site/how-to/index.html
-          grep -q 'version: "2.0.2"' _site/herdharbor-build.js
           grep -q '2026-10-01T00:00:00-04:00' _site/subscription-launch-v1.8.1.js
-          ! grep -q '"dsn": ""' _site/herdharbor-monitoring-config.js
-          grep -q '"environment": "production"' _site/herdharbor-monitoring-config.js
-          grep -q '"release": "HerdHarbor@2.0.2"' _site/herdharbor-monitoring-config.js
-          grep -q "\"build\": \"${RELEASE_SHA}\"" _site/herdharbor-monitoring-config.js
           ! grep -R -E --include='*.html' --include='*.js' --include='*.css' '\\.(js|css)\\?v=' _site
           grep -E -q 'herdharbor-shell-[a-f0-9]{16}' _site/service-worker.js
       - name: Require GitHub Actions Pages source before publishing
@@ -163,7 +164,7 @@ jobs:
           if settings.get("build_type") != "workflow":
               raise SystemExit(
                   "Release blocked: change repository Settings > Pages > Build and deployment > Source to GitHub Actions "
-                  "before approving the 2.0.2 main-branch merge. Branch-source Pages publishes raw main, not _site."
+                  "before approving the main-branch release. Branch-source Pages publishes raw main, not _site."
               )
           print("Pages source verified: GitHub Actions. Only the previously checked _site artifact will deploy.")
           PY

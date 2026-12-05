@@ -22,26 +22,30 @@
   function validate(animals,subject,options={}){
     if(!isDog(subject))return {valid:true,issues:[],warnings:[]};
     const problems=[],warnings=[];
+    const issue=(message,...details)=>{
+      problems.push(message);
+      options.collectIssue?.(message,JSON.stringify([message,...details]));
+    };
     const data=indexAnimals(animals);
     const subjectId=id(subject?.id);
     const targetOwner=id(options.ownerId||owner(subject));
-    if(subject?.id && !subjectId)problems.push("Invalid dog identifier.");
-    if(subjectId&&data.duplicates.has(subjectId))problems.push("Duplicate subject animal ID.");
+    if(subject?.id && !subjectId)issue("Invalid dog identifier.");
+    if(subjectId&&data.duplicates.has(subjectId))issue("Duplicate subject animal ID.",subjectId);
     const roles=[["sireId","Male"],["damId","Female"]];
     for(const [field,sex] of roles){
       const raw=subject?.[field],ref=id(raw);
-      if(raw!=null&&raw!==""&&!ref){problems.push(field+" must be an animal ID.");continue;}
+      if(raw!=null&&raw!==""&&!ref){issue(field+" must be an animal ID.",typeof raw);continue;}
       if(!ref)continue;
-      if(subjectId===ref){problems.push(field+" cannot reference the dog itself.");continue;}
-      if(data.duplicates.has(ref)){problems.push(field+" references a duplicate animal ID.");continue;}
+      if(subjectId===ref){issue(field+" cannot reference the dog itself.",ref);continue;}
+      if(data.duplicates.has(ref)){issue(field+" references a duplicate animal ID.",ref);continue;}
       const animal=data.index.get(ref);
-      if(!animal){problems.push(field+" must refer to an animal in this farm.");continue;}
-      if(!isDog(animal)){problems.push(field+" must reference a Dog, not "+(animal.species||"an unknown species")+".");continue;}
+      if(!animal){issue(field+" must refer to an animal in this farm.",ref);continue;}
+      if(!isDog(animal)){issue(field+" must reference a Dog, not "+(animal.species||"an unknown species")+".",ref);continue;}
       if(lower(animal.sex)!==lower(sex)){
-        problems.push(field+" must reference a recorded "+sex.toLowerCase()+" Dog.");continue;
+        issue(field+" must reference a recorded "+sex.toLowerCase()+" Dog.",ref,lower(animal.sex));continue;
       }
       if(targetOwner&&owner(animal)&&owner(animal)!==targetOwner){
-        problems.push(field+" references another account.");continue;
+        issue(field+" references another account.",ref,targetOwner,owner(animal));continue;
       }
     }
     // Three-state iterative DFS visits each reachable ancestor once. Shared
@@ -55,15 +59,15 @@
       const {ref,exit}=frames.pop();
       if(exit){active.delete(ref);visited.add(ref);continue;}
       if(active.has(ref)){
-        problems.push("Circular canine parentage involving "+ref+".");
+        issue("Circular canine parentage involving "+ref+".",ref);
         continue;
       }
       if(visited.has(ref)||data.duplicates.has(ref))continue;
       const ancestor=data.index.get(ref);
       if(!ancestor){warnings.push("An existing ancestor points to a missing animal.");continue;}
-      if(!isDog(ancestor)){problems.push("An ancestor in this dog pedigree belongs to another species.");continue;}
+      if(!isDog(ancestor)){issue("An ancestor in this dog pedigree belongs to another species.",ref,lower(ancestor.species));continue;}
       if(targetOwner&&owner(ancestor)&&owner(ancestor)!==targetOwner){
-        problems.push("An ancestor in this dog pedigree belongs to another account.");
+        issue("An ancestor in this dog pedigree belongs to another account.",ref,targetOwner,owner(ancestor));
         continue;
       }
       active.add(ref);
@@ -74,7 +78,7 @@
         const parent=data.index.get(parentRef);
         if(!parent){warnings.push("An existing ancestor points to a missing animal.");continue;}
         if(lower(parent.sex)!==lower(sex))
-          problems.push("An ancestor has an incompatible "+field+" sex.");
+          issue("An ancestor has an incompatible "+field+" sex.",ref,parentRef,lower(parent.sex));
         frames.push({ref:parentRef,exit:false});
       }
     }
@@ -112,10 +116,21 @@
     // parent semantics on rabbits, goats or other established species.
     const sexChanged=Boolean(before)&&lower(before.sex)!==lower(proposed?.sex);
     const lineageChanged=!before || ["species","sex","sireId","damId","userId","ownerId","accountId"]
-      .some(field=>lower(before?.[field])!==lower(proposed?.[field]));
+      .some(field=>(["species","sex"].includes(field)
+      ? lower(before?.[field])!==lower(proposed?.[field])
+      : before?.[field]!==proposed?.[field]));
     const updated=lineageChanged
       ? (before ? list.map(row=>id(row?.id)===proposedId?proposed:row) : [...list,proposed])
       : list;
+    // Compare exact findings, so clearing one bad link need not fix unrelated
+    // historical links, but replacing it with a different bad link still fails.
+    function checkNewFindings(previous,next) {
+      const existing=new Set();
+      if(isDog(previous)) validate(list,previous,{collectIssue:(_message,key)=>existing.add(key)});
+      validate(updated,next,{collectIssue:(message,key)=>{
+        if(!existing.has(key)) problems.push(message);
+      }});
+    }
     for(const child of children) {
       const roles=[["sireId","male"],["damId","female"]]
         .filter(([field])=>id(child[field])===proposedId);
@@ -127,17 +142,11 @@
         if(isDog(child) && isTransition && !willBeDog)
           problems.push("Cannot change species: existing dog pedigrees reference this Dog parent.");
       }
-      if(isDog(child) && willBeDog && lineageChanged) {
-        const childCheck=validate(updated,child);
-        if(!childCheck.valid) problems.push(...childCheck.issues);
-      }
+      if(isDog(child) && willBeDog && lineageChanged) checkNewFindings(child,child);
     }
     // Existing invalid/incomplete dog ancestry is not silently corrected by
     // an unrelated edit. Check the graph when identity/links change or on create.
-    if(willBeDog && lineageChanged) {
-      const check=validate(updated,proposed);
-      if(!check.valid) problems.push(...check.issues);
-    }
+    if(willBeDog && lineageChanged) checkNewFindings(before,proposed);
     return {valid:problems.length===0,issues:[...new Set(problems)]};
   }
   // Deletion must be safe for all animal species, not only Dog pedigrees.

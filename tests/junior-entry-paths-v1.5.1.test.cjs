@@ -15,7 +15,7 @@ const cloud = fs.readFileSync(path.join(root, "herdharbor-cloud.js"), "utf8");
 
 const gates = (appRuntime + "\n" + animalProfileRuntime + "\n" + breedingLitterRuntime + "\n" + salesCustomerRuntime).match(/allowsAnimalTransition\(/g) || [];
 assert.ok(gates.length >= 7, "all active-animal creation/import/reactivation paths use the centralized Junior gate");
-assert.match(animalProfileRuntime, /deps\.allowsAnimalTransition\(liveState\.animals \|\| \[\], \[\.\.\.\(liveState\.animals \|\| \[\]\), newAnimal\]\)/, "new animal path is gated");
+assert.match(animalProfileRuntime, /const nextAnimals = \[\.\.\.\(liveState\.animals \|\| \[\]\), newAnimal\];\s*if \(!checkSharedIntegrity\(nextAnimals\) \|\| !deps\.allowsAnimalTransition\(liveState\.animals \|\| \[\], nextAnimals\)\) return;/, "new animal path is gated");
 assert.match(animalProfileRuntime, /deps\.allowsAnimalTransition\(liveState\.animals, nextAnimals\)/, "animal edit/reactivation path is gated");
 assert.match(breedingLitterRuntime, /openOffspringCreator[\s\S]*?allowsAnimalTransition\(stateNow\(\)\.animals, \[\.\.\.stateNow\(\)\.animals, \.\.\.created\]\)/, "offspring creation is gated");
 assert.match(salesCustomerRuntime, /handleTransferImport[\s\S]*?allowsAnimalTransition\(stateNow\(\)\.animals, \[\.\.\.stateNow\(\)\.animals, \.\.\.added\]\)/, "transfer import is gated");

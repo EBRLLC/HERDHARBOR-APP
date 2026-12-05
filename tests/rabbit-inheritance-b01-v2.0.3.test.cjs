@@ -122,3 +122,80 @@ test('browser script dependencies are ordered before app execution', () => {
   assert.ok(advanced >= 0 && compat > advanced && runtimeEngine > compat);
   assert.ok(inheritance > runtimeEngine && app > inheritance);
 });
+
+test("an upstream ancestry loop retracts inferred kit genetics even when it does not include the kit",()=>{
+ const sire=rabbit("s",["B","B"]),dam=rabbit("d",["b","b"]),kit=rabbit("k",null,{sireId:"s",damId:"d"});
+ const state={animals:[sire,dam,kit,rabbit("a",null)]};
+ Inheritance.reconcile(state,engine);
+ assert.deepEqual(locus(kit).alleles,["B","b"]);
+ sire.sireId="a";state.animals[3].sireId="s";
+ Inheritance.reconcile(state,engine);
+ assert.equal(locus(kit),undefined);
+ assert.equal(locus(sire).source,"dna");
+});
+test("whitespace-equivalent parent identifiers are ambiguous, not first or last record wins",()=>{
+ const state={animals:[rabbit("s",["B","B"]),rabbit(" s ",["b","b"]),rabbit("d",["b","b"]),rabbit("k",null,{sireId:"s",damId:"d"})]};
+ Inheritance.reconcile(state,engine);
+ assert.equal(locus(state.animals[3]),undefined);
+});
+
+test("rabbit ancestry propagates through multiple generations in one pass independent of array order",()=>{
+ const sire=rabbit("s",["B","B"]),dam=rabbit("d",["b","b"]),mate=rabbit("m",["b","b"]);
+ const child=rabbit("child",null,{sireId:"s",damId:"d"});
+ const grand=rabbit("grand",null,{sireId:"child",damId:"m"});
+ const great=rabbit("great",null,{sireId:"grand",damId:"m"});
+ const state={animals:[great,grand,child,mate,dam,sire]};
+ Inheritance.reconcile(state,engine);
+ assert.deepEqual(locus(child).alleles,["B","b"]);
+ const rows=grand.genetics.evidence.find(e=>e.locus==="B").possibleGenotypes;
+ assert.deepEqual(rows.map(r=>r.alleles),[["B","b"],["b","b"]]);
+ assert.ok(rows.every(r=>r.probability===null));
+ assert.ok(great.genetics.evidence.some(e=>e.locus==="B"));
+ assert.equal(Inheritance.reconcile(state,engine).changed,0);
+ child.sireId="";
+ Inheritance.reconcile(state,engine);
+ assert.equal(locus(child),undefined);
+ assert.deepEqual(locus(grand).alleles,["b","_"]);
+ // The independently recorded mate still supplies b, but the old
+ // grandparent constraint must no longer be counted as source evidence.
+ assert.ok(!grand.genetics.evidence.some(e=>e.possibleGenotypes?.some(r=>r.probability!==null)));
+ assert.equal(Inheritance.reconcile(state,engine).changed,0);
+});
+test("stale inferred domains cannot sustain themselves after founder evidence is removed",()=>{
+ const s=rabbit("s",["B","B"]),d=rabbit("d",["b","b"]),a=rabbit("a",null,{sireId:"s",damId:"d"});
+ const b=rabbit("b",null,{sireId:"s",damId:"d"}),c=rabbit("c",null,{sireId:"a",damId:"b"});
+ const state={animals:[c,b,a,s,d]};
+ Inheritance.reconcile(state,engine);
+ assert.deepEqual(locus(a).alleles,["B","b"]);
+ assert.ok(c.genetics.evidence.some(e=>e.locus==="B"));
+ s.genetics.loci={};d.genetics.loci={};
+ Inheritance.reconcile(state,engine);
+ for(const animal of [a,b,c]) {
+  assert.equal(locus(animal),undefined);
+  assert.equal((animal.genetics.evidence||[]).filter(e=>e.source==="family-inferred").length,0);
+ }
+ assert.equal(Inheritance.reconcile(state,engine).changed,0);
+});
+
+test("canonical rabbit cache invalidates when another species introduces an ambiguous identity",()=>{
+ const source=fs.readFileSync(path.join(__dirname,"../herdharbor-app-runtime.js"),"utf8");
+ const block=source.slice(source.indexOf("  let lastInheritanceInput = null;"),source.indexOf("  function scheduleLoadedGenetics()"));
+ const api=new Function("window",block+";return {prepareRabbitInheritance,rabbitInheritanceInput,cache(value){lastInheritanceInput=rabbitInheritanceInput(value);lastInheritanceEngine=window.HerdHarborBreedingIntelligenceCore;}};")({HerdHarborRabbitInheritance:Inheritance,HerdHarborBreedingIntelligenceCore:engine});
+ const input={animals:[rabbit("s",["B","B"]),rabbit("d",["b","b"]),rabbit("k",null,{sireId:"s",damId:"d"})]};
+ const inferred=api.prepareRabbitInheritance(input);
+ assert.deepEqual(locus(inferred.animals[2]).alleles,["B","b"]);
+ api.cache(inferred);
+ const conflict={...inferred,animals:[...inferred.animals,{id:"s",species:"Dog"}]};
+ const corrected=api.prepareRabbitInheritance(conflict);
+ assert.equal(locus(corrected.animals[2]),undefined);
+ assert.deepEqual(locus(inferred.animals[2]).alleles,["B","b"]);
+});
+
+test("rabbit ancestry supports 400 recorded generations and retracts duplicate automatic records",()=>{
+ const sire=rabbit("s",["B","B"]),dam=rabbit("d",["B","B"]),animals=[sire,dam];let previous="s";
+ for(let i=0;i<400;i++){const a=rabbit("r"+i,null,{sireId:previous,damId:"d"});animals.push(a);previous=a.id;}
+ const state={animals:animals.reverse()};Inheritance.reconcile(state,engine);
+ assert.deepEqual(locus(state.animals[0]).alleles,["B","B"]);
+ const duplicate=structuredClone(state.animals[0]);state.animals.push(duplicate);
+ Inheritance.reconcile(state,engine);assert.equal(locus(duplicate),undefined);assert.equal(locus(state.animals[0]),undefined);assert.equal(locus(sire).source,"dna");
+});

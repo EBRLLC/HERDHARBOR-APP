@@ -112,3 +112,10 @@ test("print controls keep the standard layout fixed while exposing content custo
   assert.ok(!html.includes('name="layout"'));
   assert.ok(!html.includes('name="style"'));
 });
+
+test("print appearance and transfer privacy controls are bounded and persist in configuration",()=>{
+ const config=Customization.normalize({printAccent:"navy",showTransfer:false,showContact:false});
+ assert.equal(config.printAccent,"navy");assert.equal(config.showTransfer,false);assert.equal(config.showContact,false);
+ assert.equal(Customization.normalize({printAccent:"url(unsafe)"}).printAccent,"brand");
+ const html=Customization.printControlsHtml(config);for(const name of ["printAccent","showTransfer","showContact"])assert.ok(html.includes('name="'+name+'"'));
+});

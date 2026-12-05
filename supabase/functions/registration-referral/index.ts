@@ -68,7 +68,7 @@ Deno.serve(async (req) => {
     const requestedPlan = clean(body.requestedPlan, 20).toLowerCase();
     const code = referralCode(body.referralCode);
     if (requestedPlan === "business") return json({ error: "HerdHarbor Business is coming soon." }, 409);
-    if (!["junior", "member"].includes(requestedPlan)) return json({ error: "Choose Junior or Member." }, 400);
+    if (!["free", "junior", "member"].includes(requestedPlan)) return json({ error: "Choose Free, Junior, or Member." }, 400);
     if (code && !/^HH-[A-Z0-9]{8}$/.test(code)) return json({ error: "Invalid referral ID. Check the code or remove it to continue." }, 400);
 
     const { data, error } = await admin.rpc("complete_registration_choice", {

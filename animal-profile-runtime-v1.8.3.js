@@ -190,8 +190,8 @@
             ${deps.field("Location / cage / pen", "location", animal.location)}
             ${deps.selectField("Status", "status", ["Active", "Breeding", "Growing", "Retired", "For Sale", "Reserved", "Sold", "Deceased", "Archived", "Ancestor Only"], animal.status || "Active", true)}
             ${deps.field("Asking price (optional)", "askingPrice", animal.askingPrice, false, "number")}
-            ${deps.selectAnimalField("Sire", "sireId", animal.sireId, "Male")}
-            ${deps.selectAnimalField("Dam", "damId", animal.damId, "Female")}
+            ${deps.selectAnimalField("Sire", "sireId", animal.sireId, "Male", false, true)}
+            ${deps.selectAnimalField("Dam", "damId", animal.damId, "Female", false, true)}
           </div>
           ${canineIdentity?.editorHtml?.(animal) || ""}
           ${globalThis.HerdHarborFelineIdentity203?.editorHtml?.(animal) || ""}
@@ -388,6 +388,15 @@
           return;
         }
 
+        const checkSharedIntegrity = nextAnimals => {
+          const integrity = root?.HerdHarborBreedingIntegrity203 ||
+            (typeof require === "function" ? require("./breeding-integrity-v2.0.3.js") : null);
+          const assessment = integrity?.validateMutation?.(liveState, { ...liveState, animals: nextAnimals });
+          if (assessment?.ok) return true;
+          deps.toast(assessment?.errors?.[0]?.detail || "Breeding integrity safeguards are unavailable.", "error");
+          return false;
+        };
+
         // Breed suggestions and activity are also part of the attempted save.
         // Restore both when persistence fails, not just the animal record.
         const previousBreedMap = liveState.settings?.breedsBySpecies === undefined
@@ -413,7 +422,7 @@
           if (globalThis.HerdHarborCavyIdentity203?.isCavy(currentAnimal) &&
               !globalThis.HerdHarborCavyIdentity203?.isCavy(nextAnimal)) delete nextAnimal.cavy;
           const nextAnimals = liveState.animals.map((item) => item.id === id ? nextAnimal : item);
-          if (!deps.allowsAnimalTransition(liveState.animals, nextAnimals)) return;
+          if (!checkSharedIntegrity(nextAnimals) || !deps.allowsAnimalTransition(liveState.animals, nextAnimals)) return;
           const original = { ...currentAnimal };
           const originalAnimals = liveState.animals.slice();
           if (leavingDog) delete currentAnimal.canine;
@@ -431,7 +440,8 @@
           }
         } else {
           const newAnimal = { id: deps.uid("animal"), ...data, createdAt: new Date().toISOString() };
-          if (!deps.allowsAnimalTransition(liveState.animals || [], [...(liveState.animals || []), newAnimal])) return;
+          const nextAnimals = [...(liveState.animals || []), newAnimal];
+          if (!checkSharedIntegrity(nextAnimals) || !deps.allowsAnimalTransition(liveState.animals || [], nextAnimals)) return;
           const originalAnimals = liveState.animals.slice();
           liveState.animals.push(newAnimal);
           const cavyRefresh = globalThis.HerdHarborCavyGenetics?.reconcile?.(liveState);
@@ -561,6 +571,7 @@
           <button class="button button-ghost" id="detail-print-qr">Print QR card</button>
           ${isCanine ?
             '<button class="button button-ghost" id="detail-print-canine">Print Dog Pedigree</button>' +
+            '<button class="button button-primary" id="detail-dog-genetics">Dog genetics &amp; pair prediction</button>' +
             (String(animal.sex || "").toLowerCase() === "female" ? '<button class="button button-primary" id="detail-canine-repro">Heat cycles & breeding</button>' : '') :
             '<button class="button button-ghost" id="detail-import-pedigree">Build / import pedigree</button>' +
             '<button class="button button-ghost" id="detail-birth-certificate">Create Birth Certificate</button>' +
@@ -569,7 +580,7 @@
             '<button class="button button-primary" id="detail-feline-repro">Cat heat & mating</button>' : ""}
           ${globalThis.HerdHarborCavyIdentity203?.isCavy(animal) && String(animal.sex||"").toLowerCase()==="female" ?
             '<button class="button button-primary" id="detail-cavy-repro">Cavy mating & exposure</button>' : ""}
-          ${globalThis.HerdHarborFelineIdentity203?.isCat(animal)?'<button class="button button-ghost" id="detail-print-feline">Print Cat Pedigree</button>':""}
+          ${globalThis.HerdHarborFelineIdentity203?.isCat(animal)?'<button class="button button-ghost" id="detail-print-feline">Print Cat Pedigree</button><button class="button button-primary" id="detail-cat-genetics">Cat genetics &amp; pair prediction</button>':""}
           ${globalThis.HerdHarborCavyIdentity203?.isCavy(animal)?'<button class="button button-ghost" id="detail-print-cavy">Print Cavy Pedigree</button>':""}
           ${globalThis.HerdHarborCavyIdentity203?.isCavy(animal)?'<button class="button button-primary" id="detail-cavy-genetics">Cavy genetics &amp; pair prediction</button>':""}
           <button class="button button-primary" id="detail-edit">Edit animal</button>
@@ -624,7 +635,9 @@
       );
       $("#detail-print-qr")?.addEventListener("click", (event) => openAnimalQrCardForm(id, event.currentTarget));
       $("#detail-print-canine")?.addEventListener("click", () => launchAnimalFeature(root.HerdHarborCaninePedigreePrint, "Dog pedigree printing"));
+      $("#detail-dog-genetics")?.addEventListener("click", () => launchAnimalFeature(root.HerdHarborCanineGenetics, "Dog genetics"));
       $("#detail-print-feline")?.addEventListener("click", () => deps.openPrintPedigreeForm(id));
+      $("#detail-cat-genetics")?.addEventListener("click", () => launchAnimalFeature(root.HerdHarborFelineGenetics, "Cat genetics"));
       $("#detail-print-cavy")?.addEventListener("click", () => deps.openPrintPedigreeForm(id));
       $("#detail-canine-repro")?.addEventListener("click", () => launchAnimalFeature(root.HerdHarborCanineReproductiveWorkspace, "Dog breeding"));
       $("#detail-feline-repro")?.addEventListener("click", () => launchAnimalFeature(root.HerdHarborFelineReproduction203, "Cat breeding"));

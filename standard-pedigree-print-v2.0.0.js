@@ -186,9 +186,11 @@
     const sale = options.sale || {};
     const salePrice = clean(sale.salePrice) ? `$${escapeHtml(sale.salePrice)}` : "—";
     const generatedDate = clean(options.generatedDate);
-    const accent = /^#[0-9a-f]{6}$/i.test(clean(branding.accent)) ? clean(branding.accent) : "#4f7776";
+    const palette=Object.freeze({charcoal:"#374151",forest:"#295c46",navy:"#284b75",burgundy:"#803c50",monochrome:"#333333"});
+    const accent = Object.hasOwn(palette,config.printAccent)?palette[config.printAccent]:(/^#[0-9a-f]{6}$/i.test(clean(branding.accent)) ? clean(branding.accent) : "#4f7776");
+    const showTransfer=config.showTransfer!==false,showContact=config.showContact!==false;
     const contact = branding.contact && typeof branding.contact === "object" ? branding.contact : {};
-    const brandMeta = [branding.website, branding.social, contact.email, contact.phone, contact.address].map(clean).filter(Boolean).join(" · ");
+    const brandMeta = showContact?[branding.website, branding.social, contact.email, contact.phone, contact.address].map(clean).filter(Boolean).join(" · "):"";
     const slots = 2 ** Math.max(0, generations - 1);
     const mobilePrint = options.mobilePrint === true;
     const sheetHeight = mobilePrint ? (generations === 5 ? "9.45in" : "9.25in") : pageHeight(generations);
@@ -201,7 +203,7 @@
       html, body { margin: 0; padding: 0; color: #2f3438; background: #fff; font-family: "Segoe UI", Arial, Helvetica, sans-serif; }
       body { padding: 0; }
       .sheet { width: 100%; height: ${sheetHeight}; min-height: 0; max-height: ${sheetHeight}; display: flex; flex-direction: column; overflow: hidden; }
-      .header { min-height: 58px; display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 0 0 8px; border-bottom: 2px solid #68737b; }
+      .header { min-height: 58px; display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 0 0 8px; border-bottom: 2px solid ${accent}; }
       .brand-print { min-width: 0; display: flex; align-items: center; gap: 11px; }
       .brand-print img { width: 52px; height: 52px; object-fit: contain; padding: 3px; background: #fff; border: 1px solid #d7dce0; border-radius: 6px; }
       .brand-print h1 { margin: 0; color: #27343d; font-size: 20px; line-height: 1.1; }
@@ -295,9 +297,9 @@
         ${treeHtml(graph, config, { subject, formatDate, speciesIcon })}
       </main>
 
-      <section class="sale-strip">
+      ${showTransfer?`<section class="sale-strip">
         <div class="sale-field"><small>Seller</small><strong>${escapeHtml(sale.sellerName || "—")}</strong></div>
-        <div class="sale-field"><small>Seller contact</small><strong>${escapeHtml(sale.sellerContact || "—")}</strong></div>
+        <div class="sale-field"><small>Seller contact</small><strong>${escapeHtml(showContact?(sale.sellerContact || "—"):"—")}</strong></div>
         <div class="sale-field"><small>Buyer</small><strong>${escapeHtml(sale.buyerName || "—")}</strong></div>
         <div class="sale-field"><small>Sale / transfer date</small><strong>${escapeHtml(sale.saleDate ? formatDate(sale.saleDate) : "—")}</strong></div>
         <div class="sale-field"><small>Sale price</small><strong>${salePrice}</strong></div>
@@ -305,7 +307,7 @@
         <div class="sale-field sale-notes"><small>Sale notes</small><strong>${escapeHtml(sale.saleNotes || "—")}</strong></div>
       </section>
 
-      <section class="certification"><p>I certify that this pedigree reflects the records entered for this animal to the best of my knowledge.</p><div class="signature">Seller signature / date</div><div class="signature">Buyer signature / date</div></section>
+      <section class="certification"><p>I certify that this pedigree reflects the records entered for this animal to the best of my knowledge.</p><div class="signature">Seller signature / date</div><div class="signature">Buyer signature / date</div></section>`:`<section class="certification"><p>This pedigree reflects the recorded ancestry of the animal; parentage and genetic evidence may be incomplete.</p><div class="signature">Breeder signature / date</div></section>`}
       <footer class="footer"><span>Created with HerdHarbor · Livestock records without limits.</span><span>${escapeHtml(operationName)}</span></footer>
       <button class="no-print" onclick="window.print()">Print / Save PDF</button>
     </div></body></html>`;

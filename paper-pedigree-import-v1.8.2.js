@@ -343,6 +343,8 @@
         messages.push(`${ROLE_LABELS[conflict.role] || conflict.role}: the same ancestor appears elsewhere on this pedigree with different ${fields}. Verify both entries before importing.`);
       } else if (conflict.type === "unsupported-species") {
         messages.push(`${ROLE_LABELS[conflict.role] || conflict.role}: this AI reader supports rabbit pedigrees only. Use the manual dog profile for canine parentage.`);
+      } else if (["parentage-conflict","same-parent","ancestry-cycle","target-id-collision","ambiguous-target","missing-target"].includes(conflict.type)) {
+        messages.push(`${ROLE_LABELS[conflict.role] || conflict.role}: ${conflict.type === "parentage-conflict" ? "the proposed "+conflict.field+" conflicts with recorded ancestry" : conflict.type === "same-parent" ? "the same animal occupies both parent roles" : conflict.type === "ancestry-cycle" ? "the proposed link creates circular ancestry" : "the target animal identity is no longer unique or available"}. Correct the draft or existing records before importing.`);
       } else if (conflict.type === "missing-required-field") {
         messages.push(`${ROLE_LABELS[conflict.role] || conflict.role}: enter a name before importing this pedigree entry.`);
       }
