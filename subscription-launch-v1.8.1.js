@@ -333,7 +333,7 @@
         <span class="hh-membership-kicker">HerdHarbor Free</span>
         <h2 id="hh-free-adult-limit-title">Your free herd is full</h2>
         <p>Free includes up to ${FREE_ADULT_MAX_ACTIVE_ANIMALS} active animals. Your existing records stay available. Archive or mark an animal as sold when it leaves your herd, or upgrade to Member for unlimited active animals.</p>
-        ${Number.isFinite(details.before) ? `<p class="hh-membership-usage"><strong>${details.before} active animal${details.before === 1 ? "" : "s"}</strong> · 5 included</p>` : ""}
+        ${Number.isFinite(details.before) ? `<p class="hh-membership-usage"><strong>${details.before} active animal${details.before === 1 ? "" : "s"}</strong> · ${FREE_ADULT_MAX_ACTIVE_ANIMALS} included</p>` : ""}
         <div class="hh-membership-actions">
           <button type="button" class="button button-primary" data-hh-free-upgrade-member>Upgrade to Member</button>
           <button type="button" class="button button-ghost" data-hh-free-limit-close>Not Now</button>

@@ -173,8 +173,8 @@
     const before = activeAnimalCount(beforeAnimals);
     const after = activeAnimalCount(afterAnimals);
     const current = getAccount();
-    const limit = current.effectiveMembershipTier === FREE_TIER || release.featureFlags?.juniorPlanEnabled === true
-      ? current.maxActiveAnimals : null;
+    // Enrollment flags must not change the limits of an existing plan.
+    const limit = current.maxActiveAnimals;
     return {
       allowed: limit === null || after <= limit || after <= before,
       before,

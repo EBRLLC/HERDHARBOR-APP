@@ -5,3 +5,10 @@ Keep registration gated until the migration and staging checks pass. Use only th
 Next deploy the matching `registration-referral` and `subscription-billing` Edge Functions to staging, followed by a staging-configured client build. Verify two different new email addresses, one default Free and one explicitly Junior, through email confirmation, the label and five-active-animal limit, and loading the first cloud save in a fresh session. Two simultaneous Supabase email identities cannot share one exact email address. Do not delete or modify an existing identity just to reuse its address.
 
 The default trigger gives only Free or Junior; no paid entitlement is granted from signup metadata. A verified provider subscription or a verified separately selected Member trial still takes precedence. Existing account_access rows are unchanged. Coordinate SQL, Edge Functions, and the client as a release; do not deploy this change in isolation to production.
+
+## Release identity and pre-release checks
+
+- Keep the current release identity until cutover. In the release commit, align the shared build/release descriptor, package and PWA manifests, offline cache and generated asset manifest, deployment workflow defaults, Android version, and monitoring/acceptance labels. Cloud-sync telemetry reads the shared build version and retains its separate component build identifier.
+- Generate and verify the staged asset manifest; record the required offline shell count and review budget before adding mandatory modules.
+- Before treating imported pedigree changes as production-safe, test a sanitized copy of a representative messy import in a non-production environment. Verify unrelated edits still save, existing errors can be corrected, and net-new invalid links are rejected without changing the original records. Do not use production records directly.
+- Track skipped hosted Auth and Pages gates separately from local browser or SQL results. Document any explicitly waived acceptance test without marking it as passed.

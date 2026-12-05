@@ -5,7 +5,7 @@ const vm = require("node:vm");
 
 const source = fs.readFileSync("subscription-launch-v1.8.1.js", "utf8");
 
-function loadPolicy(baseAccount = {}, snapshot = {}, verified = true) {
+function loadPolicy(baseAccount = {}, snapshot = {}, verified = true, includedAnimals) {
   const account = {
     accountRole: "user",
     membershipTier: "member",
@@ -20,6 +20,7 @@ function loadPolicy(baseAccount = {}, snapshot = {}, verified = true) {
   };
   const original = {
     version: "1.8.0",
+    includedAnimals,
     getAccount: () => ({ ...account }),
     activeAnimalCount: (animals = []) => animals.filter((animal) => !["sold", "deceased", "archived", "ancestor only"].includes(String(animal.status || "active").toLowerCase())).length,
     showJuniorLimit() {},
@@ -28,6 +29,8 @@ function loadPolicy(baseAccount = {}, snapshot = {}, verified = true) {
   const listeners = new Map();
   const document = {
     documentElement: { dataset: {} },
+    body: { appendChild(node) { document.lastDialog = node; } },
+    createElement() { return { innerHTML: "", addEventListener() {}, querySelector() { return null; } }; },
     addEventListener(name, fn) { listeners.set(name, fn); },
     dispatchEvent() {}
   };
@@ -374,4 +377,12 @@ test("cloud access: an empty server profile uses Free; transient failure retains
   const explicit = await run({ membership_tier: "junior", membership_source: "default" }, null, null);
   assert.equal(explicit.profile.membership_tier, "junior");
   assert.equal(explicit.profile.backend_ready, true);
+});
+
+test("Free limit dialog uses the configured limit in the explanation and usage count", () => {
+  const w = loadPolicy({ membershipTier: "free", effectiveMembershipTier: "free" }, {}, false, 7);
+  const herd = Array.from({ length: 7 }, (_, id) => ({ id, status: "active" }));
+  assert.equal(w.HerdHarborMembership.enforceAnimalTransition(herd, [...herd, { id: 8 }]), false);
+  assert.match(w.document.lastDialog.innerHTML, /Free includes up to 7 active animals/);
+  assert.match(w.document.lastDialog.innerHTML, /7 active animals<\/strong> · 7 included/);
 });

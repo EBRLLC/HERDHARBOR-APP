@@ -189,7 +189,7 @@
   const CLOUD_SYNC_ENGINE = "legacy-full-state";
   const CLOUD_PROVIDER = "supabase";
   const CLOUD_SYNC_COMPONENT_BUILD = "legacy-full-state-observability-3";
-  const CLOUD_SYNC_APP_RELEASE = "2.0.2";
+  const CLOUD_SYNC_APP_RELEASE = globalThis.HerdHarborBuild?.version || globalThis.HerdHarborRelease?.version || "unknown";
   const CLOUD_RETRY_DELAYS_MS = [750, 2000];
 
   function sanitizeCloudDiagnosticText(value, maxLength = 240) {

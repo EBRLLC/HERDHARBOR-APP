@@ -139,8 +139,8 @@ flagOffContext.HerdHarborMembership.applyAccessProfile({
 });
 assert.equal(
   flagOffContext.HerdHarborMembership.validateAnimalTransition(five, [...five, active("flag-off")]).allowed,
-  true,
-  "the Junior limit is inactive when the release feature flag is disabled"
+  false,
+  "an existing Junior account stays limited when new Junior enrollment is disabled"
 );
 
 console.log("Alpha v1.6.5 centralized membership and Junior policy tests passed");
