@@ -1,6 +1,6 @@
 # Data safety form preparation
 
-These answers summarize the current HerdHarbor 2.0.0 stable behavior. Confirm them in Play Console against the final production configuration before submission.
+These answers summarize the current HerdHarbor 2.0.2 stable behavior. Confirm them in Play Console against the final production configuration before submission.
 
 ## Security and control
 

@@ -1,12 +1,12 @@
 # HerdHarbor Google Play submission
 
-This folder contains the production submission material for **HerdHarbor 2.0.0**.
+This folder contains the production submission material for **HerdHarbor 2.0.2** (the current production release; Play Console publication has not been confirmed).
 
 ## Android package
 
 - Package ID: `com.ebrllc.herdharbor`
-- Version name: `2.0.0`
-- Version code: `19`
+- Version name: `2.0.2`
+- Version code: `21`
 - Minimum SDK: `23`
 - Compile and target SDK: `36`
 - Delivery format: signed Android App Bundle (`.aab`)
