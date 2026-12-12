@@ -171,3 +171,10 @@ test("new policy assets load in the build and remain network-first in the PWA", 
   assert.match(sw, /herdharbor-shell-v2\.0\.5-release-1/);
   assert.match(sw, /NETWORK_FIRST_PATHS/);
 });
+
+test("pending referral choices and remote referral data belong to the initiating account",()=>{
+  assert.match(policy,/value\.email !== emailKey\(email\)/);
+  assert.match(policy,/saveChoice\(choice, email\)/);
+  assert.match(policy,/generation !== snapshotGeneration \|\| owner !== sessionUser\(\)\?\.id/);
+  assert.match(policy,/snapshotOwner === sessionUser\(\)\?\.id/);
+});

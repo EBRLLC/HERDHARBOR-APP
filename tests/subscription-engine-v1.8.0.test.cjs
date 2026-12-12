@@ -39,3 +39,27 @@ test("iOS subscription layout constrains the modal, grid children, and actions",
   assert.match(css, /\.hh-subscription-actions \.button\s*\{[^}]*width:\s*100%/);
   assert.match(css, /\.hh-subscription-table-wrap\s*\{[^}]*overflow-x:\s*auto/);
 });
+
+test("Free is retained as a known subscription snapshot plan, without exposing an unsupported checkout",()=>assert.equal(loadEngine().__test.normalizeState({plan:"free",status:"free_adult"}).plan,"free"));
+test("billing cache is scoped and in-flight account switches cannot publish previous user data",async()=>{
+  let id="a",release;
+  const rows=new Map([["herdharbor_subscription_engine_v1",JSON.stringify({plan:"founder",paymentHistory:[{id:"old"}]})]]);
+  const localStorage={length:0,getItem:k=>rows.get(k)||null,setItem:(k,v)=>rows.set(k,v),removeItem:k=>rows.delete(k),key:()=>null};
+  const document={readyState:"loading",documentElement:{dataset:{},classList:{contains:()=>false}},addEventListener(){},dispatchEvent(){},getElementById(){return null},querySelector(){return null},querySelectorAll(){return[]},visibilityState:"hidden"};
+  const window={document,localStorage,HerdHarborCloud:{getSession:()=>({user:{id}})},setTimeout,clearTimeout,setInterval(){return 1},clearInterval(){},addEventListener(){}};
+  const c=vm.createContext({window,document,localStorage,CustomEvent:class{constructor(type,o){this.type=type;this.detail=o?.detail}},MutationObserver:class{},Intl,URL,Date,Number,Math,JSON,String,Set,Object,Array,Boolean,console,structuredClone});
+  vm.runInContext(source,c);
+  const e=window.HerdHarborSubscriptionEngine;
+  assert.equal(e.getState().plan,null,"legacy unscoped snapshot must never be loaded");
+  e.configureProvider({name:"stripe",getSubscriptionSnapshot:()=>new Promise(r=>{release=r})});
+  const first=e.refresh({force:true});await Promise.resolve();
+  id="b";e.__test.switchBillingOwner("b",true);
+  assert.equal(e.getState().plan,null);
+  release({plan:"member",status:"active",paymentHistory:[{id:"private-a"}]});
+  await first;
+  assert.equal(e.getState().plan,null);
+  assert.equal(e.getState().paymentHistory.length,0);
+  assert.equal(rows.has("herdharbor_subscription_engine_v1:b"),false);
+  e.applySnapshot({plan:"free",status:"free_adult"});
+  assert.equal(JSON.parse(rows.get("herdharbor_subscription_engine_v1:b")).plan,"free");
+});

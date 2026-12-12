@@ -198,3 +198,9 @@ test("updated launch and provider assets remain cache-busted under the 2.0.0 rel
   assert.match(build, /version:\s*"2\.0\.5"/);
   assert.match(sw, /herdharbor-shell-v2\.0\.5-release-1/);
 });
+
+test("stale billing responses are fenced across identity changes",()=>{
+  assert.match(provider,/const owner = sessionUserId\(\), generation = billingGeneration/);
+  assert.match(provider,/owner !== sessionUserId\(\) \|\| generation !== billingGeneration/);
+  assert.match(provider,/herdharbor:auth-boundary/);
+});

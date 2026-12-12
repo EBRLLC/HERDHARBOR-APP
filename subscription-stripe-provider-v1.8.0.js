@@ -20,6 +20,7 @@
   let checkoutReadyTimer = null;
   let lastMembershipSignature = "";
   let verifiedSnapshotUserId = null;
+  let billingGeneration = 0;
   let checkoutState = "idle";
   let checkoutError = "";
 
@@ -79,14 +80,19 @@
     if (!cloud?.invokeFunction) throw new Error("HerdHarbor secure billing is still starting. Try again in a moment.");
     if (!appReadyForBilling()) throw new Error("HerdHarbor secure billing will be available after sign-in finishes.");
 
+    const owner = sessionUserId(), generation = billingGeneration;
     let timeoutId = null;
     try {
-      return await Promise.race([
+      const result = await Promise.race([
         cloud.invokeFunction("subscription-billing", { action, ...payload }),
         new Promise((_, reject) => {
           timeoutId = window.setTimeout(() => reject(new Error("The billing service took too long to respond. Try again.")), CALL_TIMEOUT_MS);
         })
       ]);
+      if (!owner || owner !== sessionUserId() || generation !== billingGeneration || !appReadyForBilling()) {
+        throw new Error("The signed-in account changed. Billing response discarded.");
+      }
+      return result;
     } finally {
       if (timeoutId != null) window.clearTimeout(timeoutId);
     }
@@ -458,6 +464,15 @@
       }, 250);
     }
 
+    document.addEventListener("herdharbor:auth-boundary", () => {
+      billingGeneration += 1;
+      verifiedSnapshotUserId = null;
+      lastMembershipSignature = "";
+      checkoutState = "idle";
+      checkoutError = "";
+      stopCheckoutReadyTimer();
+      window.HerdHarborMembership?.applySubscriptionState?.({ status: "not_configured", tier: "", active: false });
+    });
     document.addEventListener("herdharbor:auth-session", (event) => {
       if (event.detail?.signedIn === true) {
         const currentUserId = sessionUserId();
@@ -465,6 +480,7 @@
         configure();
         refreshCheckoutWhenReady();
       } else if (event.detail?.signedIn === false) {
+        billingGeneration += 1;
         verifiedSnapshotUserId = null;
         stopCheckoutReadyTimer();
       }
