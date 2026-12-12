@@ -67,3 +67,39 @@ setTimeout(() => {
   ], "the SIGNED_IN work runs on the next task after Supabase releases its auth lock");
   console.log("Alpha v1.6.7 sign-in auth deadlock regression test passed");
 }, 10);
+
+
+// Exercise the actual cloud verifier in isolation (no real auth or storage).
+const cloud = fs.readFileSync(path.resolve(__dirname, "..", "herdharbor-cloud.js"), "utf8");
+const start=cloud.indexOf("  let serverSessionCheck = null;");
+const end=cloud.indexOf("  async function refreshAuthenticatedAccountData()",start);
+assert.ok(start>=0&&end>start);
+const verifier=cloud.slice(start,end);
+async function runVerifierTests(){
+  let calls=0,signouts=0,locked=0,ended=0;
+  const session={user:{id:"a"},access_token:"jwt-a"};
+  const ctx={session,navigator:{onLine:true},Date,Promise,Boolean,String,Number,setTimeout,clearTimeout,
+    FOREGROUND_CLOUD_CHECK_INTERVAL_MS:30000,
+    captureAccountOperation:id=>id,
+    isAccountOperationCurrent:(id,user)=>id===user&&ctx.session?.user?.id===user,
+    showAccountBoundaryRecovery:()=>locked++,
+    handleAuthStateChange:(event)=>{assert.equal(event,"SIGNED_OUT");ended++;ctx.session=null;},
+    client:{auth:{getUser:async()=>{calls++;return {data:{user:{id:"a"}},error:null}},signOut:async options=>{assert.equal(options.scope,"local");signouts++}}}};
+  vm.createContext(ctx);vm.runInContext(verifier+";globalThis.verify=verifyServerSession;",ctx);
+  assert.equal(await ctx.verify(session,{force:true}),true);
+  assert.equal(await ctx.verify(session),true);assert.equal(calls,1);
+  ctx.client.auth.getUser=async()=>({error:{status:503,code:"unexpected_failure"}});
+  assert.equal(await ctx.verify(session,{force:true}),true);assert.equal(ended,0);
+  ctx.navigator.onLine=false;ctx.client.auth.getUser=async()=>{throw Error("should not contact offline")};
+  assert.equal(await ctx.verify(session,{force:true}),true);assert.equal(ended,0);
+  ctx.navigator.onLine=true;
+  let release;ctx.client.auth.getUser=()=>new Promise(resolve=>{release=resolve});
+  const pending=ctx.verify(session,{force:true});ctx.session={user:{id:"b"},access_token:"jwt-b"};
+  release({error:{status:401,code:"user_not_found"}});
+  assert.equal(await pending,false);assert.equal(ended,0);
+  ctx.session=session;ctx.client.auth.getUser=async()=>({error:{status:404,code:"user_not_found"}});
+  assert.equal(await ctx.verify(session,{force:true}),false);
+  assert.equal(ended,1);assert.equal(locked,1);assert.equal(signouts,1);
+  console.log("Cached session verification: online revocation, offline preservation, transient failure and stale response isolation passed");
+}
+runVerifierTests().catch(error=>{console.error(error);process.exitCode=1});
