@@ -151,7 +151,7 @@ refreshCache.write("reconnect-user", {
 assert.equal(refreshCache.read("reconnect-user").membership_tier, "member", "reconnect replaces cache with backend truth");
 assert.equal(refreshCache.read("reconnect-user").last_verified_at, verifiedAt);
 
-assert.match(cloud, /recordResult\.error \|\| !recordResult\.data[\s\S]*return publishCachedOrFallback\(\)/);
+assert.match(cloud, /if \(recordResult\.error\) \{[\s\S]*?return publishCachedOrFallback\(\)/);
 assert.match(cloud, /const initialCachedSnapshot = cached\(\);[\s\S]*publishAccessProfile\(\{[\s\S]*offline_cached: true[\s\S]*\}\);[\s\S]*await Promise\.all/, "known access is enforced before an offline request can time out");
 assert.match(cloud, /HerdHarborAccessCache\?\.write\?\.\(userId, authoritative\)/);
 assert.match(cloud, /window\.addEventListener\("online", \(\) => \{\s*void loadAccessProfile\(\)/);

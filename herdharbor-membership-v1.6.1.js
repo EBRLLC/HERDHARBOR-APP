@@ -4,6 +4,11 @@
   const release = window.HerdHarborRelease || {};
   const VALID_ROLES = new Set(["owner", "admin", "user"]);
   const VALID_TIERS = new Set(["junior", "founder", "member", "business"]);
+  const FREE_TIER = "free";
+  const INCLUDED_ANIMALS = 5;
+  const limitedTier = (tier) => tier === "junior" || tier === FREE_TIER;
+  const profileTier = (tier) => normalize(tier) === FREE_TIER ? FREE_TIER
+    : VALID_TIERS.has(normalize(tier)) ? normalize(tier) : "member";
   const INACTIVE_STATUSES = new Set(["sold", "deceased", "archived", "ancestor only"]);
   const FULL_FEATURES = Object.freeze({
     animalRecords: true,
@@ -61,9 +66,7 @@
   }
 
   function resolveEffectiveMembership(profile = {}, billing = {}, now = new Date()) {
-    const storedTier = VALID_TIERS.has(normalize(profile.membership_tier))
-      ? normalize(profile.membership_tier)
-      : "member";
+    const storedTier = profileTier(profile.membership_tier);
     const source = normalize(profile.membership_source) || "default";
 
     if (source === "manual_override") {
@@ -90,7 +93,7 @@
   function normalizedAccess(profile = rawProfile, billing = subscription, now = new Date()) {
     const effective = resolveEffectiveMembership(profile, billing, now);
     const role = VALID_ROLES.has(normalize(profile.account_role)) ? normalize(profile.account_role) : "user";
-    const storedTier = VALID_TIERS.has(normalize(profile.membership_tier)) ? normalize(profile.membership_tier) : "member";
+    const storedTier = profileTier(profile.membership_tier);
     return {
       accountRole: role,
       membershipTier: storedTier,
@@ -101,7 +104,7 @@
       accountStatus: normalize(profile.account_status || "active"),
       overrideExpiresAt: profile.override_expires_at || null,
       overrideExpired: effective.overrideExpired,
-      maxActiveAnimals: effective.tier === "junior" ? 5 : null,
+      maxActiveAnimals: limitedTier(effective.tier) ? INCLUDED_ANIMALS : null,
       features: { ...FULL_FEATURES },
       featureFlags: { ...(release.featureFlags || {}) },
       backendReady: profile.backend_ready === true
@@ -170,7 +173,8 @@
     const before = activeAnimalCount(beforeAnimals);
     const after = activeAnimalCount(afterAnimals);
     const current = getAccount();
-    const limit = current.effectiveMembershipTier === "junior" && release.featureFlags?.juniorPlanEnabled === true ? 5 : null;
+    // Enrollment flags must not change the limits of an existing plan.
+    const limit = current.maxActiveAnimals;
     return {
       allowed: limit === null || after <= limit || after <= before,
       before,
@@ -189,12 +193,13 @@
     closeLimitDialog();
     limitDialog = document.createElement("div");
     limitDialog.className = "hh-membership-backdrop";
+    const planName = getTier() === FREE_TIER ? "Free" : "Junior";
     limitDialog.innerHTML = `
       <section class="hh-membership-dialog" role="dialog" aria-modal="true" aria-labelledby="hh-junior-limit-title">
-        <span class="hh-membership-kicker">HerdHarbor Junior</span>
-        <h2 id="hh-junior-limit-title">Your Junior herd is full</h2>
-        <p>HerdHarbor Junior includes up to 5 active animals. You can continue viewing and managing your current animals, archive or mark an animal as sold when it leaves your project, or upgrade to Member for unlimited animals.</p>
-        ${Number.isFinite(details.before) ? `<p class="hh-membership-usage"><strong>${details.before} active animal${details.before === 1 ? "" : "s"}</strong> · 5 included</p>` : ""}
+        <span class="hh-membership-kicker">HerdHarbor ${planName}</span>
+        <h2 id="hh-junior-limit-title">Your ${planName} herd is full</h2>
+        <p>HerdHarbor ${planName} includes up to ${INCLUDED_ANIMALS} active animals. You can continue viewing and managing your current animals, archive or mark an animal as sold when it leaves your project, or upgrade to Member for unlimited animals.</p>
+        ${Number.isFinite(details.before) ? `<p class="hh-membership-usage"><strong>${details.before} active animal${details.before === 1 ? "" : "s"}</strong> · ${INCLUDED_ANIMALS} included</p>` : ""}
         <div class="hh-membership-actions">
           <button type="button" class="button button-primary" data-hh-upgrade-member>Upgrade to Member</button>
           <button type="button" class="button button-ghost" data-hh-limit-close>Not Now</button>
@@ -239,6 +244,7 @@
     canAccessAdmin,
     canAdministerMembers: canAccessAdmin,
     getEffectiveEntitlements,
+    includedAnimals: INCLUDED_ANIMALS,
     resolveProfile,
     refresh,
     applyAccessProfile,
