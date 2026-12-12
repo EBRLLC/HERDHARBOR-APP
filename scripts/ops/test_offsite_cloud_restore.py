@@ -35,3 +35,19 @@ class RestoreTests(unittest.TestCase):
     def test_filename(self):
         self.assertTrue(r.NAME.fullmatch("20261212T170710Z-49001596483-1.tar.gz.gpg"))
         self.assertFalse(r.NAME.fullmatch("../backup.tar.gz.gpg"))
+
+    def test_bootstrap_create_only_removed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)
+            original=b"CREATE ROLE supabase_admin;\nALTER ROLE supabase_admin WITH SUPERUSER INHERIT;\nCREATE ROLE anon;\nGRANT anon TO authenticator WITH INHERIT FALSE GRANTED BY supabase_admin;\n"
+            (p/"original").write_bytes(original)
+            r.prepare_roles(p/"original",p/"prepared")
+            self.assertEqual((p/"original").read_bytes(),original)
+            self.assertEqual((p/"prepared").read_bytes(),original.replace(b"CREATE ROLE supabase_admin;",b"-- Bootstrap role already created by initdb."))
+            (p/"original").write_bytes(b"CREATE ROLE other;\n")
+            with self.assertRaises(RuntimeError): r.prepare_roles(p/"original",p/"prepared")
+    def test_no_superuser_attributes_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)
+            (p/"original").write_bytes(b"CREATE ROLE supabase_admin;\nALTER ROLE supabase_admin WITH NOSUPERUSER;\n")
+            with self.assertRaises(RuntimeError): r.prepare_roles(p/"original",p/"prepared")
