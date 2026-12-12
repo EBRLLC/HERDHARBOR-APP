@@ -68,7 +68,7 @@ test("initial SIGNED_OUT with no workspace needs no owner backup; unattributed d
 
 test("sign-out preserves active state before clearing it, and retains it on failed backup", () => {
   const start = cloud.indexOf('    if (event === "SIGNED_OUT") {');
-  const end = cloud.indexOf('\n  });\n\n  window.addEventListener("online"', start);
+  const end = cloud.indexOf('\n  }\n  client.auth.onAuthStateChange(handleAuthStateChange);\n\n  window.addEventListener("online"', start);
   assert.ok(start >= 0 && end > start);
   const block = cloud.slice(start, end);
   assert.match(block, /const preserved = await preserveActiveForUser/);

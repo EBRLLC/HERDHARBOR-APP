@@ -223,7 +223,7 @@ test("photo attachments resolve only after IndexedDB transaction completion",()=
 });
 test("cloud sends immediate auth-boundary signals before async account hydration",()=>{
  const cloud=src("herdharbor-cloud.js");
- const start=cloud.indexOf('client.auth.onAuthStateChange((event, activeSession) => {');
+ const start=cloud.indexOf('function handleAuthStateChange(event, activeSession) {');
  const signal=cloud.indexOf('document.dispatchEvent(new CustomEvent("herdharbor:auth-boundary"',start);
  const hydrate=cloud.indexOf('await ensureAuthenticatedAccountBoundary(activeSession',start);
  assert.ok(start>=0&&signal>start&&hydrate>signal);

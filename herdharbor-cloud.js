@@ -2778,6 +2778,8 @@
     if (now - lastCloudCheckAt < 15000) return false;
     lastCloudCheckAt = now;
 
+    if (!await verifyServerSession(session)) return false;
+    if (!stillCurrent()) return false;
     const normalizedHandled = await checkNormalizedAuthorityChanges();
     if (!stillCurrent()) return false;
     if (normalizedHandled !== null) return normalizedHandled;
@@ -4586,6 +4588,75 @@
     return boundary;
   }
 
+
+  // getSession() reads browser storage; it cannot establish that a deleted
+  // account or revoked session still exists. Ask Auth using the explicit JWT
+  // outside the SDK notification lock. Preserve offline access on transport
+  // failures; only authoritative identity rejection ends the local session.
+  let serverSessionCheck = null;
+  let lastServerSessionCheckAt = 0;
+  let lastServerSessionToken = "";
+  let rejectedSessionSignout = false;
+  async function verifyServerSession(activeSession, { force = false } = {}) {
+    const userId = String(activeSession?.user?.id || "");
+    const jwt = String(activeSession?.access_token || "");
+    const token = captureAccountOperation(userId);
+    const current = () => Boolean(userId && jwt &&
+      session?.user?.id === userId && session?.access_token === jwt &&
+      isAccountOperationCurrent(token, userId));
+    if (!current()) return false;
+    if (navigator.onLine === false) return true;
+    if (!force && jwt === lastServerSessionToken &&
+        Date.now() - lastServerSessionCheckAt < FOREGROUND_CLOUD_CHECK_INTERVAL_MS) return true;
+    if (serverSessionCheck?.jwt === jwt && serverSessionCheck?.userId === userId) {
+      const pending = serverSessionCheck;
+      const result = await pending.promise;
+      return current() && result;
+    }
+    const run = (async () => {
+      let timer;
+      let response;
+      try {
+        response = await Promise.race([
+          client.auth.getUser(jwt),
+          new Promise(resolve => { timer = setTimeout(() => resolve(null), 8000); })
+        ]);
+      } catch {
+        return current();
+      } finally { clearTimeout(timer); }
+      if (!current()) return false;
+      if (!response) return true;
+      const error = response.error;
+      const code = String(error?.code || "");
+      const status = Number(error?.status || 0);
+      const rejected = Boolean(error && (
+        status === 401 ||
+        ["user_not_found", "session_not_found", "session_expired", "bad_jwt", "invalid_jwt", "user_banned"].includes(code)
+      ));
+      const wrongIdentity = !error && response.data?.user?.id !== userId;
+      if (rejected || wrongIdentity) {
+        // Immediately fence writes and hide farm data, then let the existing
+        // sign-out recovery preserve local records before clearing the workspace.
+        showAccountBoundaryRecovery("Your account session is no longer valid. Sign in again.");
+        handleAuthStateChange("SIGNED_OUT", null);
+        rejectedSessionSignout = true;
+        // Do not let an asynchronous server response clear a newer sign-in.
+        // The SDK's local sign-out is started now, before yielding.
+        try { await client.auth.signOut({ scope: "local" }); } catch {}
+        return false;
+      }
+      if (!error) {
+        lastServerSessionToken = jwt;
+        lastServerSessionCheckAt = Date.now();
+      }
+      return current();
+    })();
+    const entry = { jwt, userId, promise: run };
+    serverSessionCheck = entry;
+    try { return await run; }
+    finally { if (serverSessionCheck === entry) serverSessionCheck = null; }
+  }
+
   async function refreshAuthenticatedAccountData() {
     const { data, error } = await client.auth.getSession();
     if (error || !data?.session?.user?.id) {
@@ -4602,6 +4673,7 @@
     accountBoundaryFence?.invalidate?.();
     resetAccountBoundaryRuntime();
     clearAccountSessionMarkers(userId);
+    if (!await verifyServerSession(data.session, { force: true })) return false;
 
     const boundary = await ensureAuthenticatedAccountBoundary(data.session, {
       reason: "Local copy retained during member-requested account refresh",
@@ -4644,12 +4716,13 @@
       return;
     }
 
+    if (!await verifyServerSession(data.session, { force: true })) return;
     const boundary = await runLegacyAccountBoundaryRecovery(data.session);
     if (!boundary.ok) return;
     await hydrateUserData(data.session);
   }
 
-  client.auth.onAuthStateChange((event, activeSession) => {
+  function handleAuthStateChange(event, activeSession) {
     // Emit synchronously, before asynchronous identity/account hydration:
     // the existing auth-session event may be delayed by cloud recovery.
     // AI capture jobs must be invalidated on every authentication boundary
@@ -4660,6 +4733,7 @@
     // human-edited photo review through a routine credential refresh, but
     // immediately fence account switches and sign-out before async hydration.
     const accountChanged = incomingUserId !== currentUserId;
+    if (incomingUserId) rejectedSessionSignout = false;
     if (event === "SIGNED_OUT" || event === "PASSWORD_RECOVERY" ||
         (["SIGNED_IN", "TOKEN_REFRESHED", "USER_UPDATED"].includes(event) && accountChanged)) {
       document.dispatchEvent(new CustomEvent("herdharbor:auth-boundary", {
@@ -4690,6 +4764,7 @@
       }
 
       void (async () => {
+        if (!await verifyServerSession(activeSession)) return;
         const boundary = await ensureAuthenticatedAccountBoundary(activeSession, {
           reason: "Local copy retained before authenticated account switch"
         });
@@ -4717,6 +4792,9 @@
     }
 
     if (event === "SIGNED_OUT") {
+      lastServerSessionToken = "";
+      lastServerSessionCheckAt = 0;
+      if (rejectedSessionSignout && !session?.user?.id) return;
       const previousUserId = session?.user?.id;
       const previousRaw = activeStateRaw();
       showAccountBoundaryRecovery("HerdHarbor is securing your local records during sign-out.");
@@ -4760,7 +4838,8 @@
         );
       });
     }
-  });
+  }
+  client.auth.onAuthStateChange(handleAuthStateChange);
 
   window.addEventListener("online", () => {
     void loadAccessProfile();
