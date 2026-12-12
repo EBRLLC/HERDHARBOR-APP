@@ -55,7 +55,7 @@ test("administrative roles stay protected while Founder is paid eligibility and 
 });
 
 test("Free Adult is permanent non-destructive access with a five-active-animal growth ceiling", () => {
-  assert.match(launch, /FREE_ADULT_MAX_ACTIVE_ANIMALS = 5/);
+  assert.match(launch, /FREE_ADULT_MAX_ACTIVE_ANIMALS = window\.HerdHarborMembership\?\.includedAnimals \?\? 5/);
   assert.match(launch, /allowed:\s*limit === null \|\| after <= limit \|\| after <= before/);
   assert.match(launch, /Your existing records stay available/);
   assert.match(provider, /Existing herds above the allowance remain manageable but cannot increase/);
@@ -127,12 +127,12 @@ test("backend refresh failure is fail-open for application access", () => {
 });
 
 test("carried-forward subscription assets remain correct under the 2.0.0 release", () => {
-  assert.equal(packageJson.version, "2.0.2");
+  assert.equal(packageJson.version, "2.0.4");
   assert.match(build, /subscription-launch-v1\.8\.1\.js\?v=3/);
   assert.match(build, /subscription-stripe-provider-v1\.8\.0\.js\?v=3/);
   assert.match(worker, /\.\/subscription-launch-v1\.8\.1\.js\?v=3/);
   assert.match(worker, /\.\/subscription-stripe-provider-v1\.8\.0\.js\?v=3/);
-  assert.match(worker, /herdharbor-shell-v2\.0\.2-normalized-cloud-1/);
+  assert.match(worker, /herdharbor-shell-v2\.0\.4-release-1/);
 });
 
 test("v1.8.3 development gate includes the production subscription completion contract", () => {

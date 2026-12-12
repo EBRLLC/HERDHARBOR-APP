@@ -4,7 +4,7 @@
   const CACHE_VERSION = 1;
   const CACHE_PREFIX = "herdharbor_access_profile_v1";
   const VALID_ROLES = new Set(["owner", "admin", "user"]);
-  const VALID_TIERS = new Set(["junior", "founder", "member", "business"]);
+  const VALID_TIERS = new Set(["free", "junior", "founder", "member", "business"]);
   const VALID_SOURCES = new Set(["default", "subscription", "founder", "manual_override"]);
   const VALID_STATUSES = new Set(["active", "disabled"]);
 
@@ -76,7 +76,12 @@
       }
     }
 
-    return Object.freeze({ read, write, keyFor });
+    function remove(userId) {
+      if (!String(userId || "").trim()) return;
+      try { storage.removeItem(keyFor(userId)); } catch { /* Storage may be unavailable. */ }
+    }
+
+    return Object.freeze({ read, write, remove, keyFor });
   }
 
   const cache = create();
@@ -84,6 +89,7 @@
     version: CACHE_VERSION,
     read: cache.read,
     write: cache.write,
+    remove: cache.remove,
     keyFor,
     __test: Object.freeze({ create, normalize })
   });
