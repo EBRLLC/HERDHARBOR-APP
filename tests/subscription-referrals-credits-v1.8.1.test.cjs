@@ -178,3 +178,10 @@ test("pending referral choices and remote referral data belong to the initiating
   assert.match(policy,/generation !== snapshotGeneration \|\| owner !== sessionUser\(\)\?\.id/);
   assert.match(policy,/snapshotOwner === sessionUser\(\)\?\.id/);
 });
+
+test("signup choice restores only when the entered email matches the stored choice",()=>{
+  assert.match(policy,/const saved = readChoice\(email\)/);
+  assert.match(policy,/if \(saved \|\| restoredEmail\) fillChoice\(form, true\)/);
+  assert.match(policy,/emailInput\?\.addEventListener\("input", restore\)/);
+  assert.match(policy,/herdharbor:registration-choice/);
+});

@@ -310,6 +310,33 @@
     return refreshInFlight;
   }
 
+  // A forced refresh normally coalesces; registration must observe a request
+  // begun after the server committed the plan, not an earlier Free snapshot.
+  async function refreshAfterRegistration() {
+    const owner = currentBillingOwner();
+    if (!owner) return getState();
+    const generation = billingGeneration;
+    const pending = refreshInFlight;
+    if (pending) await pending;
+    if (owner !== currentBillingOwner() || generation !== billingGeneration) return getState();
+    let timer;
+    try {
+      if (window.HerdHarborCloud?.refreshAccess) {
+        await Promise.race([
+          Promise.resolve().then(() => window.HerdHarborCloud.refreshAccess()).catch(() => null),
+          new Promise(resolve => { timer = window.setTimeout(resolve, 5000); })
+        ]);
+      }
+    } finally {
+      if (timer != null) window.clearTimeout(timer);
+    }
+    if (owner !== currentBillingOwner() || generation !== billingGeneration) return getState();
+    // A background refresh may have started while account access was loading.
+    if (refreshInFlight) await refreshInFlight;
+    if (owner !== currentBillingOwner() || generation !== billingGeneration) return getState();
+    return refresh({ force: true });
+  }
+
   async function performProviderAction(action, payload = {}) {
     if (!providerCapability(action)) {
       showToast("Payments are not connected yet. Your current HerdHarbor access is unchanged.", "info");
@@ -857,6 +884,7 @@
     referralProjection,
     configureProvider,
     refresh,
+    refreshAfterRegistration,
     open: openPanel,
     close: closePanel,
     runDiagnostics: () => clone(runDiagnostics()),

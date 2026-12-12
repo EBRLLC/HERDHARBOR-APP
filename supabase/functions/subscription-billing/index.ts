@@ -111,7 +111,6 @@ async function buildSnapshot(admin: ReturnType<typeof createClient>, user: AuthU
     if (result.error) throw result.error;
   }
 
-  if (!accessResult.data) throw new Error("Account access has not been provisioned.");
   let code = codeResult.data?.code || null;
   if (!code) {
     const ensured = await admin.rpc("ensure_referral_code", { target_user: userId });
@@ -120,7 +119,8 @@ async function buildSnapshot(admin: ReturnType<typeof createClient>, user: AuthU
   }
 
   const sub = subscriptionResult.data;
-  const access = accessResult.data || {};
+  // A missing profile is a repairable legacy condition, never an implicit paid entitlement.
+  const access = accessResult.data || { account_role: "user", membership_tier: "free", membership_source: "default", account_status: "active", subscription_status: "free_adult" };
   const requestedPlan = normalize(choiceResult.data?.requested_plan);
   const role = normalize(access.account_role || "user");
   const storedTier = normalize(access.membership_tier || "member");
@@ -184,7 +184,7 @@ async function buildSnapshot(admin: ReturnType<typeof createClient>, user: AuthU
     maxActiveAnimals = 5;
   }
 
-  if (String(access.subscription_status || "") !== String(effectiveStatus || "")) {
+  if (accessResult.data && String(access.subscription_status || "") !== String(effectiveStatus || "")) {
     const { error: accessStatusError } = await admin
       .from("account_access")
       .update({

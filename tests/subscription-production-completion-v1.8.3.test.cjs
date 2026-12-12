@@ -139,7 +139,23 @@ test("v1.8.3 development gate includes the production subscription completion co
   assert.match(packageJson.scripts["test:v1.8.3"], /subscription-production-completion-v1\.8\.3\.test\.cjs/);
 });
 
-test("subscription snapshot is independent of Stripe activation and refuses absent access rows", () => {
+test("subscription snapshot is independent of Stripe activation and safely tolerates absent access rows", () => {
   assert.ok(billing.indexOf('if (action === "snapshot")') < billing.indexOf('if (!stripeKey)'));
-  assert.match(billing, /if \(!accessResult\.data\) throw new Error/);
+  assert.match(billing, /accessResult\.data \|\| \{ account_role: "user", membership_tier: "free"/);
+  assert.match(billing, /if \(accessResult\.data && String\(access\.subscription_status/);
+});
+
+test("plan completion starts a fresh verified billing request rather than reusing a pre-choice snapshot",()=>{
+  assert.match(bridge,/herdharbor:registration-choice/);
+  assert.match(bridge,/attemptGeneration !== generation/);
+  assert.match(bridge,/result\?\.requestedPlan !== pendingPlan/);
+  assert.match(engine,/const pending = refreshInFlight;\s*if \(pending\) await pending/);
+  assert.match(engine,/return refresh\(\{ force: true \}\)/);
+});
+test("membership acceptance uses staging service credentials only on manually dispatched main",()=>{
+  const w=read(".github/workflows/hosted-staging-auth-verification.yml");
+  const job=w.slice(w.indexOf("  membership-release:"));
+  assert.match(job,/github.event_name == 'workflow_dispatch'/);
+  assert.match(job,/github.ref == 'refs\/heads\/main'/);
+  assert.doesNotMatch(job,/pull_request|head\.ref/);
 });
