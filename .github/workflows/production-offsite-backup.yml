@@ -1,0 +1,56 @@
+name: HerdHarbor encrypted offsite database backup
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/production-offsite-backup.yml'
+      - 'scripts/ops/offsite-cloud-backup.py'
+      - 'scripts/ops/test_offsite_cloud_backup.py'
+  workflow_dispatch:
+  schedule:
+    - cron: '30 7 * * *'
+permissions:
+  contents: read
+concurrency:
+  group: herdharbor-production-offsite-backup
+  cancel-in-progress: false
+jobs:
+  synthetic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate backup program with synthetic data only
+        run: |
+          python3 -m py_compile scripts/ops/offsite-cloud-backup.py
+          python3 -m unittest discover -s scripts/ops -p 'test_offsite_cloud_backup.py' -v
+  backup:
+    needs: synthetic
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'EBRLLC/HERDHARBOR-APP'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: production-backup
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install PostgreSQL 17 client and encryption tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends postgresql-client-17 python3-psycopg2 gnupg
+          /usr/lib/postgresql/17/bin/pg_dump --version
+          aws --version
+      - name: Capture, encrypt, upload and read back
+        env:
+          HH_BACKUP_DB_URL: ${{ secrets.HH_BACKUP_DB_URL }}
+          HH_BACKUP_STORAGE_KEY: ${{ secrets.HH_BACKUP_STORAGE_KEY }}
+          HH_BACKUP_PASSPHRASE: ${{ secrets.HH_BACKUP_PASSPHRASE }}
+          HH_BACKUP_DESTINATION: ${{ vars.HH_BACKUP_DESTINATION }}
+          HH_BACKUP_ENDPOINT: ${{ vars.HH_BACKUP_ENDPOINT }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.HH_BACKUP_AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.HH_BACKUP_AWS_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: ${{ vars.HH_BACKUP_AWS_REGION }}
+          AWS_EC2_METADATA_DISABLED: 'true'
+          AWS_PAGER: ''
+        run: /usr/bin/python3 scripts/ops/offsite-cloud-backup.py
