@@ -4,7 +4,7 @@ Keep registration gated until the migration and staging checks pass. Use only th
 
 Next deploy the matching `registration-referral` and `subscription-billing` Edge Functions to staging, followed by a staging-configured client build. Verify two different new email addresses, one default Free and one explicitly Junior, through email confirmation, the label and five-active-animal limit, and loading the first cloud save in a fresh session. Two simultaneous Supabase email identities cannot share one exact email address. Do not delete or modify an existing identity just to reuse its address.
 
-The default trigger gives only Free or Junior; no paid entitlement is granted from signup metadata. A verified provider subscription or a verified separately selected Member trial still takes precedence. Existing account_access rows are unchanged. Coordinate SQL, Edge Functions, and the client as a release; do not deploy this change in isolation to production.
+The 2.0.5 client explicitly sends Free by default and requires herdharbor_signup_plan_ready() before creating an account. Old 2.0.4 clients that omit the plan field retain the previous Junior provisioning during the rolling upgrade. The trigger gives only Free or Junior; no paid entitlement is granted from signup metadata. A verified provider subscription or a verified separately selected Member trial still takes precedence. Existing account_access rows are unchanged. Coordinate SQL, Edge Functions, and the client as a release; do not deploy this change in isolation to production.
 
 ## Release identity and pre-release checks
 

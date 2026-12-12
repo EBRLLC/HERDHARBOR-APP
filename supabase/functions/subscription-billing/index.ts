@@ -111,6 +111,7 @@ async function buildSnapshot(admin: ReturnType<typeof createClient>, user: AuthU
     if (result.error) throw result.error;
   }
 
+  if (!accessResult.data) throw new Error("Account access has not been provisioned.");
   let code = codeResult.data?.code || null;
   if (!code) {
     const ensured = await admin.rpc("ensure_referral_code", { target_user: userId });
@@ -279,7 +280,6 @@ Deno.serve(async (req) => {
     const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
     const stripeKey = Deno.env.get("STRIPE_SECRET_KEY");
     if (!supabaseUrl || !serviceRoleKey) return json({ error: "Supabase service configuration is unavailable." }, 503);
-    if (!stripeKey) return json({ error: "Stripe is not activated yet." }, 503);
 
     const token = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "").trim();
     if (!token) return json({ error: "Authentication is required." }, 401);
@@ -288,7 +288,6 @@ Deno.serve(async (req) => {
     const user = authData?.user as AuthUser | undefined;
     if (authError || !user?.id || !user.created_at) return json({ error: "The authentication session is invalid or expired." }, 401);
 
-    const stripe = new Stripe(stripeKey);
     const body = await req.json().catch(() => ({})) as Record<string, unknown>;
     const action = text(body.action, 40).toLowerCase();
 
@@ -355,6 +354,9 @@ Deno.serve(async (req) => {
       });
       return json({ ok: true, monthsAdded: months, ...summary });
     }
+
+    if (!stripeKey) return json({ error: "Stripe is not activated yet." }, 503);
+    const stripe = new Stripe(stripeKey);
 
     const { data: current, error: currentError } = await admin.from("subscriptions").select("*").eq("user_id", user.id).maybeSingle();
     if (currentError) throw currentError;

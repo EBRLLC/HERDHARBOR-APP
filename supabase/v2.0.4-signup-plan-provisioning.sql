@@ -20,13 +20,14 @@ set search_path = ''
 as $membership$
 declare
   chosen text := lower(trim(coalesce(new.raw_user_meta_data ->> 'hh_signup_plan', '')));
+  legacy_client boolean := not coalesce(new.raw_user_meta_data ? 'hh_signup_plan', false);
 begin
   -- Both plans are free. Never derive roles, paid access, or overrides from user metadata.
   insert into public.account_access
     (user_id, account_role, membership_tier, membership_source, account_status, subscription_status)
   values
-    (new.id, 'user', case when chosen = 'junior' then 'junior' else 'free' end,
-     'default', 'active', case when chosen = 'junior' then 'free_junior' else 'free_adult' end)
+    (new.id, 'user', case when chosen = 'junior' or legacy_client then 'junior' else 'free' end,
+     'default', 'active', case when legacy_client then 'not_configured' when chosen = 'junior' then 'free_junior' else 'free_adult' end)
   on conflict (user_id) do nothing;
   return new;
 end;
@@ -150,6 +151,15 @@ begin
   insert into public.registration_choices(user_id,requested_plan,referral_code)
   values(target_user,normalized_plan,nullif(normalized_referral,''));
 
+  update public.account_access a
+  set membership_tier = case when normalized_plan='junior' then 'junior' else 'free' end,
+      subscription_status = case when normalized_plan='junior' then 'free_junior' else 'free_adult' end,
+      updated_at = now()
+  where a.user_id = target_user and a.account_role='user'
+    and a.membership_source='default' and a.membership_tier in ('free','junior')
+    and a.subscription_status in ('free_adult','free_junior')
+    and not exists (select 1 from public.subscriptions s where s.user_id=target_user and s.provider_subscription_id is not null);
+
   if referrer is not null then
     insert into public.subscription_referrals(referrer_user_id,referred_user_id,referral_code,status,metadata)
     values(referrer,target_user,normalized_referral,'pending',jsonb_build_object('attached_at_signup',true))
@@ -168,9 +178,45 @@ revoke all on function public.complete_registration_choice(uuid,text,text) from 
 grant execute on function public.complete_registration_choice(uuid,text,text) to service_role;
 
 
+
+-- Distinct capability gate: a 2.0.5 browser must not send plan metadata to a
+-- 2.0.4 backend which only implements the original normalized readiness RPC.
+create or replace function public.herdharbor_signup_plan_ready()
+returns boolean
+language sql
+stable
+security invoker
+set search_path = ''
+as $plan_ready$
+  select public.herdharbor_normalized_signup_ready()
+    and exists (
+      select 1 from pg_catalog.pg_trigger t
+      where t.tgfoid = to_regprocedure('public.herdharbor_provision_signup_membership()')
+        and t.tgname = 'on_herdharbor_user_created'
+        and t.tgenabled in ('O','A') and not t.tgisinternal
+        and t.tgrelid = to_regclass('auth.users')
+    )
+    and exists (
+      select 1 from pg_catalog.pg_constraint c
+      where c.conrelid = to_regclass('public.account_access')
+        and c.conname = 'account_access_membership_tier_check'
+        and c.convalidated
+        and pg_catalog.pg_get_constraintdef(c.oid) like '%''free''%'
+    )
+    and exists (
+      select 1 from pg_catalog.pg_constraint c
+      where c.conrelid = to_regclass('public.registration_choices')
+        and c.conname = 'registration_choices_requested_plan_check'
+        and c.convalidated
+        and pg_catalog.pg_get_constraintdef(c.oid) like '%''free''%'
+    );
+$plan_ready$;
+revoke all on function public.herdharbor_signup_plan_ready() from public, anon, authenticated;
+grant execute on function public.herdharbor_signup_plan_ready() to anon, authenticated;
+
 do $preflight$
 begin
-  if not public.herdharbor_normalized_signup_ready() then
+  if not public.herdharbor_signup_plan_ready() then
     raise exception 'HH_SIGNUP_PLAN_PROVISIONING_NOT_READY';
   end if;
 end;

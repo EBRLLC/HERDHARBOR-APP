@@ -138,3 +138,8 @@ test("carried-forward subscription assets remain correct under the 2.0.0 release
 test("v1.8.3 development gate includes the production subscription completion contract", () => {
   assert.match(packageJson.scripts["test:v1.8.3"], /subscription-production-completion-v1\.8\.3\.test\.cjs/);
 });
+
+test("subscription snapshot is independent of Stripe activation and refuses absent access rows", () => {
+  assert.ok(billing.indexOf('if (action === "snapshot")') < billing.indexOf('if (!stripeKey)'));
+  assert.match(billing, /if \(!accessResult\.data\) throw new Error/);
+});

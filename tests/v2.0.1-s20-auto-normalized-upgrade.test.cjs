@@ -266,7 +266,7 @@ test("S20 release assets wire the coordinator before cloud bridge and keep its P
   assert.match(cloud,/normalizedUpgradeS20 = window\.HerdHarborNormalizedUpgradeS20\.create/);
   assert.match(cloud,/rolloutHydrationPromise\.then\(\(decision\) => \{/);
   assert.match(pwa,/hasUnfinishedLocalWork,/);
-  const signupGuard = cloud.indexOf('"herdharbor_normalized_signup_ready"');
+  const signupGuard = cloud.indexOf('"herdharbor_signup_plan_ready"');
   const signupCall = cloud.indexOf('client.auth.signUp({');
   assert.ok(signupGuard > 0 && signupGuard < signupCall, "S20 preflight must run before Auth signup");
   assert.match(cloud,/if \(!normalizedSignupReady\) \{/);
@@ -293,7 +293,7 @@ test("S20 signup preflight fails closed on missing or failing RPC and permits ve
   const notices = [];
   const client = {
     rpc: async name => {
-      assert.equal(name,"herdharbor_normalized_signup_ready");
+      assert.equal(name,"herdharbor_signup_plan_ready");
       return { data:ready, error:rpcError };
     },
     auth: { signUp: async (argumentsProvided) => {

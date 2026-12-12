@@ -31,7 +31,7 @@ window.fetch=(url,options)=>{
   ? {ok:false,status:400,json:async()=>signInError}
   : {ok:true,status:200,json:async()=>({access_token:"current",refresh_token:"current"})});
 };
-const client={rpc:async name=>{if(wait)await wait;return {data:ready,error:null};},auth:{
+const client={rpc:async name=>{if(name!=="herdharbor_signup_plan_ready")throw Error("Wrong plan readiness RPC");if(wait)await wait;return {data:ready,error:null};},auth:{
  signUp:async args=>{signupCount++;signupArgs=args;if(throwSignup)throw Error("network");return {data:{session:null},error:null};},
  setSession:async tokens=>{if(tokens.access_token!=="current")throw Error("Stale credentials reached persistent session");handoffs++;return {error:null};},
  resend:async args=>{if(args.type!=="signup")throw Error("wrong type");resendCount++;return {error:null};},

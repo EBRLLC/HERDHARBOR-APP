@@ -3451,7 +3451,7 @@
         // S20: do not create an account without normalized provisioning.
         let normalizedSignupReady=false;
         try{
-          const {data:ready,error:readinessError}=await client.rpc("herdharbor_normalized_signup_ready");
+          const {data:ready,error:readinessError}=await client.rpc("herdharbor_signup_plan_ready");
           normalizedSignupReady=!readinessError&&ready===true;
         }catch(error){console.warn("HerdHarbor normalized signup preflight unavailable:",error?.code||"unavailable");}
         if (!normalizedSignupReady) {
