@@ -27,7 +27,7 @@ try {
   throw new Error("HH_STAGE_SUPABASE_URL is invalid; expected the exact isolated staging HTTPS project URL");
 }
 const apiKey = process.env.HH_STAGE_PUBLISHABLE_KEY || "";
-assert.equal(url.hostname, expectedProject + ".supabase.co",
+assert.equal(url.origin, "https://" + expectedProject + ".supabase.co",
   "2.0.2 staging Auth acceptance refuses any non-staging Supabase target");
 assert.ok(apiKey.startsWith("sb_publishable_") || apiKey.startsWith("eyJ"),
   "Missing staging publishable key");
@@ -49,7 +49,7 @@ async function request(path,{method="GET",accessToken="",body}={}) {
   if (body !== undefined) headers["Content-Type"]="application/json";
   const response=await fetch(url.origin+path,{
     method, headers, body:body===undefined?undefined:JSON.stringify(body),
-    signal:AbortSignal.timeout(15000)
+    redirect:"error", signal:AbortSignal.timeout(15000)
   });
   const raw=await response.text();
   let data;

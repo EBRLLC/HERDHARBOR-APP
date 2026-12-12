@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 const STAGING = "https://vaxsrkhiidoxctrtzkug.supabase.co";
 function validate(value,key) {
-  const u = new URL(value);
+  if (!value) throw new Error("Missing staging URL");
+  let u;
+  try { u = new URL(value); } catch { throw new Error("Invalid staging URL"); }
   assert.equal(u.origin,STAGING,"Refusing any non-staging origin");
   assert.ok(!u.username&&!u.password&&!u.search&&!u.hash&&(u.pathname==="/"||u.pathname===""),"Staging URL must be an HTTPS origin");
   assert.ok(typeof key==="string"&&(key.startsWith("sb_publishable_")||key.startsWith("eyJ")),"Missing staging publishable key");
@@ -37,8 +39,18 @@ if(process.argv.includes("--self-test")) {
       console.log(phase+": HTTP "+response.status);
       return response;
     }
-    const health=await probe("/auth/v1/health","GoTrue health");
-    assert.ok(health.ok,"Staging Auth health unavailable");
+    // A sleeping free-tier service may need a short startup window. Retry
+    // only transient gateway/availability errors, never authorization failures.
+    let health;
+    for (let attempt=1;attempt<=3;attempt++) {
+      try { health=await probe("/auth/v1/health","GoTrue health"); }
+      catch(error) {
+        if(attempt===3) throw error;
+      }
+      if(health?.ok || (health && ![502,503,504,522,523,524].includes(health.status))) break;
+      if(attempt<3) await new Promise(resolve=>setTimeout(resolve,5000*attempt));
+    }
+    assert.ok(health?.ok,"Staging Auth health unavailable");
     const settings=await probe("/auth/v1/settings","GoTrue settings");
     assert.ok(settings.ok,"Staging Auth settings unavailable");
     // RPC readiness false/missing is recorded separately; older staging schemas
@@ -55,7 +67,7 @@ if(process.argv.includes("--self-test")) {
   } catch (error) {
     // Do not print response bodies, URLs, credentials, tokens or stack traces.
     const message=error instanceof Error?error.message:"Unexpected preflight failure";
-    const safe=/^(GoTrue (health|settings) network connection or timeout|S20 readiness RPC network connection or timeout|Staging Auth (health|settings) unavailable|Staging REST readiness probe failed \(HTTP [0-9]{3}\)|Missing staging publishable key|Staging URL must be an HTTPS origin)$/.test(message);
+    const safe=/^(GoTrue (health|settings) network connection or timeout|S20 readiness RPC network connection or timeout|Staging Auth (health|settings) unavailable|Staging REST readiness probe failed \(HTTP [0-9]{3}\)|Missing staging publishable key|Missing staging URL|Invalid staging URL|Refusing any non-staging origin|Refusing privileged legacy key|Refusing key from non-staging project|Staging URL must be an HTTPS origin)$/.test(message);
     console.error("STAGING PREFLIGHT FAILED: "+(safe?message:"Invalid or unavailable staging configuration"));
     process.exitCode=1;
   }

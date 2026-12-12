@@ -6,6 +6,11 @@ on:
       - 'scripts/hosted-staging-auth-preflight.mjs'
       - 'scripts/v2.0.2-staging-auth-http-acceptance.mjs'
   workflow_dispatch:
+    inputs:
+      probe_only:
+        description: 'Connectivity diagnosis only (does NOT verify authentication)'
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -25,6 +30,7 @@ jobs:
           node --check scripts/v2.0.2-staging-auth-http-acceptance.mjs
           node scripts/hosted-staging-auth-preflight.mjs --self-test
   hosted-auth:
+    name: Hosted staging verification (probe-only or full)
     needs: validate
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'EBRLLC/HERDHARBOR-APP'
     runs-on: ubuntu-24.04
@@ -39,13 +45,14 @@ jobs:
           node-version: 22
       - name: Diagnose staging Auth and REST availability
         env:
-          HH_STAGE_SUPABASE_URL: ${{ vars.HH_STAGE_SUPABASE_URL }}
-          HH_STAGE_PUBLISHABLE_KEY: ${{ secrets.HH_STAGE_PUBLISHABLE_KEY }}
+          HH_STAGE_SUPABASE_URL: ${{ vars.HH_STAGE_SUPABASE_URL || 'https://vaxsrkhiidoxctrtzkug.supabase.co' }}
+          HH_STAGE_PUBLISHABLE_KEY: ${{ secrets.HH_STAGE_PUBLISHABLE_KEY || 'sb_publishable_0C2eZIeB6wQb2G_XYtDldA_zhrMdP0d' }}
         run: node scripts/hosted-staging-auth-preflight.mjs
       - name: Verify real Auth sessions and normalized data isolation in staging
+        if: ${{ !inputs.probe_only }}
         env:
-          HH_STAGE_SUPABASE_URL: ${{ vars.HH_STAGE_SUPABASE_URL }}
-          HH_STAGE_PUBLISHABLE_KEY: ${{ secrets.HH_STAGE_PUBLISHABLE_KEY }}
+          HH_STAGE_SUPABASE_URL: ${{ vars.HH_STAGE_SUPABASE_URL || 'https://vaxsrkhiidoxctrtzkug.supabase.co' }}
+          HH_STAGE_PUBLISHABLE_KEY: ${{ secrets.HH_STAGE_PUBLISHABLE_KEY || 'sb_publishable_0C2eZIeB6wQb2G_XYtDldA_zhrMdP0d' }}
           HH_STAGE_USER_A_EMAIL: ${{ secrets.HH_STAGE_USER_A_EMAIL }}
           HH_STAGE_USER_A_PASSWORD: ${{ secrets.HH_STAGE_USER_A_PASSWORD }}
           HH_STAGE_USER_B_EMAIL: ${{ secrets.HH_STAGE_USER_B_EMAIL }}
@@ -53,3 +60,6 @@ jobs:
           HH_STAGE_USER_C_EMAIL: ${{ secrets.HH_STAGE_USER_C_EMAIL }}
           HH_STAGE_USER_C_PASSWORD: ${{ secrets.HH_STAGE_USER_C_PASSWORD }}
         run: node scripts/v2.0.2-staging-auth-http-acceptance.mjs
+      - name: Explicitly label connectivity-only result
+        if: ${{ inputs.probe_only }}
+        run: echo 'CONNECTIVITY ONLY. Hosted login, RLS, and registration NOT verified.'
