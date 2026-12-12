@@ -74,7 +74,7 @@ test("browser provider keeps auth independent and presents adult Free separately
   assert.doesNotMatch(provider, /signOut\s*\(/);
   assert.match(provider, /No credit card is required to begin or use the trial/);
   assert.match(provider, /Subscribe — billing starts/);
-  assert.match(provider, /Free Adult/);
+  assert.match(provider, /<h3>Free<\/h3>/);
   assert.match(provider, /Up to 5 active animals/);
   assert.match(provider, /Upgrade to Member/);
 });

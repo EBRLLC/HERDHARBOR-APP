@@ -55,7 +55,7 @@ test("administrative roles stay protected while Founder is paid eligibility and 
 });
 
 test("Free Adult is permanent non-destructive access with a five-active-animal growth ceiling", () => {
-  assert.match(launch, /FREE_ADULT_MAX_ACTIVE_ANIMALS = 5/);
+  assert.match(launch, /FREE_ADULT_MAX_ACTIVE_ANIMALS = window\.HerdHarborMembership\?\.includedAnimals \?\? 5/);
   assert.match(launch, /allowed:\s*limit === null \|\| after <= limit \|\| after <= before/);
   assert.match(launch, /Your existing records stay available/);
   assert.match(provider, /Existing herds above the allowance remain manageable but cannot increase/);

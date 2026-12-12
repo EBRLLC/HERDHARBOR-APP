@@ -322,10 +322,10 @@ test("S20 signup preflight fails closed on missing or failing RPC and permits ve
   assert.ok(notices.includes("error"));
   assert.equal(lastSignup?.options?.data?.hh_normalized_signup_client, "record-cas-v1",
     "new browser signups must identify record-writer compatibility");
-  assert.equal(Object.hasOwn(lastSignup.options.data, "hh_signup_plan"), false);
+  assert.equal(lastSignup.options.data.hh_signup_plan, "free");
   selectedPlan = "junior";
   fields["#hh-signup-password"].value = fields["#hh-signup-confirm"].value = "longpassword123";
   await handler(formEvent);
   assert.equal(signups, 2);
-  assert.equal(Object.hasOwn(lastSignup.options.data, "hh_signup_plan"), false);
+  assert.equal(lastSignup.options.data.hh_signup_plan, "junior");
 });
