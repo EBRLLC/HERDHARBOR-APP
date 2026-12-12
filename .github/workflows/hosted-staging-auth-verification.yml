@@ -71,3 +71,30 @@ jobs:
       - name: Explicitly label connectivity-only result
         if: ${{ inputs.probe_only }}
         run: echo 'CONNECTIVITY ONLY. Hosted login, RLS, and registration NOT verified.'
+
+  membership-release:
+    name: Hosted 2.0.5 membership acceptance (isolated staging)
+    needs: validate
+    if: >-
+      github.repository == 'EBRLLC/HERDHARBOR-APP' &&
+      ((github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.head.ref == 'release/2.0.5-coordinated' &&
+        github.event.pull_request.base.ref == 'main') ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/release/2.0.5-coordinated' && !inputs.probe_only))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify hosted Free, Junior, Member trial and referral isolation
+        env:
+          HH_STAGE_SUPABASE_URL: ${{ vars.HH_STAGE_SUPABASE_URL || 'https://vaxsrkhiidoxctrtzkug.supabase.co' }}
+          HH_STAGE_PUBLISHABLE_KEY: ${{ secrets.HH_STAGE_PUBLISHABLE_KEY || 'sb_publishable_0C2eZIeB6wQb2G_XYtDldA_zhrMdP0d' }}
+          HH_STAGE_SERVICE_ROLE_KEY: ${{ secrets.HH_STAGE_SERVICE_ROLE_KEY }}
+        run: node scripts/hosted-staging-signup-auth.mjs --positive-only --membership-plans

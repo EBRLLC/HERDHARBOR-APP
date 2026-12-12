@@ -13,11 +13,12 @@ The 2.0.5 client explicitly sends Free by default and requires herdharbor_signup
 - Before treating imported pedigree changes as production-safe, test a sanitized copy of a representative messy import in a non-production environment. Verify unrelated edits still save, existing errors can be corrected, and net-new invalid links are rejected without changing the original records. Do not use production records directly.
 - Track skipped hosted Auth and Pages gates separately from local browser or SQL results. Document any explicitly waived acceptance test without marking it as passed.
 
-### 2.0.4 release workflow
+### 2.0.5 release workflow
 
-- The 2.0.4 PR runs the read-only Pages source check. It does not publish.
-- To run hosted Auth/REST/RPC against the isolated synthetic staging users, manually dispatch the release-candidate CI on `feature/2.0.4-shared-pedigree-integrity` with `run_staging_auth` enabled. This does not send signup emails or verify the inbox confirmation flow.
-- Production Pages remains manual and requires approval, the exact merged main SHA, and the approved app version. The generated build, PWA manifest and monitoring release must agree with that version; monitoring also has to match the approved SHA. Keep the checked-in release at 2.0.2 until the separate coordinated cutover.
+- Current candidate branch: `release/2.0.5-coordinated`; source PR #561. The release identity is 2.0.5 (native versionCode 23).
+- Run the hosted staging authentication workflow with membership acceptance on the exact owner-controlled release branch. It generates and removes synthetic Free, Junior and Member accounts; checks authenticated billing snapshots, referral isolation, and normalized storage; no Stripe checkout or actual email delivery is attempted.
+- The original S20 negative compatibility check remains independently required. Do not count generic GoTrue failures as a pass.
+- Do not deploy production until an independently verified encrypted backup is available, exact candidate regression CI and hosted membership acceptance pass, and a coordinated SQL, Edge Function, and Pages cutover is ready. Production Pages remains manual and exact-SHA approved.
 
 ### Recovery regression checks
 
