@@ -1,0 +1,63 @@
+name: HerdHarbor hosted staging authentication verification
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/hosted-staging-auth-verification.yml'
+      - 'scripts/hosted-staging-auth-preflight.mjs'
+      - 'scripts/hosted-staging-signup-auth.mjs'
+      - 'scripts/v2.0.2-staging-auth-http-acceptance.mjs'
+  workflow_dispatch:
+    inputs:
+      probe_only:
+        description: 'Connectivity diagnosis only (does NOT verify authentication)'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: herdharbor-staging-auth-verification
+  cancel-in-progress: false
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate scripts without secrets
+        run: |
+          node --check scripts/hosted-staging-auth-preflight.mjs
+          node --check scripts/v2.0.2-staging-auth-http-acceptance.mjs
+          node scripts/hosted-staging-auth-preflight.mjs --self-test
+          node --check scripts/hosted-staging-signup-auth.mjs
+          node scripts/hosted-staging-signup-auth.mjs --self-test
+  hosted-auth:
+    name: Hosted staging verification (probe-only or full)
+    needs: validate
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'EBRLLC/HERDHARBOR-APP'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Diagnose staging Auth and REST availability
+        env:
+          HH_STAGE_SUPABASE_URL: ${{ vars.HH_STAGE_SUPABASE_URL || 'https://vaxsrkhiidoxctrtzkug.supabase.co' }}
+          HH_STAGE_PUBLISHABLE_KEY: ${{ secrets.HH_STAGE_PUBLISHABLE_KEY || 'sb_publishable_0C2eZIeB6wQb2G_XYtDldA_zhrMdP0d' }}
+        run: node scripts/hosted-staging-auth-preflight.mjs
+      - name: Verify newly provisioned staging users, Auth confirmation and normalized data isolation
+        if: ${{ !inputs.probe_only }}
+        env:
+          HH_STAGE_SUPABASE_URL: ${{ vars.HH_STAGE_SUPABASE_URL || 'https://vaxsrkhiidoxctrtzkug.supabase.co' }}
+          HH_STAGE_PUBLISHABLE_KEY: ${{ secrets.HH_STAGE_PUBLISHABLE_KEY || 'sb_publishable_0C2eZIeB6wQb2G_XYtDldA_zhrMdP0d' }}
+          HH_STAGE_SERVICE_ROLE_KEY: ${{ secrets.HH_STAGE_SERVICE_ROLE_KEY }}
+        run: node scripts/hosted-staging-signup-auth.mjs
+      - name: Explicitly label connectivity-only result
+        if: ${{ inputs.probe_only }}
+        run: echo 'CONNECTIVITY ONLY. Hosted login, RLS, and registration NOT verified.'
