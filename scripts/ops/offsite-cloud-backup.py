@@ -38,8 +38,9 @@ def validate_settings():
     pooled = (uri.hostname or "").endswith(".pooler.supabase.com") and user == "postgres." + PROJECT
     if not ((direct and user == "postgres") or pooled) or uri.path != "/postgres":
         raise RuntimeError("Database URL does not identify the production project")
-    if set(parse_qs(uri.query)) - {"sslmode"}:
-        raise RuntimeError("Unsupported database connection options")
+    params = parse_qs(uri.query, keep_blank_values=True)
+    if set(params) - {"sslmode"} or params.get("sslmode", ["require"]) not in (["require"], ["verify-full"]):
+        raise RuntimeError("Database connection must enforce SSL; unsupported connection options")
     endpoint = required("HH_BACKUP_ENDPOINT")
     target = urlsplit(endpoint)
     if target.scheme != "https" or not target.hostname or target.username or target.password or target.query or target.fragment:
@@ -108,7 +109,9 @@ def capture(root, dsn, storage_key):
     from psycopg2 import sql
     # Source role is forced read-only at connection and transaction boundaries.
     options = "-c default_transaction_read_only=on -c statement_timeout=0"
-    conn = psycopg2.connect(dsn, sslmode="require", options=options, connect_timeout=20)
+    from urllib.parse import parse_qs
+    sslmode = parse_qs(urlsplit(dsn).query).get("sslmode", ["require"])[0]
+    conn = psycopg2.connect(dsn, sslmode=sslmode, options=options, connect_timeout=20)
     conn.set_session(readonly=True, isolation_level="REPEATABLE READ")
     try:
         with conn.cursor() as cur:
@@ -130,11 +133,17 @@ def capture(root, dsn, storage_key):
             extensions = cur.fetchall()
             # Raw archive includes custom auth/storage definitions and application-private schemas.
             # Retain ACLs and owners in the archive. Restore requires a compatible Supabase target.
-            pg_env = dict(os.environ, PGDATABASE=dsn, PGSSLMODE="require", PGOPTIONS=options, PGCONNECT_TIMEOUT="20")
+            from urllib.parse import unquote, parse_qs
+            parsed = urlsplit(dsn)
+            pg_env = {k:v for k,v in os.environ.items() if not k.startswith("PG")}
+            pg_env.update(PGHOST=parsed.hostname, PGPORT=str(parsed.port or 5432),
+                          PGUSER=unquote(parsed.username or ""), PGPASSWORD=unquote(parsed.password or ""),
+                          PGDATABASE="postgres", PGSSLMODE=parse_qs(parsed.query).get("sslmode",["require"])[0],
+                          PGOPTIONS=options, PGCONNECT_TIMEOUT="20")
             command([str(PG/"pg_dump"),"--no-password","--format=custom","--snapshot="+snapshot,
                      "--file="+str(root/"database.dump")], "Database snapshot", env=pg_env)
             command([str(PG/"pg_dumpall"),"--no-password","--roles-only","--no-role-passwords",
-                     "--database="+dsn,"--file="+str(root/"roles.sql")], "Role definitions", env=pg_env)
+                     "--database=postgres","--file="+str(root/"roles.sql")], "Role definitions", env=pg_env)
             with (root/"archive.toc").open("wb") as out:
                 command([str(PG/"pg_restore"),"--list",str(root/"database.dump")],"Archive catalog",output=out)
             toc = (root/"archive.toc").read_text()
@@ -175,7 +184,7 @@ def main():
         verified = root/"verified.tar.gz"
         gpg_home = root/"gnupg"
         gpg_home.mkdir(mode=0o700)
-        gpg = ["gpg","--homedir",str(gpg_home),"--batch","--yes","--pinentry-mode","loopback","--passphrase-fd","0"]
+        gpg = ["gpg","--homedir",str(gpg_home),"--batch","--yes","--no-symkey-cache","--pinentry-mode","loopback","--passphrase-fd","0"]
         pass_bytes = (secret+"\n").encode()
         command(gpg+["--symmetric","--cipher-algo","AES256","--s2k-mode","3","--s2k-digest-algo","SHA512",
                      "--output",str(encrypted),str(plain)],"Encryption",input_bytes=pass_bytes)
@@ -201,5 +210,7 @@ if __name__ == "__main__":
     except Exception as error:
         # Database and HTTP libraries can embed sensitive details in exceptions.
         safe = str(error) if type(error) is RuntimeError else type(error).__name__
+        if any(os.environ.get(k) and os.environ[k] in safe for k in ("HH_BACKUP_DB_URL","HH_BACKUP_STORAGE_KEY","HH_BACKUP_PASSPHRASE","AWS_SECRET_ACCESS_KEY","AWS_ACCESS_KEY_ID")):
+            safe = "Sensitive failure detail suppressed"
         print("BACKUP FAILED:",safe,file=sys.stderr)
         sys.exit(1)

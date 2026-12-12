@@ -1,5 +1,10 @@
 name: HerdHarbor encrypted offsite database backup
 on:
+  pull_request:
+    paths:
+      - '.github/workflows/production-offsite-backup.yml'
+      - 'scripts/ops/offsite-cloud-backup.py'
+      - 'scripts/ops/test_offsite_cloud_backup.py'
   workflow_dispatch:
   schedule:
     - cron: '30 7 * * *'
@@ -9,8 +14,20 @@ concurrency:
   group: herdharbor-production-offsite-backup
   cancel-in-progress: false
 jobs:
+  synthetic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate backup program with synthetic data only
+        run: |
+          python3 -m py_compile scripts/ops/offsite-cloud-backup.py
+          python3 -m unittest discover -s scripts/ops -p 'test_offsite_cloud_backup.py' -v
   backup:
-    if: github.ref == 'refs/heads/main' && github.repository == 'EBRLLC/HERDHARBOR-APP'
+    needs: synthetic
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'EBRLLC/HERDHARBOR-APP'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     environment: production-backup
