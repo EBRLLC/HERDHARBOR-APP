@@ -1,0 +1,57 @@
+name: HerdHarbor isolated offsite restore drill
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/production-offsite-restore.yml'
+      - 'scripts/ops/offsite-cloud-restore.py'
+      - 'scripts/ops/test_offsite_cloud_restore.py'
+  workflow_dispatch:
+    inputs:
+      backup_object:
+        description: Encrypted backup filename in R2
+        required: true
+        default: '20261212T170710Z-49001596483-1.tar.gz.gpg'
+      backup_sha256:
+        description: Ciphertext SHA256 from successful backup log
+        required: true
+        default: 'fda286cfea12618cc609eeb71c424e85e567b433b209082539517a92db24fbcc'
+permissions:
+  contents: read
+concurrency:
+  group: herdharbor-production-offsite-backup
+  cancel-in-progress: false
+jobs:
+  synthetic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate restore archive handling
+        run: |
+          python3 -m py_compile scripts/ops/offsite-cloud-restore.py
+          python3 -m unittest discover -s scripts/ops -p 'test_offsite_cloud_restore.py' -v
+  restore:
+    needs: synthetic
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'EBRLLC/HERDHARBOR-APP'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: production-backup
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Download and restore encrypted archive into offline disposable container
+        env:
+          HH_RESTORE_OBJECT: ${{ inputs.backup_object }}
+          HH_RESTORE_SHA256: ${{ inputs.backup_sha256 }}
+          HH_BACKUP_PASSPHRASE: ${{ secrets.HH_BACKUP_PASSPHRASE }}
+          HH_BACKUP_DESTINATION: ${{ vars.HH_BACKUP_DESTINATION }}
+          HH_BACKUP_ENDPOINT: ${{ vars.HH_BACKUP_ENDPOINT }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.HH_BACKUP_AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.HH_BACKUP_AWS_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: ${{ vars.HH_BACKUP_AWS_REGION }}
+          AWS_EC2_METADATA_DISABLED: 'true'
+          AWS_PAGER: ''
+        run: python3 scripts/ops/offsite-cloud-restore.py
