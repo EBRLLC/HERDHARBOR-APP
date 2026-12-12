@@ -12,6 +12,10 @@ on:
         description: 'Connectivity diagnosis only (does NOT verify authentication)'
         type: boolean
         default: false
+      positive_only:
+        description: 'Positive signup/auth tests only; does not verify obsolete-client rejection'
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -57,7 +61,13 @@ jobs:
           HH_STAGE_SUPABASE_URL: ${{ vars.HH_STAGE_SUPABASE_URL || 'https://vaxsrkhiidoxctrtzkug.supabase.co' }}
           HH_STAGE_PUBLISHABLE_KEY: ${{ secrets.HH_STAGE_PUBLISHABLE_KEY || 'sb_publishable_0C2eZIeB6wQb2G_XYtDldA_zhrMdP0d' }}
           HH_STAGE_SERVICE_ROLE_KEY: ${{ secrets.HH_STAGE_SERVICE_ROLE_KEY }}
-        run: node scripts/hosted-staging-signup-auth.mjs
+          HH_POSITIVE_ONLY: ${{ inputs.positive_only }}
+        run: |
+          if [ "$HH_POSITIVE_ONLY" = "true" ]; then
+            node scripts/hosted-staging-signup-auth.mjs --positive-only
+          else
+            node scripts/hosted-staging-signup-auth.mjs
+          fi
       - name: Explicitly label connectivity-only result
         if: ${{ inputs.probe_only }}
         run: echo 'CONNECTIVITY ONLY. Hosted login, RLS, and registration NOT verified.'
