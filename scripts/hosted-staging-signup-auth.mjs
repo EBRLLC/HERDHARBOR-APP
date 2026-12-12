@@ -19,6 +19,18 @@ function target(value){
   check(url.origin===ORIGIN&&!url.username&&!url.password&&!url.search&&!url.hash&&(url.pathname==="/"||url.pathname===""),"Refusing non-staging target");
   return url.origin;
 }
+// GoTrue may deliberately redact the underlying PostgreSQL error. An
+// opaque HTTP error is NOT evidence that the S20 compatibility gate fired.
+function classifyObsoleteSignup(response){
+  if(response?.ok)return "accepted";
+  const status=response?.status;
+  if(![400,422,500].includes(status))return "unrelated";
+  const data=response.data;
+  if(!data||typeof data!=="object"||Array.isArray(data))return "inconclusive";
+  const marker=/(?:^|[^A-Za-z0-9_])HH_S20_CLIENT_UPDATE_REQUIRED(?:$|[^A-Za-z0-9_])/;
+  const fields=["code","error_code","message","msg","error_description","error"];
+  return fields.some(key=>typeof data[key]==="string"&&marker.test(data[key]))?"verified":"inconclusive";
+}
 if(process.argv.includes("--self-test")){
   const fake=(ref,role)=>"eyJhbGciOiJIUzI1NiJ9."+Buffer.from(JSON.stringify({ref,role})).toString("base64url")+".synthetic";
   check(serviceKey(fake(PROJECT,"service_role")).endsWith(".synthetic"),"Synthetic key validation failed");
@@ -28,12 +40,24 @@ if(process.argv.includes("--self-test")){
   for(const bad of ["https://okynebbksifqppwicghj.supabase.co","http://"+PROJECT+".supabase.co",ORIGIN+"/other"]){
     let rejected=false;try{target(bad);}catch{rejected=true;}check(rejected,"Unsafe target accepted");
   }
-  console.log("Staging-only admin credential and origin safety tests passed.");
+  for(const status of [400,422,500]){
+    for(const data of [null,{}, {message:"Database error saving new user"},{error_code:"unexpected_failure"},{message:"temporarily unavailable"},{message:"HH_S20_CLIENT_UPDATE_REQUIRED_OTHER"}]){
+      check(classifyObsoleteSignup({ok:false,status,data})==="inconclusive","Generic or misleading HTTP error falsely proved rejection");
+    }
+    check(classifyObsoleteSignup({ok:false,status,data:{message:"HH_S20_CLIENT_UPDATE_REQUIRED"}})==="verified","Exact S20 rejection not recognized");
+  }
+  for(const status of [401,403,429,502,503,526]){
+    check(classifyObsoleteSignup({ok:false,status,data:{message:"HH_S20_CLIENT_UPDATE_REQUIRED"}})==="unrelated","Unrelated status falsely proved rejection");
+  }
+  check(classifyObsoleteSignup({ok:true,status:200,data:{message:"HH_S20_CLIENT_UPDATE_REQUIRED"}})==="accepted","Successful obsolete signup falsely proved rejection");
+  console.log("Staging-only origin/key and exact obsolete-signup rejection evidence tests passed.");
 }else{
   let stage="configuration";
   const created=[];
   const sessions=[];
   let failure=false;
+  const positiveOnly=process.argv.includes("--positive-only");
+  let rejectionEvidence="not-tested";
   let request;
   try{
     const origin=target(process.env.HH_STAGE_SUPABASE_URL);
@@ -63,11 +87,10 @@ if(process.argv.includes("--self-test")){
         created.push({id:user.id,email});
         return {id:user.id,email,password,hash:r.data?.hashed_token??r.data?.properties?.hashed_token};
       }
-      if(!compatible){check([400,422,500].includes(r.status),"Unexpected obsolete-client rejection status");return null;}
+      if(!compatible)return {rejection:classifyObsoleteSignup(r),status:r.status};
       throw new Error("Generate signup link HTTP "+r.status);
     }
-    stage="reject incompatible signup";
-    check(await generate("old",false)===null,"Obsolete signup unexpectedly accepted");
+
     async function login(fixture){
       const data=ok(await request("/auth/v1/token?grant_type=password",{method:"POST",body:{email:fixture.email,password:fixture.password}}));
       check(data?.user?.id===fixture.id&&data.access_token&&data.refresh_token,"Unexpected password login identity");
@@ -85,6 +108,16 @@ if(process.argv.includes("--self-test")){
       sessions.push(verified.access_token);
       stage="password login "+label;
       accounts.push(await login(fixture));
+      // Run the negative probe between successful compatible signups, so a
+      // general outage cannot be mistaken for an isolated compatibility result.
+      if(label==="a"&&!positiveOnly){
+        stage="reject incompatible signup";
+        const obsolete=await generate("old",false);
+        check(obsolete.rejection!==undefined,"Obsolete signup unexpectedly accepted");
+        rejectionEvidence=obsolete.rejection;
+        check(rejectionEvidence!=="unrelated","Unexpected obsolete signup HTTP "+obsolete.status);
+        console.log("S20 obsolete signup HTTP "+obsolete.status+"; exact rejection evidence: "+rejectionEvidence);
+      }
     }
     const [A,B]=accounts;
     const read=async(owner,table,filter)=>ok(await request("/rest/v1/"+table+"?"+filter,{token:owner.token}));
@@ -124,10 +157,16 @@ if(process.argv.includes("--self-test")){
     ok(await request("/auth/v1/logout",{method:"POST",token:refreshed.access_token}));
     await login(A.fixture);
     console.log("Hosted signup link generation, token verification, password login, normalized provisioning, RLS, CAS, refresh and logout PASSED.");
+    stage="obsolete signup evidence";
+    if(!positiveOnly){
+      check(rejectionEvidence==="verified","S20 rejection cause inconclusive: verify HH_S20_CLIENT_UPDATE_REQUIRED in staging Auth/Postgres logs");
+    } else {
+      console.log("POSITIVE ONLY: obsolete-client rejection was not tested; exact database/log verification is a separate gate.");
+    }
   }catch(e){
     failure=true;
     const message=e instanceof Error?e.message:"Unknown failure";
-    const safe=/^(Missing staging service_role JWT: configure HH_STAGE_SERVICE_ROLE_KEY|Refusing a non-staging or non-service-role JWT|Invalid staging service_role JWT|HTTP [0-9]{3}|Generate signup link HTTP [0-9]{3})$/.test(message);
+    const safe=/^(Missing staging service_role JWT: configure HH_STAGE_SERVICE_ROLE_KEY|Refusing a non-staging or non-service-role JWT|Invalid staging service_role JWT|HTTP [0-9]{3}|Generate signup link HTTP [0-9]{3}|Unexpected obsolete signup HTTP [0-9]{3}|Obsolete signup unexpectedly accepted|S20 rejection cause inconclusive: verify HH_S20_CLIENT_UPDATE_REQUIRED in staging Auth\/Postgres logs)$/.test(message);
     console.error("HOSTED STAGING AUTH FAILED at "+stage+(safe?": "+message:" (details withheld)"));
   }finally{
     if(request){
@@ -145,5 +184,5 @@ if(process.argv.includes("--self-test")){
     }
   }
   if(failure)process.exitCode=1;
-  else console.log("HOSTED STAGING SIGNUP/AUTH PASSED. Actual SMTP delivery and production signup remain unverified.");
+  else console.log((positiveOnly?"HOSTED STAGING POSITIVE SIGNUP/AUTH PASSED. Obsolete-client rejection not tested.":"HOSTED STAGING SIGNUP/AUTH AND EXACT OBSOLETE-CLIENT REJECTION PASSED.")+" Actual SMTP delivery and production signup remain unverified.");
 }
