@@ -105,3 +105,63 @@ try{
  assert.match(result,/data-status="pass"/,"Signup browser regression failed: "+result.slice(0,1200));
  console.log("Actual Chromium signup/onboarding DOM test: PASS ("+binary+")");console.log(result.replace(/<[^>]+>/g,""));
 }finally{rmSync(temp,{recursive:true,force:true});}
+
+/* Actual profile gate with inherited app CSS, at phone and desktop widths. */
+const layoutTemp=mkdtempSync(join(tmpdir(),"hh-registration-layout-"));
+try{
+  const fixture=join(layoutTemp,"layout.html");
+  const gateModule=read("registration-safety-v1.8.1.js");
+  const css=read("herdharbor-index-shell.css");
+  function verifyLayout(){
+    const result=document.getElementById("layout-result");
+    try{
+      const check=(v,m)=>{if(!v)throw Error(m)};
+      const gate=document.getElementById("hh-registration-gate"),card=gate.querySelector(".hh-registration-card");
+      const heading=gate.querySelector("h2"),label=gate.querySelector("label:not(.hh-registration-check)");
+      const input=gate.querySelector("[data-hh-reg-first]"),date=gate.querySelector("[data-hh-reg-dob]"),select=gate.querySelector("[data-hh-reg-country]"),button=gate.querySelector("button");
+      const cs=n=>getComputedStyle(n),rect=n=>n.getBoundingClientRect();
+      const dark=document.documentElement.dataset.theme==="dark";
+      const lum=c=>{const a=c.match(/\d+/g).slice(0,3).map(Number).map(x=>{x/=255;return x<=.04045?x/12.92:((x+.055)/1.055)**2.4});return .2126*a[0]+.7152*a[1]+.0722*a[2]};
+      const contrast=(a,b)=>{const x=lum(a),y=lum(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05)};
+      check(gate.dataset.visible==="true","gate not visible");
+      check(cs(card).backgroundColor===(dark?"rgb(16, 42, 65)":"rgb(255, 255, 255)"),"wrong card theme");
+      for(const n of [heading,label])check(contrast(cs(n).color,cs(card).backgroundColor)>=4.5,"label contrast");
+      for(const n of [input,date,select,button]){
+        check(contrast(cs(n).color,cs(n).backgroundColor)>=4.5,"control contrast");
+        check(rect(n).width>0&&rect(n).left>=rect(card).left-1&&rect(n).right<=rect(card).right+1,"control overflow");
+        check(rect(n).height>=44,"small touch target");
+      }
+      check(rect(card).right<=innerWidth+1&&rect(card).left>=-1,"card exceeds viewport");
+      check(card.scrollWidth<=card.clientWidth+1,"card horizontal overflow");
+      check(rect(card).height<=innerHeight+1,"card exceeds height");
+      check(parseFloat(cs(input).fontSize)>=16,"input auto-zoom risk");
+      const guardian=gate.querySelector("[data-hh-reg-guardian-wrap]"),usage=gate.querySelector("[data-hh-reg-usage]");
+      check(cs(guardian).display==="none","hidden guardian visible");
+      usage.value="guardian_for_minor";usage.dispatchEvent(new Event("change"));
+      check(cs(guardian).display==="flex"&&guardian.querySelector("input").required,"guardian attestation lost");
+      check(cs(gate.querySelector(".hh-registration-honeypot")).display==="none","honeypot visible");
+      check(cs(gate.querySelector(".hh-registration-grid")).gridTemplateColumns.split(" ").length===(innerWidth<=620?1:2),"wrong grid");
+      card.scrollTop=card.scrollHeight;
+      check(rect(button).bottom<=rect(card).bottom+1,"submit unreachable");
+      result.dataset.status="pass";
+    }catch(e){result.dataset.status="fail";result.textContent=e.message;}
+  }
+  function frameHtml(theme){
+    return '<!doctype html><html data-theme="'+theme+'"><meta charset="utf-8"><style>'+css+'</style><body><output id="layout-result" data-status="pending"></output><script>window.HerdHarborCloud={getSession:()=>({user:{id:"synthetic"}}),invokeFunction:async()=>({required:true,complete:false})};document.addEventListener("herdharbor:registration-profile",'+verifyLayout.toString()+',{once:true});<\/script><script>'+gateModule+'<\/script></body></html>';
+  }
+  const frames=[[320,568,"light"],[390,700,"dark"],[768,800,"light"],[768,800,"dark"]].map(([width,height,theme])=>({width,height,theme,html:frameHtml(theme)}));
+  function host(configs){
+    const results=configs.map(c=>{const frame=document.createElement("iframe");frame.style.cssText="display:block;border:0;width:"+c.width+"px;height:"+c.height+"px";frame.srcdoc=c.html;document.body.appendChild(frame);return {frame,width:c.width,theme:c.theme};});
+    const timer=setInterval(()=>{
+      const status=results.map(({frame,width,theme})=>{const r=frame.contentDocument?.getElementById("layout-result");return {width,theme,status:r?.dataset.status,message:r?.textContent};});
+      if(status.some(r=>!r.status||r.status==="pending"))return;
+      clearInterval(timer);const out=document.getElementById("registration-result");out.dataset.status=status.every(r=>r.status==="pass")?"pass":"fail";out.textContent=JSON.stringify(status);
+    },50);
+  }
+  const hostScript="("+host.toString()+")("+JSON.stringify(frames)+");";
+  writeFileSync(fixture,'<!doctype html><meta charset="utf-8"><output id="registration-result" data-status="pending"></output><script>'+hostScript.replaceAll("</script","<\\/script")+'</script>');
+  const {html:dom}=dumpChromiumFixture(fixture,{virtualTimeMs:5000,maxBytes:8*1024*1024});
+  const result=dom.match(/<output[^>]*id="registration-result"[^>]*>[\s\S]*?<\/output>/)?.[0]||"";
+  assert.match(result,/data-status="pass"/,"Registration layout regression failed: "+result.slice(0,2000));
+  console.log("Real Chromium registration gate light/dark at 320/390/768px: PASS");
+}finally{rmSync(layoutTemp,{recursive:true,force:true});}
