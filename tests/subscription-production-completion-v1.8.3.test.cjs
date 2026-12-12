@@ -159,3 +159,15 @@ test("membership acceptance uses staging service credentials only on manually di
   assert.match(job,/github.ref == 'refs\/heads\/main'/);
   assert.doesNotMatch(job,/pull_request|head\.ref/);
 });
+
+test("additive SQL hotfix allows unconfigured legacy Junior selection without touching protected access",()=>{
+ const sql=read("supabase/v2.0.5-membership-compatibility-hotfix.sql");
+ assert.match(sql,/a\.subscription_status in \('not_configured','free_adult','free_junior'\)/);
+ assert.match(sql,/a\.account_role='user'/);
+ assert.match(sql,/a\.membership_source='default'/);
+ assert.match(sql,/a\.account_status='active'/);
+ assert.match(sql,/provider_subscription_id is not null/);
+ assert.match(sql,/if found then[\s\S]*existing_choice\.requested_plan/);
+ assert.doesNotMatch(sql,/to_regclass\('auth\.users'\)/);
+ assert.match(sql,/n\.nspname='auth' and c\.relname='users'/);
+});
