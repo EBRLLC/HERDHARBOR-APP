@@ -5,6 +5,7 @@ on:
       - '.github/workflows/production-offsite-backup.yml'
       - 'scripts/ops/offsite-cloud-backup.py'
       - 'scripts/ops/test_offsite_cloud_backup.py'
+      - 'scripts/ops/install-backup-tools.sh'
   workflow_dispatch:
   schedule:
     - cron: '30 7 * * *'
@@ -16,11 +17,13 @@ concurrency:
 jobs:
   synthetic:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Verify the same PostgreSQL 17 installation used by production
+        run: bash scripts/ops/install-backup-tools.sh
       - name: Validate backup program with synthetic data only
         run: |
           python3 -m py_compile scripts/ops/offsite-cloud-backup.py
@@ -36,11 +39,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install PostgreSQL 17 client and encryption tools
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends postgresql-client-17 python3-psycopg2 gnupg
-          /usr/lib/postgresql/17/bin/pg_dump --version
-          aws --version
+        run: bash scripts/ops/install-backup-tools.sh
       - name: Capture, encrypt, upload and read back
         env:
           HH_BACKUP_DB_URL: ${{ secrets.HH_BACKUP_DB_URL }}
