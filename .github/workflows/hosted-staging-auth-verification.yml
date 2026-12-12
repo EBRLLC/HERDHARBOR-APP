@@ -1,0 +1,55 @@
+name: HerdHarbor hosted staging authentication verification
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/hosted-staging-auth-verification.yml'
+      - 'scripts/hosted-staging-auth-preflight.mjs'
+      - 'scripts/v2.0.2-staging-auth-http-acceptance.mjs'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: herdharbor-staging-auth-verification
+  cancel-in-progress: false
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate scripts without secrets
+        run: |
+          node --check scripts/hosted-staging-auth-preflight.mjs
+          node --check scripts/v2.0.2-staging-auth-http-acceptance.mjs
+          node scripts/hosted-staging-auth-preflight.mjs --self-test
+  hosted-auth:
+    needs: validate
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'EBRLLC/HERDHARBOR-APP'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Diagnose staging Auth and REST availability
+        env:
+          HH_STAGE_SUPABASE_URL: ${{ vars.HH_STAGE_SUPABASE_URL }}
+          HH_STAGE_PUBLISHABLE_KEY: ${{ secrets.HH_STAGE_PUBLISHABLE_KEY }}
+        run: node scripts/hosted-staging-auth-preflight.mjs
+      - name: Verify real Auth sessions and normalized data isolation in staging
+        env:
+          HH_STAGE_SUPABASE_URL: ${{ vars.HH_STAGE_SUPABASE_URL }}
+          HH_STAGE_PUBLISHABLE_KEY: ${{ secrets.HH_STAGE_PUBLISHABLE_KEY }}
+          HH_STAGE_USER_A_EMAIL: ${{ secrets.HH_STAGE_USER_A_EMAIL }}
+          HH_STAGE_USER_A_PASSWORD: ${{ secrets.HH_STAGE_USER_A_PASSWORD }}
+          HH_STAGE_USER_B_EMAIL: ${{ secrets.HH_STAGE_USER_B_EMAIL }}
+          HH_STAGE_USER_B_PASSWORD: ${{ secrets.HH_STAGE_USER_B_PASSWORD }}
+          HH_STAGE_USER_C_EMAIL: ${{ secrets.HH_STAGE_USER_C_EMAIL }}
+          HH_STAGE_USER_C_PASSWORD: ${{ secrets.HH_STAGE_USER_C_PASSWORD }}
+        run: node scripts/v2.0.2-staging-auth-http-acceptance.mjs
