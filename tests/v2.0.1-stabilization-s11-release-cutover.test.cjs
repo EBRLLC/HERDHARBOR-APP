@@ -14,26 +14,26 @@ const pwa=read("pwa.js");
 const gradle=read("android/app/build.gradle");
 const optional=read("herdharbor-optional-tools.js");
 
-test("staged candidate release versions are 2.0.4 with a new native code",()=>{
- assert.equal(pkg.version,"2.0.4");
- assert.equal(lock.version,"2.0.4");
- assert.equal(lock.packages[""].version,"2.0.4");
- assert.equal(manifest.version,"2.0.4");
- assert.equal(embedded.version,"2.0.4");
- assert.equal(twa.appVersion,"2.0.4");
- assert.equal(twa.appVersionCode,22);
- assert.match(gradle,/versionName "2\.0\.4"/);
- assert.match(gradle,/versionCode 22/);
- assert.match(build,/version: "2\.0\.4"/);
- assert.match(build,/buildId: "v2\.0\.4-release-1"/);
- assert.match(pwa,/HerdHarborBuild\?\.version \|\| "2\.0\.4"/);
- assert.match(worker,/const CACHE_NAME = "herdharbor-shell-v2\.0\.4-release-1"/);
+test("staged candidate release versions are 2.0.5 with a new native code",()=>{
+ assert.equal(pkg.version,"2.0.5");
+ assert.equal(lock.version,"2.0.5");
+ assert.equal(lock.packages[""].version,"2.0.5");
+ assert.equal(manifest.version,"2.0.5");
+ assert.equal(embedded.version,"2.0.5");
+ assert.equal(twa.appVersion,"2.0.5");
+ assert.equal(twa.appVersionCode,23);
+ assert.match(gradle,/versionName "2\.0\.5"/);
+ assert.match(gradle,/versionCode 23/);
+ assert.match(build,/version: "2\.0\.5"/);
+ assert.match(build,/buildId: "v2\.0\.5-release-1"/);
+ assert.match(pwa,/HerdHarborBuild\?\.version \|\| "2\.0\.5"/);
+ assert.match(worker,/const CACHE_NAME = "herdharbor-shell-v2\.0\.5-release-1"/);
 });
 test("2.0.1 HTML queries match the service-worker preload identities",()=>{
  const shell=worker.slice(worker.indexOf("const REQUIRED_SHELL"),worker.indexOf("const RUNTIME_CACHE_PATHS"));
  const important=[
-  "manifest.json?v=2.0.4",
-  "herdharbor-build.js?v=2.0.4",
+  "manifest.json?v=2.0.5",
+  "herdharbor-build.js?v=2.0.5",
   "herdharbor-optional-tools.js?v=4",
   "herdharbor-cloud.js?v=48",
   "pwa.js?v=38",

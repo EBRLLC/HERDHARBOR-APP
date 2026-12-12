@@ -20,6 +20,7 @@
   let checkoutReadyTimer = null;
   let lastMembershipSignature = "";
   let verifiedSnapshotUserId = null;
+  let billingGeneration = 0;
   let checkoutState = "idle";
   let checkoutError = "";
 
@@ -79,14 +80,19 @@
     if (!cloud?.invokeFunction) throw new Error("HerdHarbor secure billing is still starting. Try again in a moment.");
     if (!appReadyForBilling()) throw new Error("HerdHarbor secure billing will be available after sign-in finishes.");
 
+    const owner = sessionUserId(), generation = billingGeneration;
     let timeoutId = null;
     try {
-      return await Promise.race([
+      const result = await Promise.race([
         cloud.invokeFunction("subscription-billing", { action, ...payload }),
         new Promise((_, reject) => {
           timeoutId = window.setTimeout(() => reject(new Error("The billing service took too long to respond. Try again.")), CALL_TIMEOUT_MS);
         })
       ]);
+      if (!owner || owner !== sessionUserId() || generation !== billingGeneration || !appReadyForBilling()) {
+        throw new Error("The signed-in account changed. Billing response discarded.");
+      }
+      return result;
     } finally {
       if (timeoutId != null) window.clearTimeout(timeoutId);
     }
@@ -206,10 +212,10 @@
         : `Paid ${String(snapshot.plan || "").toLowerCase() === "founder" ? "Founder" : "Member"} access is active.`;
     } else if (experience.key === "paid_access_ending") {
       detail = ends
-        ? `Paid Member access remains active through ${ends}. After that, the adult account moves to Free Adult and existing records stay intact.`
-        : "Paid Member access is scheduled to end. After it ends, the adult account moves to Free Adult and existing records stay intact.";
+        ? `Paid Member access remains active through ${ends}. After that, the adult account moves to Free and existing records stay intact.`
+        : "Paid Member access is scheduled to end. After it ends, the adult account moves to Free and existing records stay intact.";
     } else if (experience.key === "free_adult") {
-      detail = "Free Adult includes up to 5 active animals. Existing herds above the allowance remain manageable but cannot increase until reduced or upgraded.";
+      detail = "Free includes up to 5 active animals. Existing herds above the allowance remain manageable but cannot increase until reduced or upgraded.";
     } else if (experience.key === "junior") {
       detail = "Junior remains a separate youth enrollment state with up to 5 active animals.";
     } else if (experience.key === "protected_access") {
@@ -217,7 +223,7 @@
         || String(window.HerdHarborSubscriptionLaunch?.getAccount?.()?.membershipTier || "").toLowerCase() === "founder";
       detail = founderEligible && !snapshot.providerSubscriptionId
         ? "Founder pricing is $7.99/month. Set up secure billing to connect your discounted Founder subscription."
-        : "Protected account access takes precedence over trial and Free Adult policy.";
+        : "Protected account access takes precedence over trial and Free policy.";
     } else if (experience.key === "status_unavailable") {
       detail = "Subscription status could not be refreshed. HerdHarbor startup and existing local records remain available; retry when connectivity returns.";
     }
@@ -252,11 +258,11 @@
     card.innerHTML = `
       <div>
         <span class="hh-subscription-kicker">${isCurrent ? "Current access" : "Free plan"}</span>
-        <h3>Free Adult</h3>
+        <h3>Free</h3>
         <p class="hh-subscription-price">Free</p>
         <p>Up to 5 active animals with the same app features available to the Junior plan, without youth enrollment.</p>
       </div>
-      ${isCurrent ? '<span class="hh-subscription-current">Current</span>' : '<span class="hh-subscription-note">Automatically available after your trial or paid membership ends.</span>'}`;
+      ${isCurrent ? '<span class="hh-subscription-current">Current</span>' : '<span class="hh-subscription-note">Available without a subscription.</span>'}`;
     return card;
   }
 
@@ -304,15 +310,15 @@
     const trialDate = formatDate(experience.endsAt || snapshot.trialEndsAt || snapshot.initialTrialEndsAt);
     if (heroStatus) {
       if (experience.key === "free_adult") {
-        heroStatus.textContent = "Free Adult keeps existing HerdHarbor records intact and includes up to 5 active animals. Upgrade to Member whenever you need unlimited active animals.";
+        heroStatus.textContent = "Free keeps existing HerdHarbor records intact and includes up to 5 active animals. Upgrade to Member whenever you need unlimited active animals.";
       } else if (experience.key === "trial_active") {
         heroStatus.textContent = trialDate
           ? `Free Member Trial — access ends ${trialDate}. No credit card is required to begin or use the trial.`
           : "Free Member Trial — no credit card is required to begin or use the trial.";
       } else if (experience.key === "paid_access_ending") {
         heroStatus.textContent = trialDate
-          ? `Paid Member access is scheduled to end ${trialDate}; Free Adult follows automatically without deleting records.`
-          : "Paid Member access is scheduled to end; Free Adult follows automatically without deleting records.";
+          ? `Paid Member access is scheduled to end ${trialDate}; Free follows automatically without deleting records.`
+          : "Paid Member access is scheduled to end; Free follows automatically without deleting records.";
       } else if (experience.key === "paid_member") {
         heroStatus.textContent = status === "past_due"
           ? "Member access remains available while Stripe retries a payment. Manage billing to resolve the payment method."
@@ -458,6 +464,15 @@
       }, 250);
     }
 
+    document.addEventListener("herdharbor:auth-boundary", () => {
+      billingGeneration += 1;
+      verifiedSnapshotUserId = null;
+      lastMembershipSignature = "";
+      checkoutState = "idle";
+      checkoutError = "";
+      stopCheckoutReadyTimer();
+      window.HerdHarborMembership?.applySubscriptionState?.({ status: "not_configured", tier: "", active: false });
+    });
     document.addEventListener("herdharbor:auth-session", (event) => {
       if (event.detail?.signedIn === true) {
         const currentUserId = sessionUserId();
@@ -465,6 +480,7 @@
         configure();
         refreshCheckoutWhenReady();
       } else if (event.detail?.signedIn === false) {
+        billingGeneration += 1;
         verifiedSnapshotUserId = null;
         stopCheckoutReadyTimer();
       }

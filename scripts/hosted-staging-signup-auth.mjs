@@ -57,6 +57,8 @@ if(process.argv.includes("--self-test")){
   const sessions=[];
   let failure=false;
   const positiveOnly=process.argv.includes("--positive-only");
+  const membershipPlans=process.argv.includes("--membership-plans");
+  const expectedPlan=label=>({a:"free",b:"junior",c:"member"})[label];
   let rejectionEvidence="not-tested";
   let request;
   try{
@@ -75,17 +77,22 @@ if(process.argv.includes("--self-test")){
     function ok(r){check(r.ok,"HTTP "+r.status);return r.data;}
     stage="S20 readiness RPC";
     check(ok(await request("/rest/v1/rpc/herdharbor_normalized_signup_ready",{method:"POST",body:{}}))===true,"Hosted S20 readiness is not true");
+    if(membershipPlans){
+      stage="2.0.5 plan readiness RPC";
+      check(ok(await request("/rest/v1/rpc/herdharbor_signup_plan_ready",{method:"POST",body:{}}))===true,"Hosted 2.0.5 readiness is not true");
+    }
     const tag=crypto.randomUUID();
     async function generate(label,compatible){
       const email="hh-stage-"+tag+"-"+label+"@example.com";
       const password=crypto.randomBytes(32).toString("base64url")+"!aA1";
       const metadata=compatible?{hh_normalized_signup_client:"record-cas-v1",hh_ephemeral_test:tag}:{hh_ephemeral_test:tag};
+      if(compatible&&membershipPlans)metadata.hh_signup_plan=expectedPlan(label);
       const r=await request("/auth/v1/admin/generate_link",{method:"POST",privileged:true,body:{type:"signup",email,password,data:metadata}});
       if(r.ok){
         const user=r.data?.user??r.data;
         check(uuid.test(user?.id??"")&&user.email===email,"Unexpected generated account identity");
         created.push({id:user.id,email});
-        return {id:user.id,email,password,hash:r.data?.hashed_token??r.data?.properties?.hashed_token};
+        return {id:user.id,email,password,plan:membershipPlans?expectedPlan(label):null,hash:r.data?.hashed_token??r.data?.properties?.hashed_token};
       }
       if(!compatible)return {rejection:classifyObsoleteSignup(r),status:r.status};
       throw new Error("Generate signup link HTTP "+r.status);
@@ -98,7 +105,7 @@ if(process.argv.includes("--self-test")){
       return {id:fixture.id,token:data.access_token,refresh:data.refresh_token,fixture};
     }
     const accounts=[];
-    for(const label of ["a","b"]){
+    for(const label of (membershipPlans?["a","b","c"]:["a","b"])){
       stage="generate signup link "+label;
       const fixture=await generate(label,true);
       check(fixture.hash,"Missing generated confirmation token");
@@ -119,11 +126,11 @@ if(process.argv.includes("--self-test")){
         console.log("S20 obsolete signup HTTP "+obsolete.status+"; exact rejection evidence: "+rejectionEvidence);
       }
     }
-    const [A,B]=accounts;
+    const [A,B,C]=accounts;
     const read=async(owner,table,filter)=>ok(await request("/rest/v1/"+table+"?"+filter,{token:owner.token}));
     const query=id=>"select=*&user_id=eq."+id;
     stage="normalized provisioning and cross-account RLS";
-    for(const [owner,other] of [[A,B],[B,A]]){
+    for(const [owner,other] of (membershipPlans?[[A,B],[B,A],[C,A]]:[[A,B],[B,A]])){
       const m=await read(owner,"herdharbor_sync_manifest",query(owner.id));
       check(m.length===1&&m[0].cutover_stage==="normalized"&&m[0].metadata?.s20_signup_normalized_only===true,"New account did not start normalized");
       const records=await read(owner,"herdharbor_sync_records",query(owner.id));
@@ -133,7 +140,45 @@ if(process.argv.includes("--self-test")){
       check((await read(owner,"herdharbor_sync_records",query(other.id))).length===0,"Cross-account record visibility");
       const membership=await read(owner,"account_access",query(owner.id));
       check(membership.length===1&&membership[0].account_role==="user","Account access provisioning failed");
+      if(membershipPlans)check(membership[0].membership_tier===(owner.fixture.plan==="junior"?"junior":"free")&&membership[0].membership_source==="default","Plan trigger granted wrong initial access");
+      check((await read(owner,"account_access",query(other.id))).length===0,"Cross-account access profile visibility");
     }
+
+    if(membershipPlans){
+      const fn=(owner,name,body)=>request("/functions/v1/"+name,{method:"POST",body,token:owner?.token});
+      const choice=(owner,body)=>fn(owner,"registration-referral",body);
+      const snapshot=owner=>fn(owner,"subscription-billing",{action:"snapshot"});
+      stage="anonymous registration and billing authorization";
+      check((await choice(null,{action:"complete",requestedPlan:"member"})).status===401,"Anonymous plan completion was accepted");
+      check((await snapshot(null)).status===401,"Anonymous billing snapshot was accepted");
+      stage="Free, Junior and Member registration choices";
+      const a=ok(await choice(A,{action:"status"}));
+      check(!a.complete&&/^HH-[A-Z0-9]{8}$/.test(a.referralCode),"Free referral code not provisioned");
+      const own=await choice(A,{action:"complete",requestedPlan:"free",referralCode:a.referralCode});
+      check(!own.ok&&own.status===400,"Self-referral was accepted");
+      const invalid=await choice(A,{action:"complete",requestedPlan:"business"});
+      check(!invalid.ok&&invalid.status===409,"Unavailable Business plan accepted");
+      const publicCheck=ok(await choice(null,{action:"validate",referralCode:a.referralCode}));
+      check(publicCheck.valid===true&&Object.keys(publicCheck).every(k=>k==="valid"||k==="blank"),"Public referral exposed private data");
+      for(const owner of accounts){
+        const plan=owner.fixture.plan;
+        const complete=ok(await choice(owner,{action:"complete",requestedPlan:plan,referralCode:owner===B?a.referralCode:null,userId:owner===A?B.id:A.id}));
+        check(complete.complete===true&&complete.requestedPlan===plan,"Plan completion failed");
+        const status=ok(await choice(owner,{action:"status"}));
+        check(status.complete===true&&status.requestedPlan===plan,"Persisted plan mismatch");
+        check(owner!==B||status.referredBy===a.referralCode,"Referral not attached to the intended user");
+        const retry=ok(await choice(owner,{action:"complete",requestedPlan:plan==="junior"?"free":"junior"}));
+        check(retry.requestedPlan===plan,"Repeated registration overwrote immutable choice");
+      }
+      stage="Authenticated billing snapshots";
+      const free=ok(await snapshot(A)),junior=ok(await snapshot(B)),member=ok(await snapshot(C));
+      check(free.plan==="free"&&free.status==="free_adult"&&free.maxActiveAnimals===5&&free.initialTrial===false&&free.priceCents===0,"Incorrect Free entitlement");
+      check(junior.plan==="junior"&&junior.status==="free_junior"&&junior.maxActiveAnimals===5&&junior.priceCents===0,"Incorrect Junior entitlement");
+      check(member.plan==="member"&&member.status==="trialing"&&member.initialTrial===true&&member.maxActiveAnimals===null&&!member.providerSubscriptionId,"Member trial missing or incorrectly charged");
+      check(free.referral.pendingReferrals===1&&free.referral.qualifiedReferrals===0&&free.referral.freeMonthsEarned===0,"Referral incorrectly granted credit before renewal");
+      console.log("Hosted Free, Junior, Member trial, authenticated billing, immutable registration and pending referral verification PASSED (no Stripe charges).");
+    }
+
     stage="normalized record compare-and-swap";
     const recordId="signup-"+tag;
     const payload={kind:"integration-marker",value:{synthetic:true,recordId}};

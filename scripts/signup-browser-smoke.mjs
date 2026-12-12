@@ -31,7 +31,7 @@ window.fetch=(url,options)=>{
   ? {ok:false,status:400,json:async()=>signInError}
   : {ok:true,status:200,json:async()=>({access_token:"current",refresh_token:"current"})});
 };
-const client={rpc:async name=>{if(wait)await wait;return {data:ready,error:null};},auth:{
+const client={rpc:async name=>{if(name!=="herdharbor_signup_plan_ready")throw Error("Wrong plan readiness RPC");if(wait)await wait;return {data:ready,error:null};},auth:{
  signUp:async args=>{signupCount++;signupArgs=args;if(throwSignup)throw Error("network");return {data:{session:null},error:null};},
  setSession:async tokens=>{if(tokens.access_token!=="current")throw Error("Stale credentials reached persistent session");handoffs++;return {error:null};},
  resend:async args=>{if(args.type!=="signup")throw Error("wrong type");resendCount++;return {error:null};},
@@ -59,7 +59,7 @@ const tick=()=>new Promise(r=>setTimeout(r,0));
   check(get("hh-signup-tab").disabled,"submission lock");release();await tick();wait=null;
   check(signupCount===2,"duplicate submission prevention");
   check(signupArgs.options.data.hh_normalized_signup_client==="record-cas-v1","normalized compatibility");
-  check(!Object.hasOwn(signupArgs.options.data,"hh_signup_plan"),"deferred membership plan is not sent to Auth");
+  check(signupArgs.options.data.hh_signup_plan==="free","signup without a selected plan defaults to Free");
   check(get("hh-signin-email").value==="breeder@example.invalid"&&get("hh-signup-form").hidden,"confirmation returns to prefilled signin");
   check(get("hh-signup-password").value===""&&get("hh-signup-confirm").value==="","password cleanup");
   check(!/Account created/.test(get("hh-auth-message").textContent),"confirmation message avoids falsely confirming creation");
@@ -83,7 +83,7 @@ const tick=()=>new Promise(r=>setTimeout(r,0));
   junior.type="radio";junior.name="smoke-plan";junior.value="junior";junior.checked=true;
   junior.setAttribute("data-hh-signup-plan","");get("hh-signup-form").append(junior);
   pass();submit("hh-signup-form");await tick();
-  check(signupCount===3&&!Object.hasOwn(signupArgs.options.data,"hh_signup_plan"),"legacy choice is not sent as new Auth metadata");
+  check(signupCount===3&&signupArgs.options.data.hh_signup_plan==="junior","explicit Junior is sent to Auth");
   const f=get("onboarding-form"),submitSetup=()=>handleOnboarding({preventDefault(){},currentTarget:f});
   session={user:{id:"synthetic",email:"breeder@example.invalid"}};unlockApp();
   check(f.elements.email.value==="breeder@example.invalid","verified email prefill on unlock");
@@ -92,7 +92,7 @@ const tick=()=>new Promise(r=>setTimeout(r,0));
   check(submitSetup()===false&&state.profile===null&&shown===0,"failed local profile storage remains onboarding");
   saveOK=true;check(submitSetup()===true&&state.profile.operationName==="Test Farm"&&shown===1,"successful profile commit");
   check(submitSetup()===false&&writes===2,"double setup cannot overwrite profile");
-  result.dataset.status="pass";result.textContent="Signup validation, legacy plan compatibility, fail-closed provisioning, duplicate request lock, network recovery, timeout retry, stale-session rejection, confirmation resend, email prefill, and durable onboarding passed.";
+  result.dataset.status="pass";result.textContent="Signup validation, Free default, explicit Junior, fail-closed provisioning, duplicate request lock, network recovery, timeout retry, stale-session rejection, confirmation resend, email prefill, and durable onboarding passed.";
  }catch(e){result.dataset.status="fail";result.textContent=e.stack||String(e);}
 })();
 `;

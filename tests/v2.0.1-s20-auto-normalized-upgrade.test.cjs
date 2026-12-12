@@ -261,12 +261,12 @@ test("S20 release assets wire the coordinator before cloud bridge and keep its P
   const cloud=fs.readFileSync(path.join(root,"herdharbor-cloud.js"),"utf8");
   const pwa=fs.readFileSync(path.join(root,"pwa.js"),"utf8");
   assert.ok(html.indexOf("cloud-normalized-upgrade-v2.0.1.js?v=2") < html.indexOf("herdharbor-cloud.js?v=48"));
-  assert.match(sw,/herdharbor-shell-v2\.0\.4-release-1/);
+  assert.match(sw,/herdharbor-shell-v2\.0\.5-release-1/);
   assert.match(sw,/cloud-normalized-upgrade-v2\.0\.1\.js\?v=2/);
   assert.match(cloud,/normalizedUpgradeS20 = window\.HerdHarborNormalizedUpgradeS20\.create/);
   assert.match(cloud,/rolloutHydrationPromise\.then\(\(decision\) => \{/);
   assert.match(pwa,/hasUnfinishedLocalWork,/);
-  const signupGuard = cloud.indexOf('"herdharbor_normalized_signup_ready"');
+  const signupGuard = cloud.indexOf('"herdharbor_signup_plan_ready"');
   const signupCall = cloud.indexOf('client.auth.signUp({');
   assert.ok(signupGuard > 0 && signupGuard < signupCall, "S20 preflight must run before Auth signup");
   assert.match(cloud,/if \(!normalizedSignupReady\) \{/);
@@ -293,7 +293,7 @@ test("S20 signup preflight fails closed on missing or failing RPC and permits ve
   const notices = [];
   const client = {
     rpc: async name => {
-      assert.equal(name,"herdharbor_normalized_signup_ready");
+      assert.equal(name,"herdharbor_signup_plan_ready");
       return { data:ready, error:rpcError };
     },
     auth: { signUp: async (argumentsProvided) => {
@@ -322,10 +322,10 @@ test("S20 signup preflight fails closed on missing or failing RPC and permits ve
   assert.ok(notices.includes("error"));
   assert.equal(lastSignup?.options?.data?.hh_normalized_signup_client, "record-cas-v1",
     "new browser signups must identify record-writer compatibility");
-  assert.equal(Object.hasOwn(lastSignup.options.data, "hh_signup_plan"), false);
+  assert.equal(lastSignup.options.data.hh_signup_plan, "free");
   selectedPlan = "junior";
   fields["#hh-signup-password"].value = fields["#hh-signup-confirm"].value = "longpassword123";
   await handler(formEvent);
   assert.equal(signups, 2);
-  assert.equal(Object.hasOwn(lastSignup.options.data, "hh_signup_plan"), false);
+  assert.equal(lastSignup.options.data.hh_signup_plan, "junior");
 });

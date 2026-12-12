@@ -113,7 +113,7 @@
       ...input,
       version: VERSION,
       status: normalize(input.status || base.status),
-      plan: PLAN_ORDER.includes(normalize(input.plan)) ? normalize(input.plan) : null,
+      plan: normalize(input.plan) === "free" || PLAN_ORDER.includes(normalize(input.plan)) ? normalize(input.plan) : null,
       billingInterval: ["month", "year"].includes(normalize(input.billingInterval)) ? normalize(input.billingInterval) : "month",
       priceCents: input.priceCents == null ? null : Math.max(0, Math.round(finite(input.priceCents))),
       currency: normalize(input.currency || "usd") || "usd",
@@ -146,9 +146,15 @@
     };
   }
 
-  function readStoredState() {
+  function currentBillingOwner() {
+    return String(window.HerdHarborCloud?.getSession?.()?.user?.id || "");
+  }
+  let billingOwner = currentBillingOwner();
+  let billingGeneration = 0;
+  function readStoredState(owner = billingOwner) {
+    if (!owner) return {};
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
+      const raw = localStorage.getItem(STORAGE_KEY + ":" + owner);
       return raw ? JSON.parse(raw) : {};
     } catch {
       return {};
@@ -158,11 +164,12 @@
   let state = normalizeState(readStoredState());
 
   function persistState(next = state) {
+    if (!billingOwner || billingOwner !== currentBillingOwner()) return;
     try {
       const safe = normalizeState(next);
       // Provider IDs are safe references. Never persist payment credentials, tokens,
       // CVC data, bank details, or provider secrets in the browser.
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(safe));
+      localStorage.setItem(STORAGE_KEY + ":" + billingOwner, JSON.stringify(safe));
     } catch {}
   }
 
@@ -175,7 +182,18 @@
   }
 
   function getState() {
-    return clone(state);
+    return clone(billingOwner === currentBillingOwner() ? state : normalizeState({}));
+  }
+
+  function switchBillingOwner(owner, force = false) {
+    if (!force && owner === billingOwner) return;
+    billingGeneration += 1;
+    billingOwner = owner;
+    refreshInFlight = null;
+    lastRefreshAt = 0;
+    state = normalizeState(readStoredState(owner));
+    // The old unscoped snapshot has no trustworthy account ownership.
+    try { localStorage.removeItem(STORAGE_KEY); } catch {}
   }
 
   function getAccountSnapshot() {
@@ -229,12 +247,16 @@
   }
 
   async function refresh({ force = false } = {}) {
+    switchBillingOwner(currentBillingOwner());
+    const owner = billingOwner, generation = billingGeneration;
+    const current = () => generation === billingGeneration && owner === currentBillingOwner() && owner === billingOwner;
     if (refreshInFlight) return refreshInFlight;
     const age = Date.now() - lastRefreshAt;
     if (!force && lastRefreshAt && age < 15000) return getState();
 
-    refreshInFlight = (async () => {
+    refreshInFlight = Promise.resolve().then(async () => {
       try {
+        if (!current()) return getState();
         if (!provider) {
           lastRefreshAt = Date.now();
           const membership = window.HerdHarborMembership?.getAccount?.() || {};
@@ -255,6 +277,7 @@
         }
 
         const snapshot = await provider.getSubscriptionSnapshot();
+        if (!current() || !snapshot) return getState();
         lastRefreshAt = Date.now();
         return publish({
           ...normalizeState({ ...state, ...(snapshot || {}) }),
@@ -263,6 +286,7 @@
           source: "provider"
         });
       } catch (error) {
+        if (!current()) return getState();
         lastRefreshAt = Date.now();
         window.HerdHarborMonitoring?.captureOperationalFailure?.("subscription_engine_refresh_failure", {
           module: "subscription_engine",
@@ -275,11 +299,13 @@
           refreshedAt: new Date().toISOString()
         });
       } finally {
-        refreshInFlight = null;
-        diagnostics = runDiagnostics();
-        if (panel?.isConnected) renderPanel();
+        if (current()) {
+          refreshInFlight = null;
+          diagnostics = runDiagnostics();
+          if (panel?.isConnected) renderPanel();
+        }
       }
-    })();
+    });
 
     return refreshInFlight;
   }
@@ -777,8 +803,14 @@
       if (event.key === "Escape" && panel && !panel.hidden) closePanel();
     });
 
+    document.addEventListener("herdharbor:auth-boundary", () => {
+      switchBillingOwner("", true);
+      if (panel && !panel.hidden) closePanel({ restoreFocus: false });
+    });
+
     document.addEventListener("herdharbor:auth-session", (event) => {
       authSignedIn = event.detail?.signedIn === true;
+      switchBillingOwner(authSignedIn ? currentBillingOwner() : "");
       lastAuthEventAt = Date.now();
       syncVisibility();
       scheduleStaleScreenRepair("auth-session");
@@ -829,13 +861,17 @@
     close: closePanel,
     runDiagnostics: () => clone(runDiagnostics()),
     getDiagnostics: diagnosticsSummary,
-    applySnapshot: (snapshot) => publish(snapshot),
+    applySnapshot: (snapshot) => {
+      switchBillingOwner(currentBillingOwner());
+      return publish(snapshot);
+    },
     __test: Object.freeze({
       normalizeState,
       referralProjection,
       statusTone,
       planCatalog,
-      storageKey: STORAGE_KEY
+      storageKey: STORAGE_KEY,
+      switchBillingOwner
     })
   });
 

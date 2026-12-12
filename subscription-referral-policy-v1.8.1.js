@@ -12,6 +12,10 @@
   let lastCodeValid = false;
   let snapshot = null;
   let snapshotInFlight = null;
+  let snapshotOwner = "";
+  let snapshotGeneration = 0;
+  const sessionUser = () => window.HerdHarborCloud?.getSession?.()?.user || null;
+  const emailKey = value => String(value || "").trim().toLowerCase();
 
   // Public v1.8.1 billing is month-to-month only. This executes before the
   // Stripe provider so an old yearly browser preference cannot leak through.
@@ -28,7 +32,7 @@
     style.id = "hh-referral-policy-style";
     style.textContent = `
       .hh-signup-choice{display:grid;gap:10px;margin:0 0 14px}.hh-signup-choice h3{margin:0;color:#0D2540;font-size:1rem}
-      .hh-signup-plan-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.hh-signup-plan{position:relative;display:grid;gap:4px;min-height:86px;padding:11px;border:1px solid rgba(13,37,64,.18);border-radius:12px;background:rgba(255,255,255,.75);cursor:pointer}
+      .hh-signup-plan-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}.hh-signup-plan{position:relative;display:grid;gap:4px;min-height:86px;padding:11px;border:1px solid rgba(13,37,64,.18);border-radius:12px;background:rgba(255,255,255,.75);cursor:pointer}
       .hh-signup-plan input{position:absolute;top:10px;right:10px;width:auto!important;min-height:auto!important}.hh-signup-plan strong{color:#0D2540;padding-right:22px}.hh-signup-plan small{color:#65727E;line-height:1.3}.hh-signup-plan[data-coming-soon=true]{opacity:.62;cursor:not-allowed}
       .hh-signup-referral{display:grid;gap:5px}.hh-signup-referral input{text-transform:uppercase}.hh-referral-status{min-height:1.2em;margin:0;font-size:.84rem;font-weight:700}.hh-referral-status[data-tone=success]{color:#24643F}.hh-referral-status[data-tone=error]{color:#9B1C1C}.hh-referral-status[data-tone=info]{color:#0D5870}
       .hh-referral-code-box{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}.hh-referral-code-box code{padding:8px 10px;border-radius:8px;background:rgba(13,37,64,.08);font-size:1rem;font-weight:800;letter-spacing:.04em}.hh-referral-progress-label{font-weight:800;color:#0D2540}
@@ -43,7 +47,8 @@
       <section class="hh-signup-choice" data-hh-registration-choice="${context}">
         <h3>Choose your HerdHarbor plan</h3>
         <div class="hh-signup-plan-grid" role="radiogroup" aria-label="HerdHarbor plan">
-          <label class="hh-signup-plan"><input type="radio" name="${name}" value="junior" data-hh-signup-plan checked><strong>Junior</strong><small>Free · core HerdHarbor access.</small></label>
+          <label class="hh-signup-plan"><input type="radio" name="${name}" value="free" data-hh-signup-plan checked><strong>Free</strong><small>Core HerdHarbor access · 5 active animals.</small></label>
+          <label class="hh-signup-plan"><input type="radio" name="${name}" value="junior" data-hh-signup-plan><strong>Junior</strong><small>Free youth plan · 5 active animals.</small></label>
           <label class="hh-signup-plan"><input type="radio" name="${name}" value="member" data-hh-signup-plan><strong>Member</strong><small>$14.99/month · month-to-month subscription.</small></label>
           <label class="hh-signup-plan" data-coming-soon="true" aria-disabled="true"><input type="radio" name="${name}" value="business" disabled><strong>Business</strong><small>Coming Soon</small></label>
         </div>
@@ -54,10 +59,10 @@
       </section>`;
   }
 
-  function readChoice() {
+  function readChoice(email) {
     try {
       const value = JSON.parse(localStorage.getItem(CHOICE_KEY) || "null");
-      if (!value?.createdAt || !value.choice) return null;
+      if (!value?.createdAt || !value.choice || !emailKey(email) || value.email !== emailKey(email)) return null;
       if (Date.now() - Number(value.createdAt) > CHOICE_MAX_AGE_MS) {
         localStorage.removeItem(CHOICE_KEY);
         return null;
@@ -66,26 +71,28 @@
     } catch { return null; }
   }
 
-  function saveChoice(choice) {
-    try { localStorage.setItem(CHOICE_KEY, JSON.stringify({ createdAt: Date.now(), choice })); } catch {}
+  function saveChoice(choice, email) {
+    if (!emailKey(email)) return;
+    try { localStorage.setItem(CHOICE_KEY, JSON.stringify({ createdAt: Date.now(), email: emailKey(email), choice })); } catch {}
   }
   function clearChoice() { try { localStorage.removeItem(CHOICE_KEY); } catch {} }
 
+  function signupPlan(value) { return value === "junior" || value === "member" ? value : "free"; }
+
   function formChoice(form) {
     return {
-      requestedPlan: form.querySelector("[data-hh-signup-plan]:checked")?.value === "member" ? "member" : "junior",
+      requestedPlan: signupPlan(form.querySelector("[data-hh-signup-plan]:checked")?.value),
       referralCode: referral(form.querySelector("[data-hh-referral-input]")?.value || "")
     };
   }
 
   function fillChoice(form) {
-    const choice = readChoice();
-    if (!choice) return;
-    const plan = choice.requestedPlan === "member" ? "member" : "junior";
+    const choice = readChoice(sessionUser()?.email);
+    const plan = signupPlan(window.HerdHarborCloud?.getSession?.()?.user?.user_metadata?.hh_signup_plan ?? choice?.requestedPlan);
     const radio = form.querySelector(`[data-hh-signup-plan][value="${plan}"]`);
     if (radio) radio.checked = true;
     const input = form.querySelector("[data-hh-referral-input]");
-    if (input) input.value = referral(choice.referralCode || "");
+    if (input) input.value = referral(choice?.referralCode || "");
   }
 
   function message(form, text = "", tone = "") {
@@ -138,7 +145,8 @@
   async function signupSubmit(event) {
     const form = event.currentTarget;
     const choice = formChoice(form);
-    saveChoice(choice);
+    const email = emailKey(form.querySelector("#hh-signup-email")?.value);
+    saveChoice(choice, email);
     if (form.dataset.hhReferralResume === "1") {
       delete form.dataset.hhReferralResume;
       return;
@@ -151,6 +159,7 @@
     message(form, "Checking referral ID…", "info");
     try {
       const result = await validate(choice.referralCode);
+      if (email !== emailKey(form.querySelector("#hh-signup-email")?.value) || choice.referralCode !== formChoice(form).referralCode) return;
       lastCode = choice.referralCode;
       lastCodeValid = result.valid === true;
       if (!result.valid) {
@@ -175,7 +184,6 @@
     const registration = form.querySelector("#hh-registration-fields");
     if (registration?.nextSibling) form.insertBefore(holder.firstElementChild, registration.nextSibling);
     else form.prepend(holder.firstElementChild);
-    fillChoice(form);
     bindInput(form);
     form.addEventListener("submit", signupSubmit, true);
     return true;
@@ -190,7 +198,9 @@
     event.preventDefault();
     event.stopImmediatePropagation();
     const choice = formChoice(form);
-    saveChoice(choice);
+    const owner = sessionUser()?.id;
+    if (!owner) return;
+    saveChoice(choice, sessionUser()?.email);
     const submit = form.querySelector('button[type="submit"]');
     if (submit) submit.disabled = true;
     message(form, "Saving plan and referral choice…", "info");
@@ -200,6 +210,7 @@
         requestedPlan: choice.requestedPlan,
         referralCode: choice.referralCode || null
       });
+      if (owner !== sessionUser()?.id || !form.isConnected) return;
       if (!result?.complete) throw new Error("The signup choice could not be saved.");
       message(form, result.referredBy ? "Referral ID verified and attached to this account." : "Signup choice saved.", "success");
       form.dataset.hhReferralGateResume = "1";
@@ -228,12 +239,26 @@
   }
 
   async function refreshSnapshot() {
-    if (snapshotInFlight) return snapshotInFlight;
-    if (!window.HerdHarborCloud?.getSession?.()?.user?.id || !window.HerdHarborCloud?.invokeFunction) return null;
-    snapshotInFlight = window.HerdHarborCloud.invokeFunction("subscription-billing", { action: "snapshot" })
-      .then((value) => (snapshot = value || null)).catch(() => null)
-      .finally(() => { snapshotInFlight = null; });
-    return snapshotInFlight;
+    const owner = String(sessionUser()?.id || "");
+    if (!owner || !window.HerdHarborCloud?.invokeFunction) return null;
+    if (snapshotInFlight?.owner === owner) return snapshotInFlight.promise;
+    const generation = snapshotGeneration;
+    const request = window.HerdHarborCloud.invokeFunction("subscription-billing", { action: "snapshot" })
+      .then(value => {
+        if (generation !== snapshotGeneration || owner !== sessionUser()?.id) return null;
+        snapshotOwner = owner;
+        return (snapshot = value || null);
+      }).catch(() => null)
+      .finally(() => { if (snapshotInFlight?.promise === request) snapshotInFlight = null; });
+    snapshotInFlight = { owner, promise: request };
+    return request;
+  }
+
+  function clearSnapshot() {
+    snapshotGeneration += 1;
+    snapshot = null;
+    snapshotOwner = "";
+    snapshotInFlight = null;
   }
 
   function enhancePanel() {
@@ -253,7 +278,7 @@
     const card = [...panel.querySelectorAll(".hh-subscription-card")]
       .find((node) => node.querySelector(".hh-subscription-kicker")?.textContent?.trim() === "Referral credits");
     if (!card) return;
-    const data = snapshot?.referral || {};
+    const data = (snapshotOwner === sessionUser()?.id ? snapshot?.referral : null) || {};
     const qualified = Math.max(0, Number(data.qualifiedReferrals ?? data.successfulReferrals ?? 0));
     const pending = Math.max(0, Number(data.pendingReferrals || 0));
     const progress = qualified % 5;
@@ -281,9 +306,10 @@
       if (event.target?.closest?.("#hh-signup-tab")) setTimeout(installSignup, 0);
       if (event.target?.closest?.("[data-hh-subscription-engine-tab]")) setTimeout(() => void refreshPanel(), 0);
     }, true);
+    document.addEventListener("herdharbor:auth-boundary", clearSnapshot);
     document.addEventListener("herdharbor:auth-session", (event) => {
       if (event.detail?.signedIn === false) {
-        snapshot = null;
+        clearSnapshot();
         // Do not clear CHOICE_KEY here. Email-confirmation signups often remain
         // signed out until the confirmation link returns, and the plan/referral
         // choice must survive that transition for up to 24 hours.
@@ -301,6 +327,6 @@
     document.addEventListener("herdharbor:subscription-engine-state", () => setTimeout(enhancePanel, 0));
   }
 
-  window.HerdHarborReferralPolicy = Object.freeze({ version: VERSION, validateReferral: validate, refresh: refreshSnapshot, getSnapshot: () => snapshot ? JSON.parse(JSON.stringify(snapshot)) : null });
+  window.HerdHarborReferralPolicy = Object.freeze({ version: VERSION, validateReferral: validate, refresh: refreshSnapshot, getSnapshot: () => snapshot && snapshotOwner === sessionUser()?.id ? JSON.parse(JSON.stringify(snapshot)) : null });
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot, { once: true }); else boot();
 })();
