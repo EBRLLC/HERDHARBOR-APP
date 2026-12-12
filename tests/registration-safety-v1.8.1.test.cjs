@@ -105,3 +105,20 @@ test("registration gate owns both palettes and bounds mobile controls", () => {
   assert.match(ui, /aria-labelledby", "hh-registration-gate-title"/);
   assert.match(ui, /focus\?\.\(\{ preventScroll: true \}\)/);
 });
+
+test("pending registration identity and asynchronous profile responses cannot cross accounts", () => {
+  const vm = require("node:vm"), data = new Map();
+  const localStorage = {getItem:k=>data.get(k)||null,setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)};
+  const document={readyState:"loading",addEventListener(){}},window={document};
+  vm.runInNewContext(ui,{document,window,localStorage,Date,Set,Object,String,Number,JSON,Boolean,console});
+  const safety=window.HerdHarborRegistrationSafety.__test;
+  safety.writePending({firstName:"First",phone:"123",website:"ignore"},"First@Example.invalid");
+  assert.equal(safety.readPending("first@example.invalid").firstName,"First");
+  assert.equal(safety.readPending("second@example.invalid"),null);
+  safety.clearPending("second@example.invalid");
+  assert.equal(safety.readPending("first@example.invalid").phone,"123");
+  safety.clearPending("FIRST@example.invalid");
+  assert.equal(safety.readPending("first@example.invalid"),null);
+  assert.match(ui,/registrationGeneration === generation && registrationUser\(\)\?\.id === userId/);
+  assert.match(ui,/herdharbor:auth-boundary", resetRegistrationBoundary/);
+});

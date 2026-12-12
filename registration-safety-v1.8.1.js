@@ -260,7 +260,10 @@
   const MAX_BOOT_ATTEMPTS = 80;
   const BOOT_INTERVAL_MS = 250;
   let bootTimer = null;
-  let statusInFlight = false;
+  let statusInFlight = null;
+  let registrationGeneration = 0;
+  const registrationUser = () => window.HerdHarborCloud?.getSession?.()?.user || null;
+  const registrationEmail = value => String(value || '').trim().toLowerCase();
   let lastCheckedUserId = "";
 
   function addStyles() {
@@ -688,18 +691,22 @@
     return { ok: !error, error, profile };
   }
 
-  function writePending(profile) {
+  function writePending(profile, email) {
+    email = registrationEmail(email);
+    if (!email) return;
     const safe = { ...profile };
     delete safe.website;
     try {
-      localStorage.setItem(PENDING_KEY, JSON.stringify({ createdAt: Date.now(), profile: safe }));
+      localStorage.setItem(PENDING_KEY, JSON.stringify({ createdAt: Date.now(), email, profile: safe }));
     } catch {}
   }
 
-  function readPending() {
+  function readPending(email) {
+    email = registrationEmail(email);
+    if (!email) return null;
     try {
       const parsed = JSON.parse(localStorage.getItem(PENDING_KEY) || "null");
-      if (!parsed?.createdAt || !parsed.profile) return null;
+      if (!parsed?.createdAt || !parsed.profile || parsed.email !== email) return null;
       if (Date.now() - Number(parsed.createdAt) > PENDING_MAX_AGE_MS) {
         localStorage.removeItem(PENDING_KEY);
         return null;
@@ -710,8 +717,11 @@
     }
   }
 
-  function clearPending() {
-    try { localStorage.removeItem(PENDING_KEY); } catch {}
+  function clearPending(email) {
+    try {
+      const stored = JSON.parse(localStorage.getItem(PENDING_KEY) || "null");
+      if (stored && (!stored.email || stored.email === registrationEmail(email))) localStorage.removeItem(PENDING_KEY);
+    } catch {}
   }
 
   function fillForm(form, profile) {
@@ -777,7 +787,7 @@
         result.error && form.querySelector("[data-hh-reg-warning]")?.scrollIntoView?.({ block: "nearest" });
         return;
       }
-      writePending(result.profile);
+      writePending(result.profile, form.querySelector("#hh-signup-email")?.value);
     }, true);
 
     return true;
@@ -785,8 +795,11 @@
 
   function ensureGate() {
     let gate = document.getElementById("hh-registration-gate");
-    if (gate) return gate;
+    const owner = String(registrationUser()?.id || "");
+    if (gate?.dataset.owner === owner) return gate;
+    if (gate) gate.remove();
     gate = document.createElement("div");
+    gate.dataset.owner = owner;
     gate.id = "hh-registration-gate";
     gate.setAttribute("role", "dialog");
     gate.setAttribute("aria-modal", "true");
@@ -806,7 +819,7 @@
     `;
     document.body.appendChild(gate);
     const form = gate.querySelector("#hh-registration-gate-form");
-    fillForm(form, readPending());
+    fillForm(form, readPending(registrationUser()?.email));
     form.querySelector("[data-hh-reg-dob]")?.addEventListener("input", () => showAgeWarning(form));
     form.querySelector("[data-hh-reg-usage]")?.addEventListener("change", () => syncConditionalFields(form));
     form.addEventListener("submit", submitGateProfile);
@@ -816,6 +829,9 @@
   async function submitGateProfile(event) {
     event.preventDefault();
     const form = event.currentTarget;
+    const user = registrationUser(), generation = registrationGeneration;
+    const current = () => Boolean(user?.id && registrationUser()?.id === user.id && generation === registrationGeneration && form.isConnected);
+    if (!current()) return;
     const errorNode = form.querySelector("[data-hh-registration-error]");
     const submit = form.querySelector('button[type="submit"]');
     const result = validateProfile(form);
@@ -830,13 +846,14 @@
         action: "complete",
         profile: result.profile
       });
+      if (!current()) return;
       if (!response?.complete) throw new Error("The registration profile is not complete yet.");
-      clearPending();
+      clearPending(user.email);
       hideGate();
       lastCheckedUserId = String(window.HerdHarborCloud?.getSession?.()?.user?.id || "");
       document.dispatchEvent(new CustomEvent("herdharbor:registration-profile", { detail: response }));
     } catch (error) {
-      if (errorNode) errorNode.textContent = error?.message || "The registration profile could not be saved.";
+      if (current() && errorNode) errorNode.textContent = error?.message || "The registration profile could not be saved.";
     } finally {
       if (submit) submit.disabled = false;
     }
@@ -852,38 +869,52 @@
 
   function hideGate() {
     const gate = document.getElementById("hh-registration-gate");
-    if (gate) gate.dataset.visible = "false";
+    if (gate) gate.remove();
     delete document.documentElement.dataset.hhRegistrationRequired;
   }
 
   async function checkRegistrationStatus({ force = false } = {}) {
     const cloud = window.HerdHarborCloud;
-    const userId = String(cloud?.getSession?.()?.user?.id || "");
+    const user = registrationUser();
+    const userId = String(user?.id || "");
     if (!userId) {
       lastCheckedUserId = "";
       hideGate();
       return;
     }
     if (!force && lastCheckedUserId === userId) return;
-    if (statusInFlight) return;
-    statusInFlight = true;
-    try {
-      const status = await cloud.invokeFunction("registration-profile", { action: "status" });
-      if (status?.required && !status?.complete) {
-        showGate();
-      } else {
-        hideGate();
-        if (status?.complete) clearPending();
+    if (statusInFlight?.userId === userId) return statusInFlight.promise;
+    const generation = registrationGeneration;
+    const current = () => registrationGeneration === generation && registrationUser()?.id === userId;
+    const promise = Promise.resolve().then(async () => {
+      try {
+        if (!current()) return;
+        const status = await cloud.invokeFunction("registration-profile", { action: "status" });
+        if (!current()) return;
+        if (status?.required && !status?.complete) {
+          showGate();
+        } else {
+          hideGate();
+          if (status?.complete) clearPending(user.email);
+        }
+        lastCheckedUserId = userId;
+        document.dispatchEvent(new CustomEvent("herdharbor:registration-profile", { detail: status }));
+      } catch (error) {
+        if (current()) console.warn("HerdHarbor registration check could not complete:", error);
+        // A temporary network failure must not lock established offline accounts.
+      } finally {
+        if (statusInFlight?.promise === promise) statusInFlight = null;
       }
-      lastCheckedUserId = userId;
-      document.dispatchEvent(new CustomEvent("herdharbor:registration-profile", { detail: status }));
-    } catch (error) {
-      console.warn("HerdHarbor registration check could not complete:", error);
-      // Do not lock established accounts on a transient/offline failure. New accounts
-      // are still server-gated before their registration profile can be completed.
-    } finally {
-      statusInFlight = false;
-    }
+    });
+    statusInFlight = { userId, promise };
+    return promise;
+  }
+
+  function resetRegistrationBoundary() {
+    registrationGeneration += 1;
+    statusInFlight = null;
+    lastCheckedUserId = "";
+    hideGate();
   }
 
   function boot() {
@@ -902,12 +933,10 @@
       if (event.target?.closest?.("#hh-signup-tab")) setTimeout(installSignupFields, 0);
     }, true);
 
+    document.addEventListener("herdharbor:auth-boundary", resetRegistrationBoundary);
     document.addEventListener("herdharbor:auth-session", (event) => {
       if (event.detail?.signedIn === true) void checkRegistrationStatus({ force: true });
-      else {
-        lastCheckedUserId = "";
-        hideGate();
-      }
+      else resetRegistrationBoundary();
     });
 
     if (window.HerdHarborCloud?.getSession?.()?.user?.id) void checkRegistrationStatus({ force: true });
@@ -917,7 +946,7 @@
     version: VERSION,
     minimumAge: MINIMUM_AGE,
     check: () => checkRegistrationStatus({ force: true }),
-    __test: Object.freeze({ ageFromDate, validateProfile })
+    __test: Object.freeze({ ageFromDate, validateProfile, writePending, readPending, clearPending })
   });
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot, { once: true });
