@@ -4,8 +4,8 @@
   window.HerdHarborMonitoringConfig = Object.freeze({
     dsn: "",
     environment: "",
-    release: "HerdHarbor@2.0.4",
-    build: "v2.0.4-release-1",
+    release: "HerdHarbor@2.0.5",
+    build: "v2.0.5-release-1",
     enableTestCrash: false
   });
 })();

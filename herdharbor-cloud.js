@@ -3595,7 +3595,7 @@
     }
     const payload = JSON.stringify({
       app: "HerdHarbor",
-      version: window.HerdHarborBuild?.version || "2.0.4",
+      version: window.HerdHarborBuild?.version || "2.0.5",
       backupType: "local-safety-backup",
       exportedAt: new Date().toISOString(),
       data: appState
