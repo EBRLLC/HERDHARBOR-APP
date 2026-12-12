@@ -142,6 +142,23 @@ def restore(payload, manifest):
         check(len(actual)==len(expected) and all(a[:4]==e[:4] and (a[4] is None or a[4]==e[4]) for a,e in zip(actual,expected)),
               "Restored storage metadata mismatch")
         print("Core row counts, schemas, extensions, storage metadata and archived object hashes verified.",flush=True)
+        if os.environ.get("HH_RESTORE_SIGNUP_REHEARSAL") == "true":
+            repo = Path(__file__).resolve().parents[2]
+            # Source migration and test SQL are repository-controlled, never downloaded
+            # from the backup or passed to a live database.
+            for relative,label in [
+                ("supabase/v2.0.1-s20-normalized-only-signup.sql","Install S20 migration on restored clone"),
+                ("supabase/tests/s20-restored-signup-rehearsal.sql","Exercise restored signup triggers and isolation"),
+            ]:
+                execdb(["psql","-X","-q","-v","ON_ERROR_STOP=1","-v","VERBOSITY=sqlstate",
+                        "-h","/tmp","-U",ADMIN,"-d","postgres","-f","-"],
+                       label,source=repo/relative)
+                print(label+" PASSED.",flush=True)
+            for key,count in manifest["core_counts"].items():
+                schema,table=key.split(".")
+                actual=sql(f'SELECT count(*) FROM "{schema}"."{table}";',"Existing account count check")
+                check(int(actual)==count,"Unexpected account or record count change")
+            print("S20 DATABASE REHEARSAL PASSED. Existing rows retained; synthetic signup transaction rolled back.",flush=True)
     finally:
         p = subprocess.run(["docker","rm","-f","-v",name],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         # If a container exists after cleanup, fail the drill.
