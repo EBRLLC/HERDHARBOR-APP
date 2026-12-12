@@ -155,10 +155,10 @@
   const ADMIN_AUDIT_TABLE = "admin_audit_log";
   const ADMIN_DIRECTORY_RPC = "admin_member_directory_v2";
 
-  function fallbackAccessProfile(signedIn = Boolean(session?.user?.id)) {
+  function fallbackAccessProfile() {
     return {
       account_role: "user",
-      membership_tier: signedIn ? "free" : "member",
+      membership_tier: "member",
       membership_source: "default",
       account_status: "active",
       override_expires_at: null,
@@ -403,14 +403,9 @@
       return publishCachedOrFallback();
     }
     if (!stillCurrent()) return accessProfile;
-    if (recordResult.error) {
+    if (recordResult.error || !recordResult.data) {
       reportAccountOperationFailure("load_access");
       return publishCachedOrFallback();
-    }
-    if (!recordResult.data) {
-      // A successful empty result is not a network error: retire stale access.
-      window.HerdHarborAccessCache?.remove?.(userId);
-      return publishAccessProfile(fallbackAccessProfile(true));
     }
     const role = !roleResult.error && ["owner", "admin", "user"].includes(String(roleResult.data || "").toLowerCase())
       ? String(roleResult.data).toLowerCase()
@@ -3458,13 +3453,11 @@
         }
         if(session?.user?.id)return;
         authMessage("Creating your account…","info");
-        const selectedPlan = form.querySelector("[data-hh-signup-plan]:checked")?.value;
-        const signupPlan = selectedPlan === "junior" || selectedPlan === "member" ? selectedPlan : "free";
         const {data,error}=await client.auth.signUp({
           email,password,options:{
             emailRedirectTo: redirect(),
             // Compatibility assertion only; never an authorization claim.
-            data: { hh_normalized_signup_client: "record-cas-v1", hh_signup_plan: signupPlan }
+            data: { hh_normalized_signup_client: "record-cas-v1" }
           }
         });
         if(error){messageIfSignedOut(authError(error,"Registration could not be completed. Try signing in or resending confirmation before attempting signup again."),"error");return;}
