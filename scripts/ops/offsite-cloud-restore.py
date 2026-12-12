@@ -16,7 +16,7 @@ IMAGE = "supabase/postgres:17.6.1.136"
 CORE = {"auth.users", "public.account_access", "public.herdharbor_user_data",
         "public.herdharbor_sync_manifest", "public.herdharbor_sync_records", "storage.objects"}
 NAME = re.compile(r"[0-9]{8}T[0-9]{6}Z-[0-9]+-[0-9]+\.tar\.gz\.gpg")
-ADMIN = "hh_isolated_restore_admin"
+ADMIN = "supabase_admin"
 
 def check(ok, message):
     if not ok:
@@ -29,13 +29,17 @@ def sha(path):
 def run(args, label, *, data=None, source=None, capture=False):
     # Never print restored records, raw SQL, credentials or database error context.
     opts = {"stdout": subprocess.PIPE if capture else subprocess.DEVNULL,
-            "stderr": subprocess.DEVNULL, "check": False}
+            "stderr": subprocess.PIPE, "check": False}
     if source is not None:
         with source.open("rb") as f:
             p = subprocess.run(args, stdin=f, **opts)
     else:
         p = subprocess.run(args, input=data, **opts)
-    check(p.returncode == 0, label + " failed (exit " + str(p.returncode) + ")")
+    if p.returncode:
+        # psql emits only SQLSTATE when VERBOSITY=sqlstate. Never echo stderr.
+        codes = sorted(set(re.findall(rb"(?m)^(?:psql:[^\r\n]*?: )?ERROR:\s+([0-9A-Z]{5})\s*$", p.stderr or b"")))
+        diagnostic = "; SQLSTATE " + ",".join(c.decode("ascii") for c in codes) if codes else ""
+        raise RuntimeError(label + " failed (exit " + str(p.returncode) + diagnostic + ")")
     return p.stdout if capture else None
 
 def unpack(archive, folder):
@@ -74,6 +78,16 @@ def validate(payload):
     check(len(seen) == m["core_counts"]["storage.objects"], "Storage count mismatch")
     return m
 
+def prepare_roles(original, target):
+    # Keep the source bootstrap identity and all archived role attributes/grants.
+    raw = original.read_bytes()
+    pattern = rb'(?m)^CREATE ROLE (?:supabase_admin|"supabase_admin");[ \t]*\r?$'
+    revised, count = re.subn(pattern, b"-- Bootstrap role already created by initdb.", raw)
+    check(count == 1, "Expected exactly one bootstrap CREATE ROLE statement")
+    check(re.search(rb'(?m)^ALTER ROLE (?:supabase_admin|"supabase_admin") WITH SUPERUSER\b', revised),
+          "Expected archived bootstrap superuser attributes")
+    target.write_bytes(revised)
+
 def restore(payload, manifest):
     name = "hh-restore-" + uuid.uuid4().hex[:12]
     # Only the disposable container receives the archive. No mounts, ports, production
@@ -90,7 +104,7 @@ def restore(payload, manifest):
         check(mode.strip() == b"none", "Restore container is not network isolated")
         execdb(["bash","-ceu",
                 'export PATH="$(pg_config --bindir):$PATH"; '
-                'initdb -D /tmp/hh-db -U hh_isolated_restore_admin --auth-local=trust --auth-host=reject '
+                'initdb -D /tmp/hh-db -U supabase_admin --auth-local=trust --auth-host=reject '
                 '--encoding=UTF8 --no-locale >/tmp/init.log 2>&1; '
                 'pg_ctl -D /tmp/hh-db -l /tmp/hh-pg.log -o "-c listen_addresses= -c unix_socket_directories=/tmp" -w start'],
                 "Initialize empty PostgreSQL 17 cluster")
@@ -99,9 +113,16 @@ def restore(payload, manifest):
                            "-d","postgres"],label,data=statement.encode(),capture=True).decode().strip()
         check(sql("SELECT current_setting('server_version_num')::int / 10000;", "Version check") == "17",
               "Wrong restore PostgreSQL major")
-        # Original role definitions are password-free; bootstrap uses a distinct role.
-        execdb(["psql","-X","-q","-v","ON_ERROR_STOP=1","-h","/tmp","-U",ADMIN,"-d","postgres"],
-               "Restore original role definitions",source=payload/"roles.sql")
+        check(sql("SELECT rolname FROM pg_roles WHERE oid=10 AND rolsuper;", "Bootstrap identity check") == ADMIN,
+              "Wrong bootstrap role")
+        with tempfile.TemporaryDirectory(prefix="hh-roles-",dir=os.environ.get("RUNNER_TEMP")) as tmp:
+            prepared = Path(tmp)/"roles.sql"
+            prepare_roles(payload/"roles.sql",prepared)
+            execdb(["psql","-X","-q","-v","ON_ERROR_STOP=1","-v","VERBOSITY=sqlstate",
+                    "--single-transaction","-h","/tmp","-U",ADMIN,"-d","postgres","-f","-"],
+                   "Restore original role definitions",source=prepared)
+        check(sql("SELECT rolname FROM pg_roles WHERE oid=10 AND rolsuper;", "Restored bootstrap identity") == ADMIN,
+              "Restored bootstrap role changed")
         print("Restored role definitions in isolated cluster.",flush=True)
         execdb(["pg_restore","--exit-on-error","--single-transaction","-h","/tmp","-U",ADMIN,"-d","postgres"],
                "Restore full database archive",source=payload/"database.dump")
