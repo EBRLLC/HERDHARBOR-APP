@@ -13,7 +13,7 @@ const worker = read("service-worker.js");
 // Execute the real synchronous auth-boundary dispatch code with controlled
 // session identities. A source-only regex does not establish draft safety.
 function dispatchAuthEvent(event, previousId, incomingId) {
-  const opening = "  client.auth.onAuthStateChange((event, activeSession) => {";
+  const opening = "  function handleAuthStateChange(event, activeSession) {";
   const start = cloud.indexOf(opening);
   const end = cloud.indexOf('    if (event === "PASSWORD_RECOVERY") {', start);
   assert.ok(start >= 0 && end > start, "auth dispatch must remain before async hydration");
@@ -30,7 +30,7 @@ function dispatchAuthEvent(event, previousId, incomingId) {
   class CustomEventStub {
     constructor(type, opts) { this.type = type; this.detail = opts.detail; }
   }
-  const signal = new Function("event", "activeSession", "session", "document", "CustomEvent", code);
+  const signal = new Function("event", "activeSession", "session", "document", "CustomEvent", "let rejectedSessionSignout=false; "+code);
   const session = previousId ? { user: { id: previousId }} : null;
   const incoming = incomingId ? { user: { id: incomingId }} : null;
   signal(event, incoming, session, document, CustomEventStub);
@@ -180,9 +180,9 @@ test("2.0.2 production acceptance keeps synthetic privacy and protected manual g
  * the new account and lock the previous account's visible workspace.
  */
 async function runAuthCallback(event, priorId, incomingId) {
-  const opening = "  client.auth.onAuthStateChange((event, activeSession) => {";
+  const opening = "  function handleAuthStateChange(event, activeSession) {";
   const start = cloud.indexOf(opening);
-  const end = cloud.indexOf("\n  });\n\n  window.addEventListener(\"online\"", start);
+  const end = cloud.indexOf("\n  }\n  client.auth.onAuthStateChange(handleAuthStateChange);\n\n  window.addEventListener(\"online\"", start);
   assert.ok(start >= 0 && end > start, "extract live cloud auth callback");
   const body = cloud.slice(start + opening.length, end);
   const calls = [];
@@ -213,7 +213,8 @@ async function runAuthCallback(event, priorId, incomingId) {
     lastHydratedUserId: priorId
   };
   const callback = new Function("event", "activeSession", "d",
-    'let session=d.session; const document=d.document, CustomEvent=d.CustomEvent; ' +
+    'let session=d.session; let rejectedSessionSignout=false; const document=d.document, CustomEvent=d.CustomEvent; ' +
+    'const verifyServerSession=async()=>true; ' +
     'const recoveryMode=d.recoveryMode, showAccountBoundaryRecovery=d.showAccountBoundaryRecovery; ' +
     'const ensureAuthenticatedAccountBoundary=d.ensureAuthenticatedAccountBoundary; ' +
     'const hydrateUserData=d.hydrateUserData, dispatchAuthSession=d.dispatchAuthSession; ' +

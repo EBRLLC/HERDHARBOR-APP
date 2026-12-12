@@ -4596,6 +4596,7 @@
   let serverSessionCheck = null;
   let lastServerSessionCheckAt = 0;
   let lastServerSessionToken = "";
+  let rejectedSessionSignout = false;
   async function verifyServerSession(activeSession, { force = false } = {}) {
     const userId = String(activeSession?.user?.id || "");
     const jwt = String(activeSession?.access_token || "");
@@ -4638,6 +4639,7 @@
         // sign-out recovery preserve local records before clearing the workspace.
         showAccountBoundaryRecovery("Your account session is no longer valid. Sign in again.");
         handleAuthStateChange("SIGNED_OUT", null);
+        rejectedSessionSignout = true;
         // Do not let an asynchronous server response clear a newer sign-in.
         // The SDK's local sign-out is started now, before yielding.
         try { await client.auth.signOut({ scope: "local" }); } catch {}
@@ -4731,6 +4733,7 @@
     // human-edited photo review through a routine credential refresh, but
     // immediately fence account switches and sign-out before async hydration.
     const accountChanged = incomingUserId !== currentUserId;
+    if (incomingUserId) rejectedSessionSignout = false;
     if (event === "SIGNED_OUT" || event === "PASSWORD_RECOVERY" ||
         (["SIGNED_IN", "TOKEN_REFRESHED", "USER_UPDATED"].includes(event) && accountChanged)) {
       document.dispatchEvent(new CustomEvent("herdharbor:auth-boundary", {
@@ -4791,7 +4794,7 @@
     if (event === "SIGNED_OUT") {
       lastServerSessionToken = "";
       lastServerSessionCheckAt = 0;
-      if (!session?.user?.id && document.documentElement.classList.contains("hh-auth-locked")) return;
+      if (rejectedSessionSignout && !session?.user?.id) return;
       const previousUserId = session?.user?.id;
       const previousRaw = activeStateRaw();
       showAccountBoundaryRecovery("HerdHarbor is securing your local records during sign-out.");

@@ -86,7 +86,7 @@ test("S15-A manual and completed sign-out paths retain locked recovery when clea
   assert.ok(manual.indexOf("if (!clearActiveUserData())") < manual.indexOf("clearAccountSessionMarkers(userId)"));
 
   const signedOutStart = cloud.indexOf('    if (event === "SIGNED_OUT") {');
-  const signedOutEnd = cloud.indexOf('\n  });\n\n  window.addEventListener("online"', signedOutStart);
+  const signedOutEnd = cloud.indexOf('\n  }\n  client.auth.onAuthStateChange(handleAuthStateChange);\n\n  window.addEventListener("online"', signedOutStart);
   assert.ok(signedOutStart >= 0 && signedOutEnd > signedOutStart);
   const signedOut = cloud.slice(signedOutStart, signedOutEnd);
   assert.match(signedOut, /const preserved = await preserveActiveForUser/);
