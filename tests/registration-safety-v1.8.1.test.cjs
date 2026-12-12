@@ -93,3 +93,15 @@ test("registration safety asset is loaded and refreshed by the current PWA shell
   assert.match(sw, /\.\/registration-safety-v1\.8\.1\.js\?v=1/);
   assert.match(sw, /"\/registration-safety-v1\.8\.1\.js"/);
 });
+
+test("registration gate owns both palettes and bounds mobile controls", () => {
+  assert.match(ui, /--hh-reg-surface: #FFFFFF/);
+  assert.match(ui, /html\[data-theme="dark"\] #hh-registration-gate \{[\s\S]*--hh-reg-surface: #102A41/);
+  assert.match(ui, /#hh-registration-gate label \{[\s\S]*color: var\(--hh-reg-heading\)/);
+  assert.match(ui, /#hh-registration-gate input:not\(\[type="checkbox"\]\),[\s\S]*background: var\(--hh-reg-input\)/);
+  assert.match(ui, /100dvh/);
+  assert.match(ui, /#hh-registration-gate \.hh-registration-check\[hidden\],[\s\S]*display: none !important/);
+  assert.match(ui, /#hh-registration-gate \.hh-registration-honeypot \{ display: none !important/);
+  assert.match(ui, /aria-labelledby", "hh-registration-gate-title"/);
+  assert.match(ui, /focus\?\.\(\{ preventScroll: true \}\)/);
+});

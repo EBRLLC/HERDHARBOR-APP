@@ -374,11 +374,167 @@
         gap: 8px;
         justify-content: flex-end;
       }
+      /* The post-confirmation gate is a sibling of the auth root; give it
+         its own complete palette rather than inheriting conflicting globals. */
+      #hh-registration-gate {
+        --hh-reg-surface: #FFFFFF;
+        --hh-reg-text: #18212A;
+        --hh-reg-heading: #0D2540;
+        --hh-reg-input: #FFFFFF;
+        --hh-reg-border: #718393;
+        --hh-reg-note: #EDF3F4;
+        --hh-reg-error: #7A1E1E;
+        --hh-reg-warning-bg: #FFF1F1;
+        --hh-reg-focus: #276B69;
+        color-scheme: light;
+        box-sizing: border-box;
+        overscroll-behavior: contain;
+        padding: max(20px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+      }
+      html[data-theme="dark"] #hh-registration-gate {
+        --hh-reg-surface: #102A41;
+        --hh-reg-text: #E8EEF2;
+        --hh-reg-heading: #F3F6F8;
+        --hh-reg-input: #0A2033;
+        --hh-reg-border: #8DA7B8;
+        --hh-reg-note: #193247;
+        --hh-reg-error: #FFD4D1;
+        --hh-reg-warning-bg: #4A2526;
+        --hh-reg-focus: #82D0CC;
+        color-scheme: dark;
+      }
+      #hh-registration-gate .hh-registration-card {
+        max-width: 100%;
+        min-width: 0;
+        box-sizing: border-box;
+        max-height: calc(100dvh - max(20px, env(safe-area-inset-top)) - max(20px, env(safe-area-inset-bottom)));
+        overscroll-behavior: contain;
+        background: var(--hh-reg-surface);
+        color: var(--hh-reg-text);
+        overflow-wrap: anywhere;
+      }
+      #hh-registration-gate h2 {
+        color: var(--hh-reg-heading);
+        font-size: clamp(1.4rem, 5vw, 1.8rem);
+        line-height: 1.25;
+      }
+      #hh-registration-gate p { color: var(--hh-reg-text); }
+      #hh-registration-gate form,
+      #hh-registration-gate .hh-registration-grid { min-width: 0; }
+      #hh-registration-gate label {
+        min-width: 0;
+        color: var(--hh-reg-heading);
+        font-size: 1rem;
+        line-height: 1.4;
+      }
+      #hh-registration-gate input:not([type="checkbox"]),
+      #hh-registration-gate select {
+        width: 100%;
+        max-width: 100%;
+        min-width: 0;
+        min-height: 48px;
+        box-sizing: border-box;
+        padding: 10px 12px;
+        color: var(--hh-reg-text);
+        -webkit-text-fill-color: var(--hh-reg-text);
+        caret-color: var(--hh-reg-text);
+        background: var(--hh-reg-input);
+        border: 1px solid var(--hh-reg-border);
+        border-radius: 10px;
+        font: inherit;
+        font-size: max(16px, 1rem);
+      }
+      #hh-registration-gate input[type="date"]::-webkit-date-and-time-value { min-width: 0; text-align: left; }
+      #hh-registration-gate input:focus-visible,
+      #hh-registration-gate select:focus-visible,
+      #hh-registration-gate button:focus-visible {
+        outline: 3px solid var(--hh-reg-focus);
+        outline-offset: 2px;
+      }
+      #hh-registration-gate input:-webkit-autofill {
+        -webkit-text-fill-color: var(--hh-reg-text);
+        box-shadow: 0 0 0 1000px var(--hh-reg-input) inset;
+      }
+      #hh-registration-gate .hh-registration-note {
+        padding: 12px;
+        border: 1px solid var(--hh-reg-border);
+        border-radius: 10px;
+        color: var(--hh-reg-text);
+        background: var(--hh-reg-note);
+        font-size: .9rem;
+        line-height: 1.5;
+      }
+      #hh-registration-gate .hh-registration-note strong { color: var(--hh-reg-heading); }
+      #hh-registration-gate .hh-registration-check { color: var(--hh-reg-text); }
+      #hh-registration-gate .hh-registration-check input,
+      #hh-auth-root #hh-registration-fields .hh-registration-check input {
+        appearance: auto;
+        width: 20px;
+        height: 20px;
+        min-height: 20px;
+        max-width: 20px;
+        flex: 0 0 20px;
+        margin: 3px 0 0;
+        padding: 0;
+        accent-color: #276B69;
+      }
+      #hh-registration-gate .hh-registration-check span { min-width: 0; }
+      #hh-registration-gate .hh-registration-check[hidden],
+      #hh-registration-fields .hh-registration-check[hidden],
+      #hh-registration-gate .hh-registration-honeypot { display: none !important; }
+      #hh-registration-gate .hh-registration-warning {
+        display: none;
+        margin: 0;
+        padding: 10px 12px;
+        color: var(--hh-reg-error);
+        background: var(--hh-reg-warning-bg);
+        border-radius: 10px;
+      }
+      #hh-registration-gate .hh-registration-warning[data-visible="true"] { display: block; }
+      #hh-registration-gate .hh-registration-error { color: var(--hh-reg-error); }
+      #hh-registration-gate .hh-registration-actions button {
+        min-height: 48px;
+        padding: 12px 20px;
+        color: #FFFFFF;
+        background: #276B69;
+        border: 1px solid transparent;
+        border-radius: 10px;
+        font: inherit;
+        font-weight: 750;
+        cursor: pointer;
+      }
+      #hh-registration-gate .hh-registration-actions button:disabled { opacity: .65; cursor: not-allowed; }
+      #hh-auth-root #hh-registration-fields select {
+        min-width: 0;
+        min-height: 48px;
+        padding: 10px 12px;
+        color: var(--hh-auth-text);
+        background: var(--hh-auth-input);
+        border: 1px solid var(--hh-auth-border);
+        border-radius: 12px;
+        font: inherit;
+        font-size: max(16px, 1rem);
+      }
+      html[data-theme="dark"] #hh-registration-fields .hh-registration-note {
+        color: #E8EEF2;
+        background: #193247;
+        border-color: #8DA7B8;
+      }
+      html[data-theme="dark"] #hh-registration-fields .hh-registration-note strong { color: #F3F6F8; }
       @media (max-width: 620px) {
         #hh-registration-fields .hh-registration-grid,
         #hh-registration-gate .hh-registration-grid { grid-template-columns: 1fr; }
-        #hh-registration-gate { padding: 10px; }
-        #hh-registration-gate .hh-registration-card { max-height: calc(100vh - 20px); padding: 18px; }
+        #hh-registration-gate {
+          padding: 10px;
+          padding: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+          place-items: start center;
+        }
+        #hh-registration-gate .hh-registration-card {
+          max-height: calc(100vh - 20px);
+          max-height: calc(100dvh - max(10px, env(safe-area-inset-top)) - max(10px, env(safe-area-inset-bottom)));
+          padding: 16px;
+        }
+        #hh-registration-gate .hh-registration-actions button { width: 100%; }
       }
     `;
     (document.head || document.documentElement).appendChild(style);
@@ -634,9 +790,10 @@
     gate.id = "hh-registration-gate";
     gate.setAttribute("role", "dialog");
     gate.setAttribute("aria-modal", "true");
+    gate.setAttribute("aria-labelledby", "hh-registration-gate-title");
     gate.innerHTML = `
-      <div class="hh-registration-card">
-        <h2>Complete your account</h2>
+      <div class="hh-registration-card" tabindex="-1">
+        <h2 id="hh-registration-gate-title">Complete your account</h2>
         <p>Before this new HerdHarbor account can be used, the adult account holder must complete the registration profile. If you are under 18, a parent or legal guardian must complete this using their own information.</p>
         <form id="hh-registration-gate-form">
           ${registrationMarkup({ gate: true })}
@@ -690,7 +847,7 @@
     const gate = ensureGate();
     gate.dataset.visible = "true";
     document.documentElement.dataset.hhRegistrationRequired = "true";
-    setTimeout(() => gate.querySelector("[data-hh-reg-first]")?.focus?.(), 0);
+    setTimeout(() => gate.querySelector(".hh-registration-card")?.focus?.({ preventScroll: true }), 0);
   }
 
   function hideGate() {
