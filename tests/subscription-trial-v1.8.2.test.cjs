@@ -89,7 +89,7 @@ test("February 29 trial advances one calendar month without becoming a fixed-day
 
 test("billing snapshot persists the authoritative computed subscription status to account access", () => {
   const billing = fs.readFileSync("supabase/functions/subscription-billing/index.ts", "utf8");
-  assert.match(billing, /if \(String\(access\.subscription_status \|\| ""\) !== String\(effectiveStatus \|\| ""\)\)/);
+  assert.match(billing, /if \(accessResult\.data && String\(access\.subscription_status \|\| ""\) !== String\(effectiveStatus \|\| ""\)\)/);
   assert.match(billing, /from\("account_access"\)[\s\S]*subscription_status:\s*effectiveStatus/);
 });
 

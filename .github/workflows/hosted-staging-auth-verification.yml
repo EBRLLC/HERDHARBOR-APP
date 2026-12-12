@@ -77,11 +77,8 @@ jobs:
     needs: validate
     if: >-
       github.repository == 'EBRLLC/HERDHARBOR-APP' &&
-      ((github.event_name == 'pull_request' &&
-        github.event.pull_request.head.repo.full_name == github.repository &&
-        github.event.pull_request.head.ref == 'release/2.0.5-coordinated' &&
-        github.event.pull_request.base.ref == 'main') ||
-       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/release/2.0.5-coordinated' && !inputs.probe_only))
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' && !inputs.probe_only
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     environment: staging
