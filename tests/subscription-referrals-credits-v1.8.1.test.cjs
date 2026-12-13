@@ -185,3 +185,80 @@ test("signup choice restores only when the entered email matches the stored choi
   assert.match(policy,/emailInput\?\.addEventListener\("input", restore\)/);
   assert.match(policy,/herdharbor:registration-choice/);
 });
+
+
+test("sign-in tab silent email prefill restores the matching pending plan without rebinding or overwriting edits", async () => {
+  const vm = require("node:vm");
+  const key = "herdharbor_registration_choice_v181";
+  const cache = new Map([[key, JSON.stringify({createdAt: Date.now(), email: "member@example.invalid", choice: {requestedPlan:"member",referralCode:"HH-1234ABCD"}})]]);
+  const timers = [];
+  const docEvents = new Map();
+  const formEvents = new Map();
+  let inserted = false;
+  let selected = "free";
+  const email = {value:"",addEventListener(){}};
+  const referralInput = {value:"",dataset:{},addEventListener(){}};
+  const status = {textContent:"",dataset:{}};
+  let validations = 0;
+  let submitted = null;
+  const form = {
+    dataset:{},
+    querySelector(selector) {
+      if (selector === '[data-hh-registration-choice="signup"]') return inserted ? {} : null;
+      if (selector === "#hh-signup-email") return email;
+      if (selector === "[data-hh-referral-input]") return referralInput;
+      if (selector === "[data-hh-referral-status]") return status;
+      if (selector === "[data-hh-signup-plan]:checked") return {value:selected};
+      const match = selector.match(/^\[data-hh-signup-plan\]\[value="([^"]+)"\]$/);
+      return match ? {set checked(v){if(v)selected=match[1]}} : null;
+    },
+    prepend(){inserted=true},
+    addEventListener(name, fn){const list=formEvents.get(name)||[];list.push(fn);formEvents.set(name,list)},
+    requestSubmit(){return submit()}
+  };
+  async function submit() {
+    let blocked=false;
+    for(const fn of formEvents.get("submit")||[]) await fn({currentTarget:form,preventDefault(){blocked=true},stopImmediatePropagation(){blocked=true}});
+    if(!blocked) submitted={plan:selected,referral:referralInput.value};
+  }
+  const document = {
+    readyState:"complete",
+    getElementById(id){return id==="hh-signup-form"?form:id==="hh-referral-policy-style"?{}:null},
+    createElement(){return {firstElementChild:{}}},
+    addEventListener(name,fn){docEvents.set(name,fn)}
+  };
+  vm.runInNewContext(policy,{
+    document,window:{},localStorage:{getItem:k=>cache.get(k)||null,setItem:(k,v)=>cache.set(k,v),removeItem:k=>cache.delete(k)},
+    setTimeout:fn=>timers.push(fn),
+    fetch:async()=>{validations++;return {ok:true,json:async()=>({valid:true})}}
+  });
+  assert.equal(selected,"free");
+  email.value=" MEMBER@example.invalid "; // Programmatic assignment, no input/change.
+  docEvents.get("click")({target:{closest:selector=>selector==="#hh-signup-tab"}});
+  while(timers.length) timers.shift()();
+  assert.equal(selected,"member");
+  assert.equal(referralInput.value,"HH-1234ABCD");
+  assert.equal(formEvents.get("submit").length,1);
+  selected="junior"; // Explicit same-email edit must survive revisiting the tab.
+  referralInput.value="";
+  docEvents.get("click")({target:{closest:selector=>selector==="#hh-signup-tab"}});
+  while(timers.length) timers.shift()();
+  assert.equal(selected,"junior");
+  assert.equal(referralInput.value,"");
+  await submit();
+  assert.equal(submitted.plan,"junior");
+  assert.equal(JSON.parse(cache.get(key)).choice.requestedPlan,"junior");
+  assert.equal(validations,0);
+  email.value="other@example.invalid";
+  for(const fn of formEvents.get("focusin"))fn();
+  assert.equal(selected,"free");
+  assert.equal(referralInput.value,"");
+  // Submission itself also handles a prefill that occurs before the tab callback.
+  cache.set(key,JSON.stringify({createdAt:Date.now(),email:"member@example.invalid",choice:{requestedPlan:"member",referralCode:"HH-1234ABCD"}}));
+  email.value="member@example.invalid";
+  await submit();
+  assert.equal(submitted.plan,"member");
+  assert.equal(submitted.referral,"HH-1234ABCD");
+  assert.equal(validations,1);
+  assert.equal(JSON.parse(cache.get(key)).email,"member@example.invalid");
+});
