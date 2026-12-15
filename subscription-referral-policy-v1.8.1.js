@@ -14,6 +14,7 @@
   let snapshotInFlight = null;
   let snapshotOwner = "";
   let snapshotGeneration = 0;
+  const signupRestorers = new WeakMap();
   const sessionUser = () => window.HerdHarborCloud?.getSession?.()?.user || null;
   const emailKey = value => String(value || "").trim().toLowerCase();
 
@@ -86,9 +87,10 @@
     };
   }
 
-  function fillChoice(form) {
-    const choice = readChoice(sessionUser()?.email);
-    const plan = signupPlan(window.HerdHarborCloud?.getSession?.()?.user?.user_metadata?.hh_signup_plan ?? choice?.requestedPlan);
+  function fillChoice(form, signup = false) {
+    const email = signup ? form.querySelector("#hh-signup-email")?.value : sessionUser()?.email;
+    const choice = readChoice(email);
+    const plan = signupPlan((signup ? undefined : sessionUser()?.user_metadata?.hh_signup_plan) ?? choice?.requestedPlan);
     const radio = form.querySelector(`[data-hh-signup-plan][value="${plan}"]`);
     if (radio) radio.checked = true;
     const input = form.querySelector("[data-hh-referral-input]");
@@ -144,6 +146,8 @@
 
   async function signupSubmit(event) {
     const form = event.currentTarget;
+    // Autofill and auth-tab assignments do not necessarily emit input/change.
+    signupRestorers.get(form)?.();
     const choice = formChoice(form);
     const email = emailKey(form.querySelector("#hh-signup-email")?.value);
     saveChoice(choice, email);
@@ -178,12 +182,40 @@
 
   function installSignup() {
     const form = document.getElementById("hh-signup-form");
-    if (!form || form.querySelector('[data-hh-registration-choice="signup"]')) return Boolean(form);
+    if (!form) return false;
+    if (form.querySelector('[data-hh-registration-choice="signup"]')) {
+      signupRestorers.get(form)?.();
+      return true;
+    }
     const holder = document.createElement("div");
     holder.innerHTML = markup("signup");
     const registration = form.querySelector("#hh-registration-fields");
     if (registration?.nextSibling) form.insertBefore(holder.firstElementChild, registration.nextSibling);
     else form.prepend(holder.firstElementChild);
+    // Restore only a pending choice for the email actually entered.
+    const emailInput = form.querySelector("#hh-signup-email");
+    let restoredEmail = "";
+    const restore = () => {
+      const email = emailKey(emailInput?.value);
+      if (email === restoredEmail) return;
+      const saved = readChoice(email);
+      if (saved || restoredEmail) fillChoice(form, true);
+      if (saved || restoredEmail) {
+        lastCode = "";
+        lastCodeValid = false;
+        message(form);
+      }
+      restoredEmail = saved ? email : "";
+    };
+    signupRestorers.set(form, restore);
+    restore();
+    emailInput?.addEventListener("input", restore);
+    emailInput?.addEventListener("change", restore);
+    // Reconcile a silent prefill before the user edits the plan or referral.
+    // Same-email interactions are no-ops, preserving deliberate changes.
+    form.addEventListener("focusin", restore, true);
+    form.addEventListener("pointerdown", restore, true);
+    form.addEventListener("keydown", restore, true);
     bindInput(form);
     form.addEventListener("submit", signupSubmit, true);
     return true;
@@ -212,6 +244,8 @@
       });
       if (owner !== sessionUser()?.id || !form.isConnected) return;
       if (!result?.complete) throw new Error("The signup choice could not be saved.");
+      clearSnapshot();
+      document.dispatchEvent(new CustomEvent("herdharbor:registration-choice", { detail: { userId: owner, requestedPlan: result.requestedPlan } }));
       message(form, result.referredBy ? "Referral ID verified and attached to this account." : "Signup choice saved.", "success");
       form.dataset.hhReferralGateResume = "1";
       if (submit) submit.disabled = false;

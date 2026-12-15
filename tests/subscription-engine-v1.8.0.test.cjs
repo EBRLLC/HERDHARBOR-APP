@@ -63,3 +63,30 @@ test("billing cache is scoped and in-flight account switches cannot publish prev
   e.applySnapshot({plan:"free",status:"free_adult"});
   assert.equal(JSON.parse(rows.get("herdharbor_subscription_engine_v1:b")).plan,"free");
 });
+
+test("registration waits out an older Free response and refreshes confirmed Member access",async()=>{
+  let resolveFirst, reads=0, accessRefreshes=0;
+  const data=new Map();
+  const localStorage={length:0,getItem:k=>data.get(k)||null,setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k),key:()=>null};
+  const document={readyState:"loading",documentElement:{dataset:{},classList:{contains:()=>false}},addEventListener(){},dispatchEvent(){},getElementById(){return null},querySelector(){return null},querySelectorAll(){return[]},visibilityState:"hidden"};
+  const window={document,localStorage,HerdHarborCloud:{getSession:()=>({user:{id:"member-test"}}),refreshAccess:async()=>{accessRefreshes++}},setTimeout,clearTimeout,setInterval(){return 1},clearInterval(){},addEventListener(){}};
+  const c=vm.createContext({window,document,localStorage,CustomEvent:class{constructor(type,o){this.type=type;this.detail=o?.detail}},MutationObserver:class{},Intl,URL,Date,Number,Math,JSON,String,Set,Object,Array,Boolean,console,structuredClone});
+  vm.runInContext(source,c);
+  const e=window.HerdHarborSubscriptionEngine;
+  e.configureProvider({name:"stripe",getSubscriptionSnapshot:()=>{
+    reads++;
+    if(reads===1)return new Promise(r=>{resolveFirst=r});
+    return Promise.resolve({plan:"member",status:"trialing",requestedPlan:"member",initialTrial:true,maxActiveAnimals:null});
+  }});
+  const first=e.refresh({force:true});await Promise.resolve();
+  const after=e.refreshAfterRegistration();
+  assert.equal(reads,1,"must not mistake the old in-flight request for a fresh one");
+  resolveFirst({plan:"free",status:"free_adult",maxActiveAnimals:5});
+  await first;
+  const result=await after;
+  assert.equal(reads,2);
+  assert.equal(accessRefreshes,1);
+  assert.equal(result.plan,"member");
+  assert.equal(result.requestedPlan,"member");
+  assert.equal(e.getState().maxActiveAnimals,null);
+});
