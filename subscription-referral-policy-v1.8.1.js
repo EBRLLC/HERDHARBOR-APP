@@ -14,6 +14,7 @@
   let snapshotInFlight = null;
   let snapshotOwner = "";
   let snapshotGeneration = 0;
+  const signupRestorers = new WeakMap();
   const sessionUser = () => window.HerdHarborCloud?.getSession?.()?.user || null;
   const emailKey = value => String(value || "").trim().toLowerCase();
 
@@ -145,6 +146,8 @@
 
   async function signupSubmit(event) {
     const form = event.currentTarget;
+    // Autofill and auth-tab assignments do not necessarily emit input/change.
+    signupRestorers.get(form)?.();
     const choice = formChoice(form);
     const email = emailKey(form.querySelector("#hh-signup-email")?.value);
     saveChoice(choice, email);
@@ -179,7 +182,11 @@
 
   function installSignup() {
     const form = document.getElementById("hh-signup-form");
-    if (!form || form.querySelector('[data-hh-registration-choice="signup"]')) return Boolean(form);
+    if (!form) return false;
+    if (form.querySelector('[data-hh-registration-choice="signup"]')) {
+      signupRestorers.get(form)?.();
+      return true;
+    }
     const holder = document.createElement("div");
     holder.innerHTML = markup("signup");
     const registration = form.querySelector("#hh-registration-fields");
@@ -193,11 +200,22 @@
       if (email === restoredEmail) return;
       const saved = readChoice(email);
       if (saved || restoredEmail) fillChoice(form, true);
+      if (saved || restoredEmail) {
+        lastCode = "";
+        lastCodeValid = false;
+        message(form);
+      }
       restoredEmail = saved ? email : "";
     };
+    signupRestorers.set(form, restore);
     restore();
     emailInput?.addEventListener("input", restore);
     emailInput?.addEventListener("change", restore);
+    // Reconcile a silent prefill before the user edits the plan or referral.
+    // Same-email interactions are no-ops, preserving deliberate changes.
+    form.addEventListener("focusin", restore, true);
+    form.addEventListener("pointerdown", restore, true);
+    form.addEventListener("keydown", restore, true);
     bindInput(form);
     form.addEventListener("submit", signupSubmit, true);
     return true;
