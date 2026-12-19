@@ -13,12 +13,14 @@ create table storage.objects(bucket_id text references storage.buckets(id),name 
 alter table storage.objects enable row level security;
 grant usage on schema storage to service_role,authenticated,anon;
 grant select,insert on storage.objects to service_role,authenticated,anon;
+create policy fixture_service_access on storage.objects for all to service_role using(true) with check(true);
 create policy fixture_broad_access on storage.objects for all to authenticated using(true) with check(true);
-create table public.herdharbor_sync_records(user_id uuid,namespace text,record_id text,deleted_at timestamptz,primary key(user_id,namespace,record_id));
-grant select on public.herdharbor_sync_records to service_role;
+create table public.herdharbor_sync_records(user_id uuid,namespace text,record_id text,payload jsonb not null default '{}'::jsonb,deleted_at timestamptz,primary key(user_id,namespace,record_id));
+create table public.herdharbor_sync_manifest(user_id uuid primary key,cutover_stage text not null);
+grant select on public.herdharbor_sync_records,public.herdharbor_sync_manifest to service_role;
 \ir ../v2.0.6-electronic-signatures.sql
 insert into auth.users values('00000000-0000-4000-8000-000000000001'),('00000000-0000-4000-8000-000000000002');
-insert into public.herdharbor_sync_records values('00000000-0000-4000-8000-000000000001','animals','a',null);
+insert into public.herdharbor_sync_records(user_id,namespace,record_id,deleted_at) values('00000000-0000-4000-8000-000000000001','animals','a',null);
 do $$
 begin
  if has_table_privilege('authenticated','public.hh_signing_requests','SELECT') or has_table_privilege('anon','public.hh_signing_submissions','SELECT') or has_table_privilege('service_role','public.hh_signing_events','UPDATE') or has_table_privilege('service_role','public.hh_signing_events','DELETE') or has_table_privilege('service_role','public.hh_signing_submissions','UPDATE') then raise exception 'unsafe signing grant'; end if;

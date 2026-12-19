@@ -126,6 +126,7 @@ begin
   execute format('alter table public.hh_signing_%I enable row level security',tbl);
   execute format('revoke all on public.hh_signing_%I from public, anon, authenticated, service_role',tbl);
   execute format('grant select, insert on public.hh_signing_%I to service_role',tbl);
+  execute format('create policy hh_signing_service_access on public.hh_signing_%I for all to service_role using (true) with check (true)',tbl);
  end loop;
 end $$;
 grant update on public.hh_signing_templates,public.hh_signing_requests,public.hh_signing_challenges,public.hh_signing_jobs to service_role;
@@ -312,6 +313,83 @@ begin
  update public.hh_signing_jobs set state='done',completed_at=clock_timestamp(),lease_id=null,lease_until=null where id=p_job;
  return true;
 end $$;
+
+-- Create a revision only after the private source was uploaded. No existing
+-- revision may be edited; template archive state does not change issued requests.
+create function public.hh_signing_save_template(p_owner uuid,p_template uuid,p_revision uuid,p_title text,p_description text,p_category text,p_source_hash text,p_layout_hash text,p_pages integer,p_fields jsonb,p_new boolean)
+returns uuid language plpgsql security invoker set search_path='' as $
+declare v_path text; n integer;
+begin
+ v_path:=p_owner::text||'/templates/'||p_template::text||'/'||p_revision::text||'.pdf';
+ if not exists(select 1 from storage.objects where bucket_id='herdharbor-signing' and name=v_path) then raise exception 'Source unavailable'; end if;
+ if p_new then
+  insert into public.hh_signing_templates(id,owner_id,title,description,category) values(p_template,p_owner,btrim(p_title),p_description,p_category);
+ else
+  perform 1 from public.hh_signing_templates where id=p_template and owner_id=p_owner and archived_at is null for update;
+  if not found then raise exception 'Template unavailable'; end if;
+  update public.hh_signing_templates set title=btrim(p_title),description=p_description,category=p_category where id=p_template and owner_id=p_owner;
+ end if;
+ select coalesce(max(revision),0)+1 into n from public.hh_signing_revisions where owner_id=p_owner and template_id=p_template;
+ insert into public.hh_signing_revisions(id,owner_id,template_id,revision,source_path,source_hash,layout_hash,page_count,fields)
+ values(p_revision,p_owner,p_template,n,v_path,p_source_hash,p_layout_hash,p_pages,p_fields);
+ return p_revision;
+end $;
+
+-- Read only authoritative normalized rows, never the whole-profile JSON.
+-- Membership in the live array manifest prevents orphan rows from being used.
+create function public.hh_signing_lookup(p_owner uuid,p_key text,p_id text)
+returns jsonb language plpgsql stable security invoker set search_path='' as $
+declare answer jsonb; n integer;
+begin
+ select count(*), jsonb_agg(jsonb_build_object('record_id',r.record_id,'value',r.payload->'value'))->0 into n,answer
+ from public.herdharbor_sync_records r
+ where r.user_id=p_owner and r.namespace='legacy-state' and r.deleted_at is null
+ and r.payload->>'kind'='array_item' and r.payload->>'key'=p_key and r.payload->'value'->>'id'=p_id
+ and exists(select 1 from public.herdharbor_sync_records m where m.user_id=r.user_id and m.namespace=r.namespace and m.deleted_at is null and m.payload->>'kind'='array_manifest' and m.payload->>'key'=p_key and (m.payload->'item_record_ids') ? r.record_id);
+ if n<>1 then raise exception 'Related record unavailable or ambiguous'; end if;
+ return answer;
+end $;
+
+create function public.hh_signing_load_context(p_owner uuid,p_sale text default null,p_customer text default null,p_animal text default null)
+returns jsonb language plpgsql stable security invoker set search_path='' as $
+declare s jsonb; c jsonb; a jsonb; profile jsonb; animals jsonb:='[]'; payments jsonb:='[]'; item jsonb; selected boolean:=false;
+begin
+ if not exists(select 1 from public.herdharbor_sync_manifest where user_id=p_owner and cutover_stage='normalized') then
+  if p_sale is not null or p_customer is not null or p_animal is not null then raise exception 'Sync records before sending a linked agreement'; end if;
+  return jsonb_build_object('profile','{}'::jsonb,'sale',null,'customer',null,'animals','[]'::jsonb,'payments','[]'::jsonb);
+ end if;
+ select r.payload->'value' into profile from public.herdharbor_sync_records r
+ where r.user_id=p_owner and r.namespace='legacy-state' and r.deleted_at is null and r.payload->>'kind'='root_value' and r.payload->>'key'='profile' limit 1;
+ if p_sale is not null then
+  s:=public.hh_signing_lookup(p_owner,'sales',p_sale);
+  if nullif(s->'value'->>'customerId','') is null then raise exception 'Sale customer unavailable'; end if;
+  if p_customer is not null and p_customer<>s->'value'->>'customerId' then raise exception 'Customer does not match sale'; end if;
+  p_customer:=s->'value'->>'customerId';
+  if jsonb_typeof(s->'value'->'items') is distinct from 'array' or jsonb_array_length(s->'value'->'items')>18 then raise exception 'Sale items unavailable or too numerous'; end if;
+  for item in select value from jsonb_array_elements(s->'value'->'items') loop
+   if nullif(item->>'animalId','') is null then continue; end if;
+   a:=public.hh_signing_lookup(p_owner,'animals',item->>'animalId');
+   if not exists(select 1 from jsonb_array_elements(animals) x where x->>'record_id'=a->>'record_id') then animals:=animals||jsonb_build_array(a); end if;
+   if p_animal is not null and item->>'animalId'=p_animal then selected:=true; end if;
+  end loop;
+  if p_animal is not null and not selected then raise exception 'Animal does not match sale'; end if;
+  select coalesce(jsonb_agg(r.payload->'value'),'[]'::jsonb) into payments from public.herdharbor_sync_records r
+  where r.user_id=p_owner and r.namespace='legacy-state' and r.deleted_at is null and r.payload->>'kind'='array_item' and r.payload->>'key'='payments' and r.payload->'value'->>'saleId'=p_sale
+  and exists(select 1 from public.herdharbor_sync_records m where m.user_id=r.user_id and m.namespace=r.namespace and m.deleted_at is null and m.payload->>'kind'='array_manifest' and m.payload->>'key'='payments' and (m.payload->'item_record_ids') ? r.record_id);
+ elsif p_animal is not null then
+  animals:=jsonb_build_array(public.hh_signing_lookup(p_owner,'animals',p_animal));
+ end if;
+ if p_customer is not null then c:=public.hh_signing_lookup(p_owner,'customers',p_customer); end if;
+ return jsonb_build_object('profile',coalesce(profile,'{}'::jsonb),'sale',s,'customer',c,'animals',animals,'payments',payments);
+end $;
+
+-- Verification of the SQL-native chain is deliberately separate from the older
+-- JavaScript draft chain (which used a different canonical serialization).
+create function public.hh_signing_verify_chain(p_id uuid)
+returns boolean language sql stable security invoker set search_path='' as $
+ select count(*)>0 and min(sequence)=1 and max(sequence)=count(*) and bool_and(previous_hash is not distinct from previous_expected and event_hash=encode(sha256(convert_to(jsonb_build_object('sequence',sequence,'previous',previous_hash,'event',event)::text,'UTF8')),'hex'))
+ from (select sequence,previous_hash,event_hash,event,lag(event_hash) over(order by sequence) previous_expected from public.hh_signing_events where request_id=p_id) chain;
+$;
 
 -- Revoke default PUBLIC execute on every new function (including invoker RPCs).
 do $$
