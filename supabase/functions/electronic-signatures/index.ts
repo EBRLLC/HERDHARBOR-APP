@@ -1,7 +1,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2.111.0";
 import { Buffer } from "node:buffer";
 import core from "../_shared/electronic-signature-core.cjs";
-import { inspectPdf, renderSignedPdf, MAX_UPLOAD } from "../_shared/signing-pdf.mjs";
+import { inspectPdf, renderSignedPdf, renderAuditCertificate, MAX_UPLOAD } from "../_shared/signing-pdf.mjs";
 import { CONSENT_VERSION, CONSENT_TEXT, CONTEXT_FIELDS, buildContext, normalizeEmail, createSecrets, signingUrl } from "../_shared/signing-runtime.mjs";
 
 const { digest, canonical, issueToken, verifyToken, validateFields, validateSubmission, resolveSubmission, prefillValues }=core;
@@ -189,7 +189,9 @@ async function ownerAction(admin:Admin,u:any,b:AnyRecord){
   const events=data(await admin.from("hh_signing_events").select("sequence,previous_hash,event_hash,event").eq("request_id",r.id).order("sequence"));
   const submission=data(await admin.from("hh_signing_submissions").select("submission_hash,signer_email,challenge_id,verified_at,accepted_at,consent_version").eq("request_id",r.id).maybeSingle());
   const valid=data(await admin.rpc("hh_signing_verify_chain",{p_id:r.id}));
-  return {id:r.id,title:t.title,sourceHash:rev.source_hash,layoutHash:rev.layout_hash,contextHash:r.context_hash,finalHash:r.final_hash,consentVersion:r.consent_version,consentText:r.consent_text,chainValid:valid,events,submission};
+  const evidence={id:r.id,title:t.title,sourceHash:rev.source_hash,layoutHash:rev.layout_hash,contextHash:r.context_hash,finalHash:r.final_hash,consentVersion:r.consent_version,consentText:r.consent_text,chainValid:valid,events,submission};
+  const pdf=await renderAuditCertificate(evidence);
+  return {...evidence,pdfBase64:Buffer.from(pdf).toString("base64")};
  }
  return fail("Unknown document action",404);
 }

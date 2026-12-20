@@ -89,3 +89,31 @@ export async function renderSignedPdf(source,fields,values,{fontBytes,fontkit}={
  if(result.length>40*1024*1024)throw Error("Completed PDF is too large");
  return result;
 }
+
+/** Human-readable evidence report, not a claim of certificate-backed digital signing. */
+export async function renderAuditCertificate(evidence){
+ const doc=await PDFDocument.create(),font=await doc.embedFont(StandardFonts.Helvetica),bold=await doc.embedFont(StandardFonts.HelveticaBold);
+ // Preserve unsupported characters losslessly as Unicode escape notation rather than dropping them.
+ const safe=value=>String(value??"Not recorded").replace(/[^\x20-\x7e\r\n]/gu,c=>"U+"+c.codePointAt(0).toString(16).toUpperCase().padStart(4,"0"));
+ let page,y;
+ function next(){
+  page=doc.addPage([612,792]);y=748;
+  page.drawText("HERDHARBOR  /  DOCUMENT AUDIT REPORT",{x:42,y,size:12,font:bold,color:rgb(.07,.2,.33)});y-=28;
+ }
+ function line(value,heavy=false){
+  const f=heavy?bold:font;
+  for(const part of wrap(safe(value),f,10,528)){
+   if(y<48)next();page.drawText(part||" ",{x:42,y,size:10,font:f});y-=15;
+  }
+ }
+ next();
+ line("Agreement: "+evidence.title,true);line("Request: "+evidence.id);
+ line("Audit chain: "+(evidence.chainValid===true?"Verified against stored events":"NOT VERIFIED"));
+ line("This report records electronic signature evidence. It is not a certificate-authority digital signature.");
+ for(const [label,key] of [["Original SHA-256","sourceHash"],["Field layout SHA-256","layoutHash"],["Issued context SHA-256","contextHash"],["Completed PDF SHA-256","finalHash"],["Consent version","consentVersion"],["Consent text","consentText"]])line(label+": "+(evidence[key]??"Not recorded"));
+ y-=8;line("Submission evidence",true);line(JSON.stringify(evidence.submission??null));
+ y-=8;line("Audit events (ordered)",true);
+ for(const event of evidence.events??[]){line("Event "+event.sequence,true);line("Previous hash: "+(event.previous_hash??"None"));line("Event hash: "+event.event_hash);line(JSON.stringify(event.event));y-=8;}
+ const pages=doc.getPages();pages.forEach((p,i)=>p.drawText("Page "+(i+1)+" of "+pages.length,{x:42,y:28,size:9,font}));
+ return await doc.save({useObjectStreams:false});
+}
