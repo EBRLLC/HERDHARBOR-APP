@@ -279,6 +279,9 @@ create function public.hh_signing_job_finish(p_job uuid,p_lease uuid,p_success b
 returns boolean language plpgsql security invoker set search_path='' as $$
 declare j public.hh_signing_jobs%rowtype;
 begin
+ select * into j from public.hh_signing_jobs where id=p_job;
+ if not found then return false; end if;
+ perform 1 from public.hh_signing_requests where id=j.request_id for update;
  select * into j from public.hh_signing_jobs where id=p_job for update;
  if not found or j.state<>'leased' or j.lease_id is distinct from p_lease or j.lease_until<=clock_timestamp() then return false; end if;
  -- Finalization must use hh_signing_complete to commit the artifact and both emails.
@@ -291,8 +294,10 @@ begin
   last_error=case when p_success then null when p_retryable then 'delivery_retry' else 'delivery_terminal' end,
   available_at=clock_timestamp()+make_interval(secs=>least(3600,30*(2^attempts)::integer)),
   lease_id=null,lease_until=null where id=p_job;
+ if p_success then perform public.hh_signing_append_event(j.request_id,jsonb_build_object('type','email_provider_accepted','kind',j.kind,'provider_id',left(p_provider_id,200)));
+ elsif not p_retryable or j.attempts>=8 then perform public.hh_signing_append_event(j.request_id,jsonb_build_object('type','processing_failed','kind',j.kind)); end if;
  return true;
-end $$;
+end $;
 
 create function public.hh_signing_complete(p_job uuid,p_lease uuid,p_final_hash text)
 returns boolean language plpgsql security invoker set search_path='' as $$
@@ -390,6 +395,37 @@ returns boolean language sql stable security invoker set search_path='' as $
  select count(*)>0 and min(sequence)=1 and max(sequence)=count(*) and bool_and(previous_hash is not distinct from previous_expected and event_hash=encode(sha256(convert_to(jsonb_build_object('sequence',sequence,'previous',previous_hash,'event',event)::text,'UTF8')),'hex'))
  from (select sequence,previous_hash,event_hash,event,lag(event_hash) over(order by sequence) previous_expected from public.hh_signing_events where request_id=p_id) chain;
 $;
+
+create function public.hh_signing_open(p_id uuid,p_token_hash text)
+returns boolean language plpgsql security invoker set search_path='' as $
+declare r public.hh_signing_requests%rowtype;
+begin
+ select * into r from public.hh_signing_requests where id=p_id for update;
+ if not found or r.status<>'sent' or r.expires_at<=clock_timestamp() or r.token_hash is distinct from p_token_hash then return false; end if;
+ if not exists(select 1 from public.hh_signing_events where request_id=p_id and event->>'type'='document_opened') then
+  perform public.hh_signing_append_event(p_id,jsonb_build_object('type','document_opened'));
+ end if;
+ return true;
+end $;
+
+-- Reissue rotates the bearer token and invalidates old verification sessions.
+-- The new secret is encrypted in the durable mail job, not stored in cleartext.
+create function public.hh_signing_resend(p_id uuid,p_owner uuid,p_hash text,p_envelope text,p_kind text,p_nonce uuid)
+returns boolean language plpgsql security invoker set search_path='' as $
+declare r public.hh_signing_requests%rowtype;
+begin
+ if p_kind not in ('invite','reminder') or p_envelope is null or length(p_envelope)<40 then return false; end if;
+ select * into r from public.hh_signing_requests where id=p_id and owner_id=p_owner for update;
+ if not found or r.status<>'sent' or r.expires_at<=clock_timestamp() then return false; end if;
+ if exists(select 1 from public.hh_signing_jobs where request_id=p_id and kind in ('invite','reminder') and created_at>clock_timestamp()-interval '60 seconds') or
+ (select count(*) from public.hh_signing_jobs where request_id=p_id and kind in ('invite','reminder') and created_at>clock_timestamp()-interval '24 hours')>=10 then return false; end if;
+ update public.hh_signing_requests set token_hash=p_hash where id=p_id;
+ update public.hh_signing_challenges set attempts=5,session_hash=null,session_expires_at=null,expires_at=least(expires_at,clock_timestamp()) where request_id=p_id and created_at<clock_timestamp();
+ update public.hh_signing_jobs set state='cancelled',secret_envelope=null,lease_id=null,lease_until=null where request_id=p_id and kind in ('invite','verify','reminder') and state='queued';
+ perform public.hh_signing_append_event(p_id,jsonb_build_object('type','invitation_reissued','kind',p_kind));
+ insert into public.hh_signing_jobs(request_id,kind,dedupe_key,secret_envelope) values(p_id,p_kind,p_id::text||':'||p_kind||':'||p_nonce::text,p_envelope);
+ return true;
+end $;
 
 -- Revoke default PUBLIC execute on every new function (including invoker RPCs).
 do $$
