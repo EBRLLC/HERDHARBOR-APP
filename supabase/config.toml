@@ -61,3 +61,8 @@ verify_jwt = false
 # Public website media is validated against active Marketplace listings/profiles,
 # then signed with service-role access so raw Storage paths never reach guests.
 verify_jwt = false
+
+[functions.electronic-signatures]
+# Public signer and worker operations authenticate their own scoped credentials.
+# Breeder operations separately validate the current Auth user and account.
+verify_jwt = false
