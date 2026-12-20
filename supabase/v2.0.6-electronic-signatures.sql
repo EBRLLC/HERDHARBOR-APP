@@ -297,7 +297,7 @@ begin
  if p_success then perform public.hh_signing_append_event(j.request_id,jsonb_build_object('type','email_provider_accepted','kind',j.kind,'provider_id',left(p_provider_id,200)));
  elsif not p_retryable or j.attempts>=8 then perform public.hh_signing_append_event(j.request_id,jsonb_build_object('type','processing_failed','kind',j.kind)); end if;
  return true;
-end $;
+end $$;
 
 create function public.hh_signing_complete(p_job uuid,p_lease uuid,p_final_hash text)
 returns boolean language plpgsql security invoker set search_path='' as $$
@@ -322,7 +322,7 @@ end $$;
 -- Create a revision only after the private source was uploaded. No existing
 -- revision may be edited; template archive state does not change issued requests.
 create function public.hh_signing_save_template(p_owner uuid,p_template uuid,p_revision uuid,p_title text,p_description text,p_category text,p_source_hash text,p_layout_hash text,p_pages integer,p_fields jsonb,p_new boolean)
-returns uuid language plpgsql security invoker set search_path='' as $
+returns uuid language plpgsql security invoker set search_path='' as $$
 declare v_path text; n integer;
 begin
  v_path:=p_owner::text||'/templates/'||p_template::text||'/'||p_revision::text||'.pdf';
@@ -338,12 +338,12 @@ begin
  insert into public.hh_signing_revisions(id,owner_id,template_id,revision,source_path,source_hash,layout_hash,page_count,fields)
  values(p_revision,p_owner,p_template,n,v_path,p_source_hash,p_layout_hash,p_pages,p_fields);
  return p_revision;
-end $;
+end $$;
 
 -- Read only authoritative normalized rows, never the whole-profile JSON.
 -- Membership in the live array manifest prevents orphan rows from being used.
 create function public.hh_signing_lookup(p_owner uuid,p_key text,p_id text)
-returns jsonb language plpgsql stable security invoker set search_path='' as $
+returns jsonb language plpgsql stable security invoker set search_path='' as $$
 declare answer jsonb; n integer;
 begin
  select count(*), jsonb_agg(jsonb_build_object('record_id',r.record_id,'value',r.payload->'value'))->0 into n,answer
@@ -353,10 +353,10 @@ begin
  and exists(select 1 from public.herdharbor_sync_records m where m.user_id=r.user_id and m.namespace=r.namespace and m.deleted_at is null and m.payload->>'kind'='array_manifest' and m.payload->>'key'=p_key and (m.payload->'item_record_ids') ? r.record_id);
  if n<>1 then raise exception 'Related record unavailable or ambiguous'; end if;
  return answer;
-end $;
+end $$;
 
 create function public.hh_signing_load_context(p_owner uuid,p_sale text default null,p_customer text default null,p_animal text default null)
-returns jsonb language plpgsql stable security invoker set search_path='' as $
+returns jsonb language plpgsql stable security invoker set search_path='' as $$
 declare s jsonb; c jsonb; a jsonb; profile jsonb; animals jsonb:='[]'; payments jsonb:='[]'; item jsonb; selected boolean:=false;
 begin
  if not exists(select 1 from public.herdharbor_sync_manifest where user_id=p_owner and cutover_stage='normalized') then
@@ -386,18 +386,18 @@ begin
  end if;
  if p_customer is not null then c:=public.hh_signing_lookup(p_owner,'customers',p_customer); end if;
  return jsonb_build_object('profile',coalesce(profile,'{}'::jsonb),'sale',s,'customer',c,'animals',animals,'payments',payments);
-end $;
+end $$;
 
 -- Verification of the SQL-native chain is deliberately separate from the older
 -- JavaScript draft chain (which used a different canonical serialization).
 create function public.hh_signing_verify_chain(p_id uuid)
-returns boolean language sql stable security invoker set search_path='' as $
+returns boolean language sql stable security invoker set search_path='' as $$
  select count(*)>0 and min(sequence)=1 and max(sequence)=count(*) and bool_and(previous_hash is not distinct from previous_expected and event_hash=encode(sha256(convert_to(jsonb_build_object('sequence',sequence,'previous',previous_hash,'event',event)::text,'UTF8')),'hex'))
  from (select sequence,previous_hash,event_hash,event,lag(event_hash) over(order by sequence) previous_expected from public.hh_signing_events where request_id=p_id) chain;
-$;
+$$;
 
 create function public.hh_signing_open(p_id uuid,p_token_hash text)
-returns boolean language plpgsql security invoker set search_path='' as $
+returns boolean language plpgsql security invoker set search_path='' as $$
 declare r public.hh_signing_requests%rowtype;
 begin
  select * into r from public.hh_signing_requests where id=p_id for update;
@@ -406,12 +406,12 @@ begin
   perform public.hh_signing_append_event(p_id,jsonb_build_object('type','document_opened'));
  end if;
  return true;
-end $;
+end $$;
 
 -- Reissue rotates the bearer token and invalidates old verification sessions.
 -- The new secret is encrypted in the durable mail job, not stored in cleartext.
 create function public.hh_signing_resend(p_id uuid,p_owner uuid,p_hash text,p_envelope text,p_kind text,p_nonce uuid)
-returns boolean language plpgsql security invoker set search_path='' as $
+returns boolean language plpgsql security invoker set search_path='' as $$
 declare r public.hh_signing_requests%rowtype;
 begin
  if p_kind not in ('invite','reminder') or p_envelope is null or length(p_envelope)<40 then return false; end if;
@@ -425,7 +425,7 @@ begin
  perform public.hh_signing_append_event(p_id,jsonb_build_object('type','invitation_reissued','kind',p_kind));
  insert into public.hh_signing_jobs(request_id,kind,dedupe_key,secret_envelope) values(p_id,p_kind,p_id::text||':'||p_kind||':'||p_nonce::text,p_envelope);
  return true;
-end $;
+end $$;
 
 -- Revoke default PUBLIC execute on every new function (including invoker RPCs).
 do $$
