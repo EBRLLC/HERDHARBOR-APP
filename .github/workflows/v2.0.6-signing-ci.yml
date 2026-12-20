@@ -34,14 +34,12 @@ jobs:
         run: deno check --node-modules-dir=auto supabase/functions/electronic-signatures/index.ts
       - name: Resolve pinned PDF.js build dependencies
         if: always()
+        run: npm ci --prefix scripts/signing-toolchain --ignore-scripts --omit=optional --no-audit --no-fund
+      - name: Validate document browser modules
         run: |
-          if [ -f scripts/signing-toolchain/package-lock.json ]; then
-            npm ci --prefix scripts/signing-toolchain --ignore-scripts --omit=optional --no-audit --no-fund
-          else
-            npm install --prefix scripts/signing-toolchain --ignore-scripts --omit=optional --no-audit --no-fund
-            echo 'HH_SIGNING_LOCK_BEGIN'
-            cat scripts/signing-toolchain/package-lock.json
-            echo 'HH_SIGNING_LOCK_END'
-          fi
+          node --check signing-dashboard.mjs
+          node --check signing-portal.mjs
+          node --check signing-pdf-viewer.mjs
+          node --check signing-navigation-v2.0.6.js
       - name: Build local PDF preview assets
         run: node scripts/build-signing-assets.mjs
