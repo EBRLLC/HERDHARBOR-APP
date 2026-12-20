@@ -28,10 +28,12 @@ jobs:
       - name: Signing domain regression tests
         run: node --test tests/electronic-signature-*.test.cjs
       - name: Actual PDF processing and geometry tests
-        run: deno test --no-check supabase/tests/signing-pdf-runtime.test.mjs
+        run: deno test --node-modules-dir=auto --no-check supabase/tests/signing-pdf-runtime.test.mjs
       - name: Edge Function typecheck
+        if: always()
         run: deno check --node-modules-dir=auto supabase/functions/electronic-signatures/index.ts
       - name: Resolve pinned PDF.js build dependencies
+        if: always()
         run: |
           if [ -f scripts/signing-toolchain/package-lock.json ]; then
             npm ci --prefix scripts/signing-toolchain --ignore-scripts --omit=optional --no-audit --no-fund
