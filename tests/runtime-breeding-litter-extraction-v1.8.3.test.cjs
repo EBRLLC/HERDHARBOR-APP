@@ -271,3 +271,79 @@ test("litter render indexes offspring membership instead of scanning all animals
   assert.doesNotMatch(body, /offspringForLitter\(litter\)/);
   assert.doesNotMatch(body, /stateNow\(\)\.animals\.filter/);
 });
+
+
+// Exercise the real initial birth form submit handler with a minimal DOM adapter.
+// Capture the candidate at saveState to prove it is already internally consistent.
+function submitInitialBirth(counts={},options={}){
+  const state=stateFixture();
+  state.breedings.push({id:"b1",femaleId:"doe",maleId:"buck",status:"Due soon",breedingDate:"2026-11-01",dueDate:"2026-12-02"});
+  const before=structuredClone(state);
+  let submitted,closed=0,rendered=0;
+  const commits=[],messages=[];
+  const form={dataset:{},addEventListener(type,handler){if(type==="submit")submitted=handler;}};
+  const inputs=new Map();
+  const values={breedingId:"b1",damId:"doe",sireId:"buck",birthDate:"2026-12-02",
+    expectedWeanDate:"2027-01-13",bornAlive:"3",stillborn:"0",fosteredIn:"0",
+    fosteredOut:"0",lostBeforeWeaning:"3",weaned:"0",offspringPrefix:"WT",...counts};
+  const deps=stubDeps(state);
+  deps.$=(selector)=>{
+    if(selector==="#litter-form")return form;
+    if(selector==="#delete-litter")return null;
+    if(!inputs.has(selector))inputs.set(selector,{value:"",addEventListener(){}});
+    return inputs.get(selector);
+  };
+  deps.saveState=()=>{commits.push(structuredClone(state));return options.save!==false;};
+  deps.closeModal=()=>closed++;
+  deps.renderCurrentView=()=>rendered++;
+  deps.toast=(message)=>messages.push(message);
+  deps.allowsAnimalTransition=()=>options.allow!==false;
+  const api=extracted.create(deps);
+  const original=global.FormData;
+  try{
+    global.FormData=class {constructor(){return Object.entries(values);}};
+    api.openLitterForm("","b1");
+    assert.equal(form.dataset.hhInitialBirth,"1");
+    assert.equal(typeof submitted,"function");
+    submitted({preventDefault(){},currentTarget:form});
+  }finally{global.FormData=original;}
+  return {state,before,commits,messages,closed,rendered};
+}
+test("initial birth records three deceased profiles and all birth metadata in one durable transaction",()=>{
+  const h=submitInitialBirth();
+  assert.equal(h.commits.length,1);
+  assert.equal(h.closed,1);
+  assert.equal(h.rendered,1);
+  const saved=h.commits[0],litter=saved.litters[0];
+  assert.equal(litter.bornAlive,"3");
+  assert.equal(litter.lostBeforeWeaning,"3");
+  assert.equal(litter.offspringIds.length,3);
+  assert.equal(saved.animals.filter(a=>a.sourceBirthId===litter.id&&a.status==="Deceased").length,3);
+  assert.equal(saved.animals.filter(a=>a.sourceBirthId===litter.id&&a.status!=="Deceased").length,0);
+  assert.equal(saved.breedings[0].status,"Delivered");
+  assert.equal(saved.breedings[0].litterId,litter.id);
+  assert.equal(saved.tasks.filter(t=>t.sourceType==="birth"&&!t.completed).length,0);
+});
+test("partial loss saves exactly the remaining live offspring and a weaning reminder",()=>{
+  const h=submitInitialBirth({bornAlive:"5",lostBeforeWeaning:"2",stillborn:"1"});
+  assert.equal(h.commits.length,1);
+  const saved=h.commits[0],litter=saved.litters[0];
+  assert.equal(saved.animals.filter(a=>a.sourceBirthId===litter.id&&a.status==="Active").length,3);
+  assert.equal(saved.animals.filter(a=>a.sourceBirthId===litter.id&&a.status==="Deceased").length,2);
+  assert.equal(litter.stillborn,"1");
+  assert.equal(saved.tasks.filter(t=>t.sourceType==="birth"&&!t.completed).length,1);
+});
+test("invalid counts, animal-limit denial and storage failure cannot leave half-saved births or offspring",()=>{
+  for(const h of [
+    submitInitialBirth({lostBeforeWeaning:"4"}),
+    submitInitialBirth({lostBeforeWeaning:"1"},{allow:false}),
+    submitInitialBirth({lostBeforeWeaning:"1"},{save:false})
+  ]){
+    assert.deepEqual(h.state,h.before);
+    assert.equal(h.closed,0);
+    assert.equal(h.rendered,0);
+  }
+});
+test("initial birth capture hook never schedules the legacy second offspring commit",()=>{
+  assert.match(lifecycleSource,/if\(form\.dataset\?\.hhInitialBirth==="1"\)return;/);
+});

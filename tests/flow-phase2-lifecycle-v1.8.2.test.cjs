@@ -111,3 +111,60 @@ test('offspring disposition reflects retained, sale and transfer state',()=>{
   assert.equal(Lifecycle.offspringDisposition({sales:[{status:'Completed',items:[{animalId:'a3'}]}],transfers:[]},{id:'a3',status:'Sold'}),'Sold');
   assert.equal(Lifecycle.offspringDisposition({sales:[],transfers:[]},{id:'a4',status:'Active',ownershipHistory:[{type:'transfer',date:'2026-01-01'}]}),'Transferred');
 });
+
+
+function birthLossFixture(counts={}){
+  const litter={id:"loss-litter",damId:"doe",sireId:"buck",birthDate:"2026-12-01",
+    bornAlive:"3",stillborn:"0",lostBeforeWeaning:"3",fosteredIn:"0",fosteredOut:"0",weaned:"0",...counts};
+  const state={animals:[{id:"doe",name:"Doe",species:"Rabbit"},{id:"buck",name:"Buck",species:"Rabbit"}],litters:[litter],health:[]};
+  return {litter,state};
+}
+test("initial total pre-weaning loss creates historical deceased profiles, not active kits",()=>{
+  const {state,litter}=birthLossFixture();
+  const result=Lifecycle.autoCreateBornOffspring(state,litter,"2026-12-23T20:00:00Z");
+  assert.equal(result.created.length,3);
+  assert.equal(result.created.filter(a=>a.status==="Active").length,0);
+  assert.equal(result.created.filter(a=>a.status==="Deceased").length,3);
+  assert.equal(result.litter.lostBeforeWeaning,"3");
+  assert.equal(result.litter.offspringIds.length,3);
+  for(const a of result.created){
+    assert.equal(a.deathDate,"");
+    assert.match(a.deathReason,/Lost before weaning/);
+    assert.equal(a.damId,"doe");assert.equal(a.sireId,"buck");
+    assert.equal(a.sourceBirthId,litter.id);
+  }
+  const retry=Lifecycle.autoCreateBornOffspring(result.state,result.litter);
+  assert.equal(retry.created.length,0);
+  assert.equal(retry.state.animals.length,result.state.animals.length);
+  const workspace=require("../breeding-litter-workspace-v1.8.2.js");
+  const repeated=workspace.recordLoss(result.state,litter.id,result.created[0].id,{reason:"duplicate"});
+  assert.equal(repeated.changed,false);
+  assert.equal(repeated.state.litters[0].lostBeforeWeaning,"3");
+});
+test("partial initial loss separates survivors from deceased and does not generate stillborn profiles",()=>{
+  const {state,litter}=birthLossFixture({bornAlive:"6",stillborn:"2",lostBeforeWeaning:"2"});
+  const result=Lifecycle.autoCreateBornOffspring(state,litter);
+  assert.equal(result.created.length,6);
+  assert.equal(result.created.filter(a=>a.status==="Active").length,4);
+  assert.equal(result.created.filter(a=>a.status==="Deceased").length,2);
+  assert.equal(result.litter.stillborn,"2");
+  assert.equal(result.litter.lostBeforeWeaning,"2");
+});
+test("all stillborn records retain counts without inventing live-born offspring",()=>{
+  const {state,litter}=birthLossFixture({bornAlive:"0",stillborn:"3",lostBeforeWeaning:"0"});
+  const result=Lifecycle.autoCreateBornOffspring(state,litter);
+  assert.equal(result.created.length,0);
+  assert.equal(result.litter.stillborn,"3");
+});
+test("aggregate losses do not change an existing identified kit or attribute a possible foster loss to the dam",()=>{
+  const {state,litter}=birthLossFixture({bornAlive:"3",lostBeforeWeaning:"2",fosteredIn:"1"});
+  const fresh=Lifecycle.autoCreateBornOffspring(state,litter);
+  assert.equal(fresh.created.filter(a=>a.status==="Deceased").length,1);
+  assert.equal(fresh.litter.lostBeforeWeaning,"2");
+  const existing={id:"named-kit",sourceBirthId:litter.id,name:"Named kit",status:"Active"};
+  state.animals.push(existing);
+  const edited=Lifecycle.autoCreateBornOffspring(state,litter);
+  assert.equal(edited.created.length,2);
+  assert.equal(edited.state.animals.find(a=>a.id===existing.id).status,"Active");
+  assert.equal(edited.created.filter(a=>a.status==="Deceased").length,0);
+});
