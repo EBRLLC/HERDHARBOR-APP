@@ -229,8 +229,8 @@ test("S18 cloud and service worker refer to the same new content revision", () =
   const worker = read("service-worker.js");
   assert.match(html, /cloud-sync-rollout-runtime-v1\.8\.4\.js\?v=6/);
   assert.match(worker, /cloud-sync-rollout-runtime-v1\.8\.4\.js\?v=6/);
-  assert.match(html, /herdharbor-cloud\.js\?v=48/);
-  assert.match(worker, /herdharbor-cloud\.js\?v=48/);
+  assert.match(html, /herdharbor-cloud\.js\?v=49/);
+  assert.match(worker, /herdharbor-cloud\.js\?v=49/);
   assert.match(worker, /herdharbor-shell-v2\.0\.5-release-1/);
 });
 
