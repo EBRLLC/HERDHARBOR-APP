@@ -4678,6 +4678,7 @@
     const userId = String(data.session.user.id);
     session = data.session;
     accountBoundaryFence?.invalidate?.();
+    accountBoundaryFence?.advance?.(userId);
     resetAccountBoundaryRuntime();
     clearAccountSessionMarkers(userId);
     if (!await verifyServerSession(data.session, { force: true })) return false;
@@ -4723,6 +4724,8 @@
       return;
     }
 
+    // Establish the authenticated identity fence before the server verifier captures it.
+    accountBoundaryFence?.advance?.(data.session.user?.id);
     if (!await verifyServerSession(data.session, { force: true })) return;
     const boundary = await runLegacyAccountBoundaryRecovery(data.session);
     if (!boundary.ok) return;
@@ -4770,6 +4773,8 @@
         return;
       }
 
+      // Fence the incoming identity synchronously, before verification or any await.
+      accountBoundaryFence?.advance?.(signedInUserId);
       void (async () => {
         if (!await verifyServerSession(activeSession)) return;
         const boundary = await ensureAuthenticatedAccountBoundary(activeSession, {

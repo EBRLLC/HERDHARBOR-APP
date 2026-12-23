@@ -61,7 +61,7 @@ test("authoritative production identities agree on candidate 2.0.5", () => {
   assert.match(gradle, /versionName\s+"2\.0\.5"/);
   assert.match(gradle, /versionCode\s+23/);
   assert.match(worker, /herdharbor-shell-v2\.0\.5-release-1/);
-  assert.match(index, /herdharbor-cloud\.js\?v=48/);
+  assert.match(index, /herdharbor-cloud\.js\?v=49/);
 });
 
 test("normal member and store surfaces contain no pre-release or internal-component branding", () => {

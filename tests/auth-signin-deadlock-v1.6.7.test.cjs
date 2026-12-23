@@ -103,3 +103,66 @@ async function runVerifierTests(){
   console.log("Cached session verification: online revocation, offline preservation, transient failure and stale response isolation passed");
 }
 runVerifierTests().catch(error=>{console.error(error);process.exitCode=1});
+
+
+// Exercise the real account-generation fence and the actual three auth entry
+// points. A permissive mock of isAccountOperationCurrent cannot catch this.
+const test = require("node:test");
+const {createGenerationFence} = require("../account-boundary-core-v1.8.4.js");
+const entryPoints = cloud.slice(
+  cloud.indexOf("  async function refreshAuthenticatedAccountData()"),
+  cloud.indexOf("  client.auth.onAuthStateChange(handleAuthStateChange);")
+);
+assert.ok(entryPoints.includes("function handleAuthStateChange"));
+
+function makeEntryContext() {
+  const accountBoundaryFence = createGenerationFence();
+  const authenticated = {user:{id:"a"},access_token:"jwt-a"};
+  const observations = [];
+  const ctx = {
+    accountBoundaryFence, session:null, recoveryMode:false,
+    navigator:{onLine:true}, Date, Promise, Boolean, String, Number,
+    setTimeout, clearTimeout, FOREGROUND_CLOUD_CHECK_INTERVAL_MS:30000,
+    captureAccountOperation:id=>accountBoundaryFence.capture(id),
+    isAccountOperationCurrent:(token,id)=>accountBoundaryFence.isCurrent(token,ctx.session?.user?.id),
+    client:{auth:{
+      getSession:async()=>({data:{session:authenticated},error:null}),
+      getUser:async()=>{observations.push("verified");return {data:{user:{id:"a"}},error:null}}
+    }},
+    installStateStoreBridge(){}, ensureStyles(){}, buildAuthRoot(){}, authMessage(){},
+    resetAccountBoundaryRuntime(){}, clearAccountSessionMarkers(){},
+    showAccountBoundaryRecovery(){}, showRecovery(){}, showAuth(){},
+    ensureAuthenticatedAccountBoundary:async()=>{observations.push("boundary");return {ok:true}},
+    runLegacyAccountBoundaryRecovery:async()=>{observations.push("boundary");return {ok:true}},
+    hydrateUserData:async()=>{observations.push("hydrated");return {ok:true}},
+    document:{dispatchEvent(){},documentElement:{classList:{add(){},contains(){return true}}}},
+    CustomEvent:class {}, lastHydratedUserId:"", window:{}
+  };
+  vm.createContext(ctx);
+  vm.runInContext(verifier+entryPoints+
+    ";globalThis.entries={initialize,refreshAuthenticatedAccountData,handleAuthStateChange};",ctx);
+  return {ctx,authenticated,observations,accountBoundaryFence};
+}
+
+test("fresh sign-in initializes the real fence before verification and hydration",async()=>{
+  const h=makeEntryContext();
+  h.ctx.entries.handleAuthStateChange("SIGNED_IN",h.authenticated);
+  await new Promise(resolve=>setTimeout(resolve,10));
+  assert.deepEqual(h.observations,["verified","boundary","hydrated"]);
+});
+
+test("restored session initializes the real fence before verification and hydration",async()=>{
+  const h=makeEntryContext();
+  await h.ctx.entries.initialize();
+  assert.deepEqual(h.observations,["verified","boundary","hydrated"]);
+});
+
+test("authenticated refresh reestablishes the fence after invalidation",async()=>{
+  const h=makeEntryContext();
+  h.ctx.session=h.authenticated;
+  h.accountBoundaryFence.advance("a");
+  const old=h.accountBoundaryFence.capture("a");
+  assert.equal(await h.ctx.entries.refreshAuthenticatedAccountData(),true);
+  assert.deepEqual(h.observations,["verified","boundary","hydrated"]);
+  assert.equal(h.accountBoundaryFence.isCurrent(old,"a"),false);
+});
