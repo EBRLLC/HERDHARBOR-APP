@@ -179,8 +179,14 @@ test("Scenario A: breeding -> pregnancy -> birth -> offspring -> weights -> wean
     "retain",
     "2026-10-30T12:30:00.000Z"
   );
+  const beforeRetainAnimals = structuredClone(state.animals);
   state = retained.state;
-  assert.equal(retained.updated.length, 0, "retaining already-Active offspring is idempotent and should not rewrite unchanged records");
+  assert.equal(retained.updated.length, 3, "the first Keep action must persist a decision even for already-Active offspring");
+  assert.deepEqual(state.animals, beforeRetainAnimals, "Keep does not rewrite already-Active animal records");
+  assert.deepEqual(state.litters[0].nextActionEvaluatedIds, state.litters[0].offspringIds);
+  const repeated = Workspace.setDisposition(state, "litter-1", state.litters[0].offspringIds, "retain");
+  assert.equal(repeated.updated.length, 0, "repeating a persisted Keep decision is idempotent");
+  assert.equal(repeated.state, state);
   assert.ok(state.litters[0].offspringIds.every((id) => state.animals.find((animal) => animal.id === id)?.status === "Active"));
   assert.ok(state.litters[0].offspringIds.every((id) => Lifecycle.offspringDisposition(state, state.animals.find((animal) => animal.id === id)) === "Retained"));
   assert.equal(state.animals.filter((animal) => animal.sourceBirthId === "litter-1").length, 3);
