@@ -63,6 +63,13 @@
     const existing=offspringForLitter(state,litter);
     const needed=Math.max(0,target-existing.length);
     if(!needed)return{state,created:[],litter};
+    // Only newly generated anonymous offspring can safely receive aggregate loss
+    // outcomes. Never choose an already identified animal to mark deceased.
+    // Fostered-in young may account for some losses and must not receive this
+    // dam’s biological pedigree. Attribute only the minimum certain number.
+    const lossCount=Math.max(0,Math.floor(Number(litter.lostBeforeWeaning)||0));
+    const fosteredIn=Math.max(0,Math.floor(Number(litter.fosteredIn)||0));
+    const initialLosses=existing.length===0?Math.min(needed,Math.max(0,lossCount-fosteredIn)):0;
 
     const dam=animalById(state,litter.damId);
     const sire=animalById(state,litter.sireId);
@@ -78,6 +85,7 @@
     while(created.length<needed&&sequence<=999){
       const id=offspringAnimalId(litter.id,sequence);
       if(!usedIds.has(id)){
+        const deceased=created.length>=needed-initialLosses;
         const animal={
           id,
           name:`${baseName} ${term} ${sequence}`,
@@ -91,11 +99,12 @@
           dob:litter.birthDate||"",
           color:"",
           location:dam?.location||"",
-          status:"Active",
+          status:deceased?"Deceased":"Active",
+          ...(deceased?{deathDate:"",deathReason:"Lost before weaning (recorded with birth; cause not specified)."}:{}),
           sireId:litter.sireId||"",
           damId:litter.damId||"",
           sourceBirthId:litter.id,
-          notes:`Automatically created from the ${fmt(litter.birthDate)} birth record.`,
+          notes:`Automatically created from the ${fmt(litter.birthDate)} birth record.${deceased?" Pre-weaning loss recorded with the birth; exact date and cause not specified.":""}`,
           createdAt:now,
           updatedAt:now
         };
@@ -276,7 +285,7 @@
     const result=autoCreateBornOffspring(state,litter);
     if(!result.created.length)return false;
     const count=result.created.length;
-    root.HerdHarborApp?.commitState?.(result.state,`${count} ${count===1?"animal profile":"animal profiles"} created automatically from this birth.`);
+    if(root.HerdHarborApp?.commitState?.(result.state,`${count} ${count===1?"animal profile":"animal profiles"} created automatically from this birth.`)!==true)return false;
     root.HerdHarborApp?.refresh?.();
     try{root.dispatchEvent?.(new root.CustomEvent("herdharbor:offspring-auto-created",{detail:{litterId:litter.id,animalIds:result.created.map(animal=>animal.id)}}));}catch{}
     root.setTimeout?.(()=>{
@@ -290,6 +299,9 @@
   function onSubmit(event){
     const form=event.target;
     if(!form?.matches?.("#litter-form"))return;
+    // Current initial birth forms commit offspring in the canonical birth save.
+    // Never schedule a second write, including after failed validation/storage.
+    if(form.dataset?.hhInitialBirth==="1")return;
     const snapshot=birthFormSnapshot(form);
     if(!snapshot)return;
     root.setTimeout?.(()=>reconcileSubmittedBirth(snapshot),0);
