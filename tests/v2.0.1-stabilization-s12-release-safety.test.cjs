@@ -100,7 +100,7 @@ test("essential startup identity agrees with the bounded offline shell, while do
   assert.ok(requiredAssets.length <= 53, "do not grow the required PWA install beyond the bounded operational shell");
   for (const asset of [
     "cloud-normalized-upgrade-v2.0.1.js?v=2",
-    "herdharbor-cloud.js?v=48",
+    "herdharbor-cloud.js?v=49",
     "cloud-sync-rollout-runtime-v1.8.4.js?v=6",
     "herdharbor-app-runtime.js?v=6",
     "animal-profile-runtime-v1.8.3.js?v=7",
@@ -189,6 +189,9 @@ async function runAuthCallback(event, priorId, incomingId) {
   const current = priorId ? { user: { id: priorId } } : null;
   const incoming = incomingId ? { user: { id: incomingId } } : null;
   let locked = false;
+  const { createGenerationFence } = require("../account-boundary-core-v1.8.4.js");
+  const accountBoundaryFence = createGenerationFence();
+  if (priorId) accountBoundaryFence.advance(priorId);
   const document = {
     dispatchEvent(evt) { if (evt.type === "herdharbor:auth-boundary") calls.push("cancel"); },
     documentElement: { classList: { contains() { return locked; } } }
@@ -198,6 +201,7 @@ async function runAuthCallback(event, priorId, incomingId) {
   }
   const deps = {
     session: current,
+    accountBoundaryFence,
     document,
     CustomEvent: CustomEventStub,
     recoveryMode: false,
@@ -214,7 +218,8 @@ async function runAuthCallback(event, priorId, incomingId) {
   };
   const callback = new Function("event", "activeSession", "d",
     'let session=d.session; let rejectedSessionSignout=false; const document=d.document, CustomEvent=d.CustomEvent; ' +
-    'const verifyServerSession=async()=>true; ' +
+    'const accountBoundaryFence=d.accountBoundaryFence; ' +
+    'const verifyServerSession=async(active)=>accountBoundaryFence.isCurrent(accountBoundaryFence.capture(active.user.id),session?.user?.id); ' +
     'const recoveryMode=d.recoveryMode, showAccountBoundaryRecovery=d.showAccountBoundaryRecovery; ' +
     'const ensureAuthenticatedAccountBoundary=d.ensureAuthenticatedAccountBoundary; ' +
     'const hydrateUserData=d.hydrateUserData, dispatchAuthSession=d.dispatchAuthSession; ' +
