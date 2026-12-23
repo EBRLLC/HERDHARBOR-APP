@@ -73,6 +73,16 @@
     const defaults=speciesDefaults(speciesForLitter(state,litter));
     return defaults&&litter?.birthDate?addDays(litter.birthDate,defaults.weaningDay):"";
   }
+  // Sales are linked by immutable animal IDs, never by a name or tag.
+  // A completed sale remains authoritative for this workflow even if an older
+  // animal snapshot still has an Active or For Sale status.
+  function offspringStatus(state,animal={}){
+    const status=lower(animal.status);
+    if(TERMINAL_ANIMAL.has(status))return clean(animal.status);
+    if(clean(animal.id)&&array(state,"sales").some(sale=>lower(sale.status)==="completed"&&saleContainsAnimal(sale,animal.id)))return "Sold";
+    return clean(animal.status)||"Active";
+  }
+  function isManagedOffspring(state,animal){return !TERMINAL_ANIMAL.has(lower(offspringStatus(state,animal)));}
   function explicitWeanedCount(state,litter){
     return offspringForLitter(state,litter).filter(animal=>lower(animal.status)!=="deceased"&&Boolean(dateOnly(animal.weanedDate))).length;
   }
@@ -86,9 +96,11 @@
     return legacy;
   }
   function weaningComplete(state,litter,today=todayValue()){
-    const living=offspringForLitter(state,litter).filter(animal=>lower(animal.status)!=="deceased");
+    const offspring=offspringForLitter(state,litter);
+    const living=offspring.filter(animal=>isManagedOffspring(state,animal));
+    if(offspring.length&&!living.length)return true;
     if(living.length){
-      const explicit=explicitWeanedCount(state,litter);if(explicit>0)return explicit>=living.length;
+      const explicit=living.filter(animal=>Boolean(dateOnly(animal.weanedDate))).length;if(explicit>0)return explicit>=living.length;
       const available=liveAvailable(litter),legacy=Math.max(0,Number(litter?.weaned||0));if(legacy<available)return false;
       const expected=derivedWeanDate(state,litter);return !expected||dayDelta(today,expected)<=0;
     }
@@ -98,7 +110,7 @@
   }
 
   function saleContainsAnimal(sale,animalId){return array(sale,"items").some(item=>String(item.animalId)===String(animalId));}
-  function activeSaleForAnimal(state,animalId){return array(state,"sales").find(sale=>ACTIVE_SALE_STATUSES.has(clean(sale.status))&&saleContainsAnimal(sale,animalId))||null;}
+  function activeSaleForAnimal(state,animalId){return array(state,"sales").find(sale=>["draft","reserved","pending","completed"].includes(lower(sale.status))&&saleContainsAnimal(sale,animalId))||null;}
   function transferForSale(state,sale){
     const saleNumber=clean(sale?.saleNumber),ids=new Set(array(sale,"items").map(item=>String(item.animalId)));
     return array(state,"transfers").find(row=>{
@@ -123,10 +135,10 @@
   function action(base){return Object.freeze({urgency:"normal",dueDate:"",actionable:true,...base});}
 
   function evaluationComplete(state,litter){
-    const living=offspringForLitter(state,litter).filter(animal=>lower(animal.status)!=="deceased");
-    if(!living.length)return true;
     const evaluated=new Set(array(litter,"nextActionEvaluatedIds").map(String));
-    return living.every(animal=>TERMINAL_ANIMAL.has(lower(animal.status))||evaluated.has(String(animal.id)));
+    return offspringForLitter(state,litter).every(animal=>!isManagedOffspring(state,animal)||
+      ["for sale","reserved"].includes(lower(offspringStatus(state,animal)))||
+      Boolean(activeSaleForAnimal(state,animal.id))||evaluated.has(String(animal.id)));
   }
 
   function litterNextAction(state,litter,today=todayValue()){
@@ -136,18 +148,16 @@
     const expected=derivedWeanDate(state,litter),delta=expected?dayDelta(today,expected):null;
     if(available>0&&!weaningComplete(state,litter,today)){
       if(expected&&delta<=0)return action({kind:"wean-litter",label:deltaLabel("Weaning due",delta),shortLabel:"Wean litter",urgency:urgencyForDelta(delta),dueDate:expected,litterId:litter.id,breedingId:litter.breedingId,animalId:subjectAnimalId,tab:"weaning",reason:`${weaned} of ${available} living offspring have a recorded weaning outcome.`});
-      const unidentified=offspring.filter(animal=>lower(animal.status)!=="deceased"&&(lower(animal.sex)==="unknown"||(!clean(animal.tag)&&!clean(animal.tattoo))));
+      const unidentified=offspring.filter(animal=>isManagedOffspring(state,animal)&&(lower(animal.sex)==="unknown"||(!clean(animal.tag)&&!clean(animal.tattoo))));
       if(unidentified.length)return action({kind:"update-offspring",label:`Update offspring details (${unidentified.length})`,shortLabel:"Update offspring",dueDate:expected,litterId:litter.id,breedingId:litter.breedingId,animalId:subjectAnimalId,tab:"offspring",reason:"Sex and permanent ID can be entered for the litter from one screen. This does not mark the litter ready to wean."});
       return action({kind:"manage-litter",label:expected?deltaLabel("Weaning",delta):"Manage litter",shortLabel:"Manage litter",urgency:urgencyForDelta(delta),dueDate:expected,litterId:litter.id,breedingId:litter.breedingId,animalId:subjectAnimalId,tab:"offspring",reason:`${available} living offspring remain in the litter workflow.`});
     }
 
     if(!evaluationComplete(state,litter))return action({kind:"evaluate-litter",label:"Evaluate offspring",shortLabel:"Evaluate offspring",litterId:litter.id,breedingId:litter.breedingId,animalId:subjectAnimalId,tab:"decisions",reason:"Weaning has been recorded. Decide which offspring are retained, for sale, or reserved."});
 
-    const sales=salesForLitter(state,litter);
-    const completedReady=sales.find(sale=>clean(sale.status)==="Completed"&&!transferForSale(state,sale));
-    if(completedReady)return action({kind:"transfer-buyer",label:"Transfer sold offspring",shortLabel:"Send to buyer",litterId:litter.id,breedingId:litter.breedingId,animalId:subjectAnimalId,saleId:completedReady.id,tab:"sale",reason:"The sale is complete and is ready for HerdHarbor member transfer."});
-
-    const saleReady=offspring.filter(animal=>["for sale","reserved"].includes(lower(animal.status))&&!activeSaleForAnimal(state,animal.id));
+    // Member transfer is optional after a completed sale; the Sale tab still
+    // exposes it. Never keep a breeding reminder open solely for that step.
+    const saleReady=offspring.filter(animal=>isManagedOffspring(state,animal)&&["for sale","reserved"].includes(lower(offspringStatus(state,animal)))&&!activeSaleForAnimal(state,animal.id));
     if(saleReady.length)return action({kind:"create-sale",label:`Create buyer sale (${saleReady.length})`,shortLabel:"Create buyer sale",litterId:litter.id,breedingId:litter.breedingId,animalId:subjectAnimalId,tab:"sale",reason:"Sale-ready offspring can be assigned to a buyer without re-entering their records."});
 
     return action({kind:"lifecycle-complete",label:"Litter workflow complete",shortLabel:"View litter",actionable:false,litterId:litter.id,breedingId:litter.breedingId,animalId:subjectAnimalId,tab:"offspring",reason:"No outstanding litter workflow action is detected."});
@@ -180,7 +190,7 @@
     return array(state,"breedings").filter(record=>String(record.femaleId)===String(animalId)||String(record.maleId)===String(animalId)).sort((a,b)=>String(b.breedingDate||b.createdAt||"").localeCompare(String(a.breedingDate||a.createdAt||"")))[0]||null;
   }
   function animalNextAction(state,animalId,today=todayValue()){
-    const animal=animalById(state,animalId);if(!animal||TERMINAL_ANIMAL.has(lower(animal.status)))return null;
+    const animal=animalById(state,animalId);if(!animal||!isManagedOffspring(state,animal))return null;
     const breeding=latestBreedingForAnimal(state,animalId);
     if(breeding){const next=breedingNextAction(state,breeding,today);if(next)return next;}
     if(["active","breeding","growing","retired"].includes(lower(animal.status)))return action({kind:"start-breeding",label:"Plan breeding",shortLabel:"Plan breeding",animalId:animal.id,reason:"No current breeding lifecycle is linked to this animal."});
@@ -201,10 +211,15 @@
     return actions.sort((a,b)=>a.sortDelta-b.sortDelta||String(a.label).localeCompare(String(b.label)));
   }
 
-  function markEvaluated(state={},litterId,animalIds=[]){
-    const selected=unique(animalIds);if(!selected.length)return state;
-    return{...state,litters:array(state,"litters").map(litter=>String(litter.id)!==String(litterId)?litter:{...litter,nextActionEvaluatedIds:unique([...array(litter,"nextActionEvaluatedIds"),...selected])})};
+  function markEvaluated(state={},litterId,animalIds=[],now=new Date().toISOString()){
+    const litter=array(state,"litters").find(row=>String(row.id)===String(litterId));
+    if(!litter)return state;
+    const allowed=new Set(offspringForLitter(state,litter).filter(animal=>isManagedOffspring(state,animal)).map(animal=>String(animal.id)));
+    const existing=unique(array(litter,"nextActionEvaluatedIds"));
+    const selected=unique(animalIds).filter(id=>allowed.has(id)&&!existing.includes(id));
+    if(!selected.length)return state;
+    return{...state,litters:array(state,"litters").map(row=>row!==litter?row:{...row,nextActionEvaluatedIds:[...existing,...selected],updatedAt:now})};
   }
 
-  return Object.freeze({VERSION,RABBIT_DEFAULTS,addDays,dayDelta,derivedPregnancyCheckDate,derivedDueDate,derivedWeanDate,linkedLitter,offspringForLitter,liveAvailable,explicitWeanedCount,effectiveWeanedCount,weaningComplete,evaluationComplete,litterNextAction,breedingNextAction,latestBreedingForAnimal,animalNextAction,dashboardActions,markEvaluated});
+  return Object.freeze({VERSION,RABBIT_DEFAULTS,addDays,dayDelta,derivedPregnancyCheckDate,derivedDueDate,derivedWeanDate,linkedLitter,offspringForLitter,liveAvailable,offspringStatus,isManagedOffspring,explicitWeanedCount,effectiveWeanedCount,weaningComplete,evaluationComplete,litterNextAction,breedingNextAction,latestBreedingForAnimal,animalNextAction,dashboardActions,markEvaluated});
 });
