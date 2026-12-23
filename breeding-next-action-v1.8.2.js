@@ -139,19 +139,12 @@
   }
   function activate(node){const next={kind:clean(node.dataset.hhNextKind),animalId:clean(node.dataset.hhNextAnimal),breedingId:clean(node.dataset.hhNextBreeding),litterId:clean(node.dataset.hhNextLitter),saleId:clean(node.dataset.hhNextSale),tab:clean(node.dataset.hhNextTab)};if(next.kind==="record-birth")return openRecordBirth(next);if(["manage-litter","update-offspring","wean-litter","evaluate-litter","create-sale","transfer-buyer","lifecycle-complete"].includes(next.kind))return openWorkspace(next);return openProfile(next);}
 
-  function captureEvaluation(event){
-    const button=event.target.closest?.("#hh-breeding-litter-workspace [data-hh-bw-disposition]");if(!button)return;
-    const overlay=button.closest("#hh-breeding-litter-workspace"),litterId=clean(overlay?.dataset?.hhBwLitterId||overlay?.dataset?.hhLstLitterId);if(!litterId)return;
-    const ids=[...overlay.querySelectorAll('[data-hh-bw-select]:checked')].map(input=>input.value).filter(Boolean);if(!ids.length)return;
-    root.setTimeout(()=>{
-      const state=stateNow(),next=Core.markEvaluated(state,litterId,ids);if(next===state)return;
-      root.HerdHarborApp?.commitState?.(next,`${ids.length} offspring evaluation decision${ids.length===1?"":"s"} recorded.`);root.HerdHarborApp?.refresh?.();schedule();
-    },40);
-  }
+  // Offspring decisions are committed atomically by the workspace owner.
+  // Never infer a saved decision from a data-hh-bw-disposition button click.
 
   function enhance(){renderProfile();renderBreedingCards();renderWorkspace();renderDashboard();}
   function run(){queued=false;const body=root.document.body;if(observer&&body)observer.disconnect();try{enhance();}finally{if(observer&&body)observer.observe(body,{childList:true,subtree:true,characterData:true});}}
   function schedule(){if(queued)return;queued=true;(root.requestAnimationFrame||root.setTimeout)(run,0);}
-  function install(){if(installed)return;installed=true;root.addEventListener("click",event=>{const node=event.target.closest?.("[data-hh-next-kind]");if(node){event.preventDefault();event.stopPropagation();activate(node);return;}captureEvaluation(event);},true);["herdharbor:app-ready","herdharbor:litter-workspace-changed","herdharbor:litter-sale-transfer-changed","hashchange"].forEach(name=>root.addEventListener(name,schedule));observer=new root.MutationObserver(schedule);if(root.document.body)observer.observe(root.document.body,{childList:true,subtree:true,characterData:true});schedule();}
+  function install(){if(installed)return;installed=true;root.addEventListener("click",event=>{const node=event.target.closest?.("[data-hh-next-kind]");if(node){event.preventDefault();event.stopPropagation();activate(node);return;}},true);["herdharbor:app-ready","herdharbor:litter-workspace-changed","herdharbor:litter-sale-transfer-changed","hashchange"].forEach(name=>root.addEventListener(name,schedule));observer=new root.MutationObserver(schedule);if(root.document.body)observer.observe(root.document.body,{childList:true,subtree:true,characterData:true});schedule();}
   install();
 })(typeof globalThis!=="undefined"?globalThis:this);
