@@ -838,6 +838,7 @@
             ${field("Offspring tag prefix", "offspringPrefix", litter.offspringPrefix || "", false)}
           </div>
           <p class="task-repeat-note">Linking a breeding marks it delivered, closes its expected-birth reminders, and creates a weaning reminder when a date is entered. An additional follow-up date creates a separate litter task. Existing offspring are never deleted when this record changes.</p>
+          ${!id ? `<p class="task-repeat-note">Born alive includes young that subsequently died. Initial pre-weaning losses are recorded as deceased profiles, not living animals. Stillborn young remain in the litter totals. If fostered-in young could account for a loss, only the definite biological offspring losses are assigned automatically; review the remaining losses in the litter workspace.</p>` : ""}
           ${textareaField("Notes", "notes", litter.notes)}
           <div class="modal-actions">
             ${id ? `<button type="button" class="button button-danger" id="delete-litter">Delete</button>` : ""}
@@ -847,6 +848,7 @@
         </form>`, "Birth and offspring record");
   
       const form = $("#litter-form");
+      if (!id && form.dataset) form.dataset.hhInitialBirth = "1";
       const breedingInput = $('[name="breedingId"]', form);
       const damInput = $('[name="damId"]', form);
       const sireInput = $('[name="sireId"]', form);
@@ -895,6 +897,7 @@
         const now = new Date().toISOString();
         let saved;
         let previousBreedingId = "";
+        let initialOffspring = [];
         const committed = persistMutation(id ? "Birth, outcomes, and reminders updated." : "Birth recorded and reminders updated.", () => {
           if (id) {
             saved = stateNow().litters.find(record => record.id === id);
@@ -911,6 +914,24 @@
               updatedAt: now
             };
             stateNow().litters.push(saved);
+            // Initial birth, profiles, outcomes and reminders are one canonical
+            // transaction. Never save an alive profile and correct it later.
+            if (Number(data.bornAlive) > 0) {
+              const lifecycle = root?.HerdHarborFlowPhase2Lifecycle ||
+                (typeof require === "function" ? require("./flow-phase2-lifecycle-v1.8.2.js") : null);
+              if (typeof lifecycle?.autoCreateBornOffspring !== "function")
+                throw new Error("Offspring setup is unavailable. Reload HerdHarbor and retry; no birth was saved.");
+              const result = lifecycle.autoCreateBornOffspring(stateNow(), saved, now);
+              const expectedLosses = Math.max(0, Number(data.lostBeforeWeaning) - Number(data.fosteredIn));
+              if (result.created.length !== Number(data.bornAlive) ||
+                  result.created.filter(animal => animal.status === "Deceased").length !== expectedLosses)
+                throw new Error("Offspring outcomes could not be reconciled safely. No birth was saved.");
+              if (!allowsAnimalTransition(stateNow().animals, result.state.animals))
+                throw new Error("The offspring cannot be added under the current animal limit. No birth was saved.");
+              stateNow().animals = result.state.animals;
+              saved.offspringIds = result.litter.offspringIds;
+              initialOffspring = result.created;
+            }
           }
           if (previousBreedingId && previousBreedingId !== data.breedingId) {
             const previousBreeding = stateNow().breedings.find((record) => record.id === previousBreedingId);
@@ -934,6 +955,13 @@
         if (!committed) return;
         closeModal();
         renderCurrentView();
+        if (initialOffspring.length) {
+          try {
+            root.dispatchEvent?.(new root.CustomEvent("herdharbor:offspring-auto-created", {
+              detail: { litterId: saved.id, animalIds: initialOffspring.map(animal => animal.id) }
+            }));
+          } catch {}
+        }
       });
       $("#delete-litter")?.addEventListener("click", () => {
         if (litter.canineWhelping) return toast("Canine whelping records cannot be deleted from the generic litter form. Keep the linked record and correct its totals or status instead.", "error");
