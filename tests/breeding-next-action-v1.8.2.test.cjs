@@ -125,13 +125,16 @@ test('weaned litter asks for evaluation once, then moves to buyer sale',()=>{
   assert.equal(next.kind,'create-sale');
 });
 
-test('completed litter sale advances to member transfer when no transfer exists',()=>{
+test('completed litter sale closes breeding reminders while optional member transfer remains available',()=>{
   let state=rabbitFixture();
   state.litters=[{id:'l1',breedingId:'b1',damId:'doe',sireId:'buck',bornAlive:'1',weaned:'1',offspringIds:['k1'],nextActionEvaluatedIds:['k1']}];
   state.animals.push({id:'k1',name:'Kit 1',status:'Sold',sourceBirthId:'l1'});
   state.sales=[{id:'s1',saleNumber:'HH-2026-1',status:'Completed',sourceLitterId:'l1',items:[{animalId:'k1'}]}];
   const next=Core.litterNextAction(state,state.litters[0],'2026-11-20');
-  assert.equal(next.kind,'transfer-buyer');assert.equal(next.saleId,'s1');
+  assert.equal(next.kind,'lifecycle-complete');assert.equal(next.actionable,false);
+  assert.equal(Core.dashboardActions(state,'2026-11-20').length,0);
+  const saleCore=require('../litter-sale-transfer-core-v1.8.2.js');
+  assert.equal(saleCore.saleStage(state,state.sales[0]).stage,'completed');
   state.transfers=[{id:'t1',sourceSaleNumber:'HH-2026-1',animalIds:['k1'],status:'accepted'}];
   assert.equal(Core.litterNextAction(state,state.litters[0],'2026-11-20').kind,'lifecycle-complete');
 });
@@ -148,7 +151,8 @@ test('UI surfaces next action on profile, breeding cards, litter workspace, and 
   for(const token of ['hh-next-profile','hh-next-card-row','hh-next-workspace','hh-next-dashboard'])assert.match(ui,new RegExp(token));
   assert.match(ui,/HerdHarborFlowPhase2\?\.openAnimalProfile/);
   assert.match(ui,/HerdHarborBreedingWorkspace/);
-  assert.match(ui,/data-hh-bw-disposition/);
+  assert.doesNotMatch(ui,/function captureEvaluation|Core\.markEvaluated\(/);
+  assert.match(fs.readFileSync(path.join(__dirname,'..','breeding-litter-workspace-v1.8.2.js'),'utf8'),/data-hh-bw-disposition/);
   assert.match(ui,/HerdHarborApp\?\.openRecordBirth/);
   assert.doesNotMatch(ui,/nav-item\[data-route="breeding"\]/);
   assert.doesNotMatch(ui,/data-record-birth=/);
@@ -451,4 +455,64 @@ test('release loader includes the next-action engine under the formal v1.8.4 ide
   assert.match(build,/breeding-litter-workspace-v1\.8\.2\.js\?v=2/);
   assert.match(build,/version:\s*"2\.0\.5"/);
   assert.match(build,/buildId:\s*"v2\.0\.5-release-1"/);
+});
+
+
+test('a renamed sold kit and a deceased kit never require evaluation; Keep closes the remaining active kit',()=>{
+  const state=rabbitFixture();
+  state.breedings[0].status='Delivered';
+  state.litters=[{id:'annie-litter',breedingId:'b1',damId:'doe',sireId:'buck',birthDate:'2026-09-03',
+    bornAlive:'3',lostBeforeWeaning:'1',weaned:'2',offspringIds:['pumpkin','salem','boo']}];
+  state.animals.push(
+    {id:'pumpkin',name:'Pumpkin',status:'Active',sourceBirthId:'annie-litter',weanedDate:'2026-10-28'},
+    // Simulate a stale status and a changed name; only the immutable ID matters.
+    {id:'salem',name:'Renamed rabbit',status:'Active',sourceBirthId:'annie-litter',weanedDate:'2026-10-28'},
+    {id:'boo',name:'Boo Berry',status:'Deceased',sourceBirthId:'annie-litter'}
+  );
+  state.sales=[{id:'sale1',status:'Completed',items:[{animalId:'salem',animalName:'Salem'}]}];
+  assert.equal(Core.offspringStatus(state,state.animals.find(a=>a.id==='salem')),'Sold');
+  assert.equal(Core.litterNextAction(state,state.litters[0],'2026-12-23').kind,'evaluate-litter');
+  const workspace=require('../breeding-litter-workspace-v1.8.2.js');
+  const result=workspace.setDisposition(state,'annie-litter',['pumpkin','salem','boo'],'retain','2026-12-23T22:00:00Z');
+  assert.deepEqual(result.updated,['pumpkin']);
+  assert.deepEqual(result.state.litters[0].nextActionEvaluatedIds,['pumpkin']);
+  assert.equal(result.state.litters[0].updatedAt,'2026-12-23T22:00:00Z');
+  assert.equal(Core.litterNextAction(result.state,result.state.litters[0],'2026-12-23').kind,'lifecycle-complete');
+  assert.equal(Core.dashboardActions(result.state,'2026-12-23').length,0);
+  assert.equal(workspace.summary(result.state,'annie-litter').onFarm,1);
+  assert.equal(result.state.animals.find(a=>a.id==='salem').status,'Active','do not silently rewrite historical source records');
+  assert.equal(workspace.recordLoss(result.state,'annie-litter','salem').changed,false);
+  assert.equal(workspace.setDisposition(result.state,'annie-litter',['pumpkin'],'retain').updated.length,0);
+  const reloaded=JSON.parse(JSON.stringify(result.state));
+  assert.equal(Core.dashboardActions(reloaded,'2026-12-23').length,0);
+});
+
+test('a sale for another animal with the same name or a cancelled sale cannot resolve evaluation',()=>{
+  const state=rabbitFixture();
+  state.litters=[{id:'l1',breedingId:'b1',damId:'doe',sireId:'buck',bornAlive:'1',weaned:'1',offspringIds:['k1']}];
+  state.animals.push({id:'k1',name:'Salem',status:'Active',sourceBirthId:'l1',weanedDate:'2026-10-28'},
+    {id:'different',name:'Salem',status:'Sold'});
+  state.sales=[{id:'sale1',status:'Completed',items:[{animalId:'different'}]},
+    {id:'cancelled',status:'Cancelled',items:[{animalId:'k1'}]}];
+  assert.equal(Core.offspringStatus(state,state.animals[2]),'Active');
+  assert.equal(Core.litterNextAction(state,state.litters[0],'2026-12-23').kind,'evaluate-litter');
+  assert.equal(Core.markEvaluated(state,'l1',['different']),state);
+});
+
+test('an actual for-sale decision still produces a buyer-sale reminder, and a completed sale clears it',()=>{
+  const state=rabbitFixture();
+  state.litters=[{id:'l1',breedingId:'b1',damId:'doe',sireId:'buck',bornAlive:'1',weaned:'1',offspringIds:['k1']}];
+  state.animals.push({id:'k1',status:'For Sale',sourceBirthId:'l1',weanedDate:'2026-10-28'});
+  assert.equal(Core.litterNextAction(state,state.litters[0],'2026-12-23').kind,'create-sale');
+  state.sales=[{id:'sale1',status:'Completed',items:[{animalId:'k1'}]}];
+  assert.equal(Core.litterNextAction(state,state.litters[0],'2026-12-23').kind,'lifecycle-complete');
+});
+
+test('sold offspring without a wean date cannot block the remaining retained offspring',()=>{
+  const state=rabbitFixture();
+  state.litters=[{id:'l1',breedingId:'b1',damId:'doe',sireId:'buck',bornAlive:'2',weaned:'1',offspringIds:['k1','k2'],nextActionEvaluatedIds:['k1']}];
+  state.animals.push({id:'k1',status:'Active',sourceBirthId:'l1',weanedDate:'2026-10-28'},
+    {id:'k2',status:'Sold',sourceBirthId:'l1'});
+  assert.equal(Core.weaningComplete(state,state.litters[0],'2026-12-23'),true);
+  assert.equal(Core.litterNextAction(state,state.litters[0],'2026-12-23').kind,'lifecycle-complete');
 });
