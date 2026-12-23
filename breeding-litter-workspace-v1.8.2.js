@@ -38,9 +38,11 @@
   function liveAvailable(litter={}){
     return Math.max(0,Number(litter.bornAlive||0)+Number(litter.fosteredIn||0)-Number(litter.fosteredOut||0)-Number(litter.lostBeforeWeaning||0));
   }
-  function protectedAnimal(animal={}){return PROTECTED_STATUSES.has(lower(animal.status));}
-  function livingOffspring(state,litterId){return offspringForLitter(state,litterId).filter(animal=>lower(animal.status)!=="deceased");}
-  function editableOffspring(state,litterId){return offspringForLitter(state,litterId).filter(animal=>!PROTECTED_STATUSES.has(lower(animal.status)));}
+  function nextActionCore(){return root.HerdHarborBreedingNextActionCore||(typeof require==="function"?require("./breeding-next-action-core-v1.8.2.js"):null);}
+  function statusFor(state,animal){return nextActionCore()?.offspringStatus(state,animal)||clean(animal?.status)||"Active";}
+  function protectedAnimal(state,animal={}){return PROTECTED_STATUSES.has(lower(statusFor(state,animal)));}
+  function livingOffspring(state,litterId){return offspringForLitter(state,litterId).filter(animal=>lower(statusFor(state,animal))!=="deceased");}
+  function editableOffspring(state,litterId){return offspringForLitter(state,litterId).filter(animal=>!protectedAnimal(state,animal));}
   function cloneState(state){return{...state,animals:[...array(state,"animals")],litters:[...array(state,"litters")],health:[...array(state,"health")]};}
   function replaceLitter(state,litter){state.litters=array(state,"litters").map(row=>String(row.id)===String(litter.id)?litter:row);return state;}
 
@@ -113,7 +115,7 @@
   function recordLoss(state={},litterId,animalId,options={},now=new Date().toISOString()){
     const litter=litterById(state,litterId);const animal=animalById(state,animalId);
     if(!litter||!animal||!offspringForLitter(state,litter).some(row=>String(row.id)===String(animalId)))return{state,changed:false};
-    if(lower(animal.status)==="deceased")return{state,changed:false};
+    if(protectedAnimal(state,animal))return{state,changed:false};
     const next=cloneState(state);
     const date=clean(options.date)||String(now).slice(0,10);
     const reason=clean(options.reason)||"Loss recorded";
@@ -136,7 +138,7 @@
   function weanSelected(state={},litterId,animalIds=[],options={},now=new Date().toISOString()){
     const litter=litterById(state,litterId);if(!litter)return{state,updated:[]};
     const offspring=offspringForLitter(state,litter);
-    const allowed=new Set(offspring.filter(animal=>lower(animal.status)!=="deceased").map(animal=>String(animal.id)));
+    const allowed=new Set(offspring.filter(animal=>!protectedAnimal(state,animal)).map(animal=>String(animal.id)));
     const selected=new Set(unique(Array.isArray(animalIds)?animalIds:[]).filter(id=>allowed.has(id)));
     if(!selected.size)return{state,updated:[]};
     const date=clean(options.date)||String(now).slice(0,10);const location=clean(options.location);
@@ -154,22 +156,30 @@
   }
 
   function setDisposition(state={},litterId,animalIds=[],disposition="retain",now=new Date().toISOString()){
-    const allowed=new Set(offspringForLitter(state,litterId).filter(animal=>!protectedAnimal(animal)).map(animal=>String(animal.id)));
+    const litter=litterById(state,litterId),core=nextActionCore();
+    if(!litter||!core?.markEvaluated||!["retain","for-sale","reserved"].includes(disposition))return{state,updated:[]};
+    const allowed=new Set(editableOffspring(state,litterId).map(animal=>String(animal.id)));
     const selected=new Set(unique(Array.isArray(animalIds)?animalIds:[]).filter(id=>allowed.has(id)));
     const status=disposition==="for-sale"?"For Sale":disposition==="reserved"?"Reserved":"Active";
     if(!selected.size)return{state,updated:[]};
+    const previouslyEvaluated=new Set(array(litter,"nextActionEvaluatedIds").map(String));
     const updated=[];const next=cloneState(state);
     next.animals=array(state,"animals").map(animal=>{
-      const id=String(animal.id);if(!selected.has(id)||PROTECTED_STATUSES.has(lower(animal.status)))return animal;
-      if(clean(animal.status)===status)return animal;updated.push(id);return{...animal,status,updatedAt:now};
+      const id=String(animal.id);if(!selected.has(id))return animal;
+      const statusChanged=clean(animal.status)!==status;
+      if(statusChanged||!previouslyEvaluated.has(id))updated.push(id);
+      return statusChanged?{...animal,status,updatedAt:now}:animal;
     });
-    return{state:next,updated,status};
+    if(!updated.length)return{state,updated:[],status};
+    // A Keep decision is meaningful even when the animal was already Active.
+    // Save the decision and status together, not in a delayed click handler.
+    return{state:core.markEvaluated(next,litterId,[...selected],now),updated,status};
   }
 
   function summary(state={},litterId){
     const litter=litterById(state,litterId);if(!litter)return null;
     const offspring=offspringForLitter(state,litter);
-    return{litter,offspring,bornAlive:Number(litter.bornAlive||0),living:offspring.filter(a=>lower(a.status)!=="deceased").length,weaned:Number(litter.weaned||0),available:liveAvailable(litter)};
+    return{litter,offspring,bornAlive:Number(litter.bornAlive||0),living:offspring.filter(a=>lower(statusFor(state,a))!=="deceased").length,onFarm:offspring.filter(a=>!protectedAnimal(state,a)).length,weaned:Number(litter.weaned||0),available:liveAvailable(litter)};
   }
 
   function commit(next,message){
@@ -185,36 +195,39 @@
     const rabbit=lower(species)==="rabbit";
     return["Unknown","Female","Male"].map(item=>`<option value="${item}" ${item===clean(value||"Unknown")?"selected":""}>${item}${rabbit&&item==="Female"?" (Doe)":rabbit&&item==="Male"?" (Buck)":""}</option>`).join("");
   }
-  function selectableRow(animal,context){
-    const disabled=context==="documents"?false:context==="wean"?(lower(animal.status)==="deceased"||Boolean(clean(animal.weanedDate))):protectedAnimal(animal);
-    return`<label class="hh-bw-select-row ${disabled?"is-disabled":""}"><input type="checkbox" data-hh-bw-select value="${esc(animal.id)}" ${disabled?"disabled":""}><span><strong>${esc(animal.name||animal.tag||"Offspring")}</strong><small>${esc([animal.sex,animal.color,animal.status,animal.weanedDate?`Weaned ${fmt(animal.weanedDate)}`:""].filter(Boolean).join(" · "))}</small></span></label>`;
+  function selectableRow(animal,context,state=stateNow(),litter=null){
+    const status=statusFor(state,animal);
+    const kept=context==="disposition"&&lower(status)==="active"&&array(litter,"nextActionEvaluatedIds").map(String).includes(String(animal.id));
+    const disabled=context==="documents"?false:context==="wean"?(protectedAnimal(state,animal)||Boolean(clean(animal.weanedDate))):protectedAnimal(state,animal);
+    return`<label class="hh-bw-select-row ${disabled?"is-disabled":""}"><input type="checkbox" data-hh-bw-select value="${esc(animal.id)}" ${disabled?"disabled":""}><span><strong>${esc(animal.name||animal.tag||"Offspring")}</strong><small>${esc([animal.sex,animal.color,kept?"Kept / retained":status,animal.weanedDate?`Weaned ${fmt(animal.weanedDate)}`:""].filter(Boolean).join(" · "))}</small></span></label>`;
   }
 
   function offspringPanel(state,litter,offspring){
     const dam=animalById(state,litter.damId);const species=dam?.species||offspring[0]?.species||"";
     return`<form id="hh-bw-offspring-form"><div class="hh-bw-toolbar"><div><strong>Bulk offspring editor</strong><span>Update the whole litter once. Pedigree and birth links stay untouched.</span></div><button class="button button-primary button-small" type="submit">Save litter updates</button></div>
       ${lossTargetId?(()=>{const target=animalById(state,lossTargetId);return target?`<section class="hh-bw-loss-box"><div><strong>Record loss — ${esc(target.name||"Offspring")}</strong><span>This keeps the animal profile for breeding statistics and history.</span></div><label>Date<input type="date" name="lossDate" value="${today()}"></label><label>Reason<input name="lossReason" placeholder="Reason or observation" required></label><div class="hh-bw-loss-actions"><button type="button" class="button button-ghost button-small" data-hh-bw-loss-cancel>Cancel</button><button type="button" class="button button-danger button-small" data-hh-bw-loss-confirm>Record loss</button></div></section>`:"";})():""}
-      <div class="hh-bw-offspring-grid">${offspring.map(animal=>`<article class="hh-bw-offspring-card" data-animal-id="${esc(animal.id)}"><div class="hh-bw-card-head"><div><strong>${esc(animal.name||"Offspring")}</strong><small>${esc(animal.status||"Active")}</small></div><button type="button" class="button button-ghost button-small" data-hh-bw-open-animal="${esc(animal.id)}">Profile</button></div><div class="hh-bw-fields"><label>Name<input data-hh-bw-field="name" value="${esc(animal.name||"")}"></label><label>Sex<select data-hh-bw-field="sex">${sexOptions(animal.sex,species)}</select></label>${lower(species)==="dog"?`<label>Breed<input data-hh-bw-field="breed" value="${esc(animal.breed||"")}"></label>`:""}<label>Color<input data-hh-bw-field="color" value="${esc(animal.color||"")}"></label>${lower(species)==="dog"?`<label>Dog markings<input data-hh-bw-field="coatMarkings" value="${esc(animal.canine?.coatMarkings||"")}" maxlength="160"></label>`:""}<label>Tattoo<input data-hh-bw-field="tattoo" value="${esc(animal.tattoo||"")}"></label><label>Tag / ID<input data-hh-bw-field="tag" value="${esc(animal.tag||"")}"></label></div>${lower(animal.status)!=="deceased"?`<button type="button" class="hh-bw-text-danger" data-hh-bw-loss="${esc(animal.id)}">Record loss</button>`:`<span class="hh-bw-deceased-note">Loss recorded ${animal.deathDate?`· ${esc(fmt(animal.deathDate))}`:""}</span>`}</article>`).join("")}</div></form>`;
+      <div class="hh-bw-offspring-grid">${offspring.map(animal=>`<article class="hh-bw-offspring-card" data-animal-id="${esc(animal.id)}"><div class="hh-bw-card-head"><div><strong>${esc(animal.name||"Offspring")}</strong><small>${esc(statusFor(state,animal))}</small></div><button type="button" class="button button-ghost button-small" data-hh-bw-open-animal="${esc(animal.id)}">Profile</button></div><div class="hh-bw-fields"><label>Name<input data-hh-bw-field="name" value="${esc(animal.name||"")}"></label><label>Sex<select data-hh-bw-field="sex">${sexOptions(animal.sex,species)}</select></label>${lower(species)==="dog"?`<label>Breed<input data-hh-bw-field="breed" value="${esc(animal.breed||"")}"></label>`:""}<label>Color<input data-hh-bw-field="color" value="${esc(animal.color||"")}"></label>${lower(species)==="dog"?`<label>Dog markings<input data-hh-bw-field="coatMarkings" value="${esc(animal.canine?.coatMarkings||"")}" maxlength="160"></label>`:""}<label>Tattoo<input data-hh-bw-field="tattoo" value="${esc(animal.tattoo||"")}"></label><label>Tag / ID<input data-hh-bw-field="tag" value="${esc(animal.tag||"")}"></label></div>${!protectedAnimal(state,animal)?`<button type="button" class="hh-bw-text-danger" data-hh-bw-loss="${esc(animal.id)}">Record loss</button>`:`<span class="hh-bw-deceased-note">${lower(statusFor(state,animal))==="deceased"?"Loss recorded":"Historical record"} ${animal.deathDate?`· ${esc(fmt(animal.deathDate))}`:""}</span>`}</article>`).join("")}</div></form>`;
   }
 
   function weightsPanel(state,litter,offspring){
-    const live=offspring.filter(animal=>lower(animal.status)!=="deceased");
+    const live=offspring.filter(animal=>!protectedAnimal(state,animal));
     return`<form id="hh-bw-weights-form"><div class="hh-bw-toolbar"><div><strong>Record litter weights</strong><span>One save creates an individual Weight record for every entered animal.</span></div><button class="button button-primary button-small" type="submit">Save weights</button></div><div class="hh-bw-inline-fields"><label>Date<input type="date" name="date" value="${today()}" required></label><label>Unit<select name="weightUnit"><option>oz</option><option>lb</option><option>lb+oz</option><option>g</option><option>kg</option></select></label></div><div class="hh-bw-weight-list">${live.map(animal=>`<label><span><strong>${esc(animal.name||"Offspring")}</strong><small>${esc([animal.sex,animal.color].filter(Boolean).join(" · "))}</small></span><input type="number" min="0" step="0.01" data-hh-bw-weight="${esc(animal.id)}" placeholder="—"></label>`).join("")}</div></form>`;
   }
 
   function healthPanel(state,litter,offspring){
-    const live=offspring.filter(animal=>lower(animal.status)!=="deceased");
+    const live=offspring.filter(animal=>!protectedAnimal(state,animal));
     return`<form id="hh-bw-health-form"><div class="hh-bw-toolbar"><div><strong>Apply health record to litter</strong><span>Choose the animals once; HerdHarbor writes the individual histories.</span></div><button class="button button-primary button-small" type="submit">Save health records</button></div><div class="hh-bw-inline-fields"><label>Date<input type="date" name="date" value="${today()}" required></label><label>Type<select name="type">${[...HEALTH_TYPES].map(type=>`<option>${esc(type)}</option>`).join("")}</select></label><label>Follow-up<input type="date" name="followUpDate"></label></div><label class="hh-bw-details">Details<textarea name="details" rows="3" required placeholder="Treatment, observation, vaccination, medication, etc."></textarea></label><div class="hh-bw-select-head"><strong>Apply to</strong><button type="button" data-hh-bw-select-all>All living offspring</button></div><div class="hh-bw-select-list">${live.map(animal=>selectableRow(animal,"health")).join("")}</div></form>`;
   }
 
   function weaningPanel(state,litter,offspring){
-    const remaining=offspring.filter(animal=>lower(animal.status)!=="deceased"&&!clean(animal.weanedDate));
+    const remaining=offspring.filter(animal=>!protectedAnimal(state,animal)&&!clean(animal.weanedDate));
     return`<form id="hh-bw-weaning-form"><div class="hh-bw-toolbar"><div><strong>Weaning</strong><span>Mark the litter in one action while preserving each animal's own weaning date.</span></div><div class="hh-bw-toolbar-actions"><button type="button" class="button button-ghost button-small" data-hh-bw-wean-all ${remaining.length?"":"disabled"}>Wean all remaining</button><button class="button button-primary button-small" type="submit" ${remaining.length?"":"disabled"}>Wean selected</button></div></div><div class="hh-bw-inline-fields"><label>Date<input type="date" name="date" value="${today()}" required></label><label>Move to location<input name="location" placeholder="Optional"></label></div>${remaining.length?`<div class="hh-bw-select-head"><strong>${remaining.length} remaining</strong><button type="button" data-hh-bw-select-all>Select all</button></div><div class="hh-bw-select-list">${offspring.map(animal=>selectableRow(animal,"wean")).join("")}</div>`:`<div class="hh-bw-empty"><strong>Weaning is complete.</strong><span>${Number(litter.weaned||0)} offspring are recorded as weaned.</span></div>`}</form>`;
   }
 
   function dispositionPanel(state,litter,offspring){
-    const editable=offspring.filter(animal=>!protectedAnimal(animal));
-    return`<div id="hh-bw-disposition-panel"><div class="hh-bw-toolbar"><div><strong>Offspring decisions</strong><span>Retain, list for sale, or reserve multiple offspring at once.</span></div></div>${editable.length?`<div class="hh-bw-select-head"><strong>Select offspring</strong><button type="button" data-hh-bw-select-all>All available</button></div><div class="hh-bw-select-list">${offspring.map(animal=>selectableRow(animal,"disposition")).join("")}</div><div class="hh-bw-decision-actions"><button class="button button-primary" type="button" data-hh-bw-disposition="retain">Retain</button><button class="button button-ghost" type="button" data-hh-bw-disposition="for-sale">For Sale</button><button class="button button-ghost" type="button" data-hh-bw-disposition="reserved">Reserved</button></div>`:`<div class="hh-bw-empty"><strong>No offspring are available for a disposition change.</strong></div>`}</div>`;
+    const editable=offspring.filter(animal=>!protectedAnimal(state,animal));
+    const historical=offspring.filter(animal=>protectedAnimal(state,animal));
+    return`<div id="hh-bw-disposition-panel"><div class="hh-bw-toolbar"><div><strong>Offspring decisions</strong><span>Choose which offspring to keep, list for sale, or reserve. Completed decisions are saved and clear the evaluation reminder.</span></div></div>${editable.length?`<div class="hh-bw-select-head"><strong>Select offspring</strong><button type="button" data-hh-bw-select-all>All available</button></div><div class="hh-bw-select-list">${editable.map(animal=>selectableRow(animal,"disposition",state,litter)).join("")}</div><div class="hh-bw-decision-actions"><button class="button button-primary" type="button" data-hh-bw-disposition="retain">Keep / Retain</button><button class="button button-ghost" type="button" data-hh-bw-disposition="for-sale">For Sale</button><button class="button button-ghost" type="button" data-hh-bw-disposition="reserved">Reserved</button></div>`:`<div class="hh-bw-empty"><strong>No offspring are available for a disposition change.</strong></div>`}${historical.length?`<div class="hh-bw-select-head"><strong>Completed / historical offspring</strong></div><div class="hh-bw-select-list">${historical.map(animal=>selectableRow(animal,"disposition",state,litter)).join("")}</div>`:""}</div>`;
   }
 
   function documentsPanel(state,litter,offspring){
@@ -238,7 +251,7 @@
     let overlay=root.document.getElementById("hh-breeding-litter-workspace");
     if(!overlay){overlay=root.document.createElement("div");overlay.id="hh-breeding-litter-workspace";overlay.className="hh-bw-overlay";root.document.body.appendChild(overlay);}
     overlay.dataset.hhBwLitterId=activeLitterId;
-    overlay.innerHTML=`<section class="hh-bw-shell" role="dialog" aria-modal="true" aria-labelledby="hh-bw-title"><header class="hh-bw-header"><div><span class="eyebrow">Breeding workspace</span><h2 id="hh-bw-title">${esc(dam?.name||"Dam")} × ${esc(sire?.name||"Sire")}</h2><p>Born ${fmt(litter.birthDate)} · ${esc(dam?.species||offspring[0]?.species||"")} ${esc(dam?.breed||offspring[0]?.breed||"")}</p></div><button type="button" class="hh-bw-close" data-hh-bw-close aria-label="Close">×</button></header><div class="hh-bw-stats"><div><span>Born alive</span><strong>${info.bornAlive}</strong></div><div><span>Current profiles</span><strong>${offspring.length}</strong></div><div><span>Living</span><strong>${info.living}</strong></div><div><span>Weaned</span><strong>${info.weaned} / ${info.available}</strong></div></div><nav class="hh-bw-tabs" aria-label="Litter tools">${[["offspring","Offspring"],["weights","Weights"],["health","Health"],["weaning","Weaning"],["decisions","Decisions"],["documents","Documents"]].map(([id,label])=>`<button type="button" data-hh-bw-tab="${id}" class="${activeTab===id?"active":""}">${label}</button>`).join("")}</nav><main class="hh-bw-content">${panelHtml(state,litter,offspring)}</main></section>`;
+    overlay.innerHTML=`<section class="hh-bw-shell" role="dialog" aria-modal="true" aria-labelledby="hh-bw-title"><header class="hh-bw-header"><div><span class="eyebrow">Breeding workspace</span><h2 id="hh-bw-title">${esc(dam?.name||"Dam")} × ${esc(sire?.name||"Sire")}</h2><p>Born ${fmt(litter.birthDate)} · ${esc(dam?.species||offspring[0]?.species||"")} ${esc(dam?.breed||offspring[0]?.breed||"")}</p></div><button type="button" class="hh-bw-close" data-hh-bw-close aria-label="Close">×</button></header><div class="hh-bw-stats"><div><span>Born alive</span><strong>${info.bornAlive}</strong></div><div><span>Current profiles</span><strong>${offspring.length}</strong></div><div><span>On farm</span><strong>${info.onFarm}</strong></div><div><span>Weaned</span><strong>${info.weaned} / ${info.available}</strong></div></div><nav class="hh-bw-tabs" aria-label="Litter tools">${[["offspring","Offspring"],["weights","Weights"],["health","Health"],["weaning","Weaning"],["decisions","Decisions"],["documents","Documents"]].map(([id,label])=>`<button type="button" data-hh-bw-tab="${id}" class="${activeTab===id?"active":""}">${label}</button>`).join("")}</nav><main class="hh-bw-content">${panelHtml(state,litter,offspring)}</main></section>`;
     root.document.documentElement.classList.add("hh-bw-open");
     return true;
   }
@@ -258,9 +271,9 @@
     if(event.target.closest("[data-hh-bw-loss-cancel]")){event.preventDefault();lossTargetId="";render();return;}
     if(event.target.closest("[data-hh-bw-loss-confirm]")){event.preventDefault();const form=overlay.querySelector("#hh-bw-offspring-form");const date=form?.elements?.lossDate?.value;const reason=form?.elements?.lossReason?.value;if(!clean(reason))return;const result=recordLoss(stateNow(),activeLitterId,lossTargetId,{date,reason});if(result.changed){lossTargetId="";commit(result.state,"Offspring loss recorded and litter totals updated.");}return;}
     if(event.target.closest("[data-hh-bw-select-all]")){event.preventDefault();selectAll(overlay);return;}
-    if(event.target.closest("[data-hh-bw-wean-all]")){event.preventDefault();const form=overlay.querySelector("#hh-bw-weaning-form");const state=stateNow();const ids=offspringForLitter(state,activeLitterId).filter(a=>lower(a.status)!=="deceased"&&!clean(a.weanedDate)).map(a=>a.id);const result=weanSelected(state,activeLitterId,ids,{date:form?.elements?.date?.value,location:form?.elements?.location?.value});if(result.updated.length)commit(result.state,`${result.updated.length} offspring marked weaned.`);return;}
+    if(event.target.closest("[data-hh-bw-wean-all]")){event.preventDefault();const form=overlay.querySelector("#hh-bw-weaning-form");const state=stateNow();const ids=offspringForLitter(state,activeLitterId).filter(a=>!protectedAnimal(state,a)&&!clean(a.weanedDate)).map(a=>a.id);const result=weanSelected(state,activeLitterId,ids,{date:form?.elements?.date?.value,location:form?.elements?.location?.value});if(result.updated.length)commit(result.state,`${result.updated.length} offspring marked weaned.`);return;}
     const documentAction=event.target.closest("[data-hh-bw-document]");if(documentAction){event.preventDefault();const ids=selectedIds(overlay);if(!ids.length){root.HerdHarborApp?.toast?.("Select at least one offspring first.","error");return;}const type=documentAction.dataset.hhBwDocument;if(typeof root.HerdHarborApp?.openAnimalDocumentBatch!=="function"){root.HerdHarborApp?.toast?.("Litter document generation is not available right now.","error");return;}close();root.HerdHarborApp.openAnimalDocumentBatch(ids,type);return;}
-    const disposition=event.target.closest("[data-hh-bw-disposition]");if(disposition){event.preventDefault();const ids=selectedIds(overlay);const result=setDisposition(stateNow(),activeLitterId,ids,disposition.dataset.hhBwDisposition);if(result.updated.length)commit(result.state,`${result.updated.length} offspring updated to ${result.status}.`);return;}
+    const disposition=event.target.closest("[data-hh-bw-disposition]");if(disposition){event.preventDefault();const ids=selectedIds(overlay);if(!ids.length){root.HerdHarborApp?.toast?.("Select at least one offspring first.","error");return;}const result=setDisposition(stateNow(),activeLitterId,ids,disposition.dataset.hhBwDisposition);if(result.updated.length)commit(result.state,`${result.updated.length} offspring decision${result.updated.length===1?"":"s"} recorded (${disposition.dataset.hhBwDisposition==="retain"?"Kept":result.status}).`);else root.HerdHarborApp?.toast?.("No new decisions were saved. Select an available offspring or reload if needed.","info");return;}
   }
 
   function onSubmit(event){

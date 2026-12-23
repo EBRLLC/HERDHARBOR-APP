@@ -135,3 +135,71 @@ test('Manage litter exposes normalized litter document generation',()=>{
   assert.ok(runtime.includes('openAnimalDocumentBatch'));
   assert.ok(exporter.includes('buildBatchHtml'));
 });
+
+
+test('Keep on an already Active offspring writes its evaluation and never changes a sold or deceased record',()=>{
+  const state=fixture();
+  state.animals.find(a=>a.id==='k4').status='Active';
+  state.animals.find(a=>a.id==='k5').status='Deceased';
+  state.sales=[{id:'sale1',status:'Completed',items:[{animalId:'k4'}]}];
+  const result=Workspace.setDisposition(state,'l1',['k1','k4','k5','wrong-litter'],'retain','2026-12-23T22:00:00Z');
+  assert.deepEqual(result.updated,['k1']);
+  assert.equal(result.state.animals.find(a=>a.id==='k1').status,'Active');
+  assert.deepEqual(result.state.litters[0].nextActionEvaluatedIds,['k1']);
+  assert.equal(result.state.litters[0].updatedAt,'2026-12-23T22:00:00Z');
+  assert.deepEqual(state.litters[0].nextActionEvaluatedIds,undefined);
+  assert.equal(Workspace.setDisposition(result.state,'l1',['k1'],'retain').state,result.state);
+  assert.equal(Workspace.weanSelected(result.state,'l1',['k4']).updated.length,0);
+  assert.equal(Workspace.recordLoss(result.state,'l1','k4').changed,false);
+});
+
+test('actual Decisions click saves Keep once and displays sold offspring as historical; a failed save cannot complete evaluation',()=>{
+  const vm=require('node:vm');
+  const Core=require('../breeding-next-action-core-v1.8.2.js');
+  const source=fs.readFileSync(path.join(__dirname,'..','breeding-litter-workspace-v1.8.2.js'),'utf8');
+  for(const success of [true,false]){
+    let state=fixture();
+    state.animals=state.animals.filter(a=>!['k2','k3'].includes(a.id));
+    state.animals.find(a=>a.id==='k1').name='Pumpkin';
+    state.animals.find(a=>a.id==='k4').name='Salem renamed';
+    state.animals.find(a=>a.id==='k5').status='Deceased';
+    state.litters[0]={...state.litters[0],bornAlive:'3',lostBeforeWeaning:'1',weaned:'2',offspringIds:['k1','k4','k5']};
+    state.animals.find(a=>a.id==='k1').weanedDate='2026-10-28';
+    state.sales=[{id:'sale1',status:'Completed',items:[{animalId:'k4'}]}];
+    const handlers={},commits=[];
+    let overlay=null;
+    const element={dataset:{},innerHTML:'',querySelectorAll:()=>[{value:'k1'}]};
+    const context={
+      HerdHarborBreedingNextActionCore:Core,
+      HerdHarborApp:{getState:()=>state,commitState(next){commits.push(next);if(success)state=next;return success;},refresh(){},toast(){}},
+      document:{
+        body:{appendChild(node){overlay=node;}},
+        documentElement:{classList:{add(){},remove(){}}},
+        getElementById:id=>id==='hh-breeding-litter-workspace'?overlay:null,
+        createElement:()=>element,querySelectorAll:()=>[]
+      },
+      addEventListener:(event,handler)=>{handlers[event]=handler;},
+      MutationObserver:class{observe(){} disconnect(){}},requestAnimationFrame:handler=>{handler();return 1;},
+      CustomEvent:class{},dispatchEvent(){},console,Date
+    };
+    context.globalThis=context;
+    vm.runInNewContext(source,context);
+    assert.equal(context.HerdHarborBreedingWorkspace.open('l1'),true);
+    const tab={dataset:{hhBwTab:'decisions'}};
+    const click=(selector,node)=>handlers.click({preventDefault(){},target:{closest:s=>s==='#hh-breeding-litter-workspace'?overlay:s===selector?node:null}});
+    click('[data-hh-bw-tab]',tab);
+    assert.match(overlay.innerHTML,/Keep \/ Retain/);
+    assert.match(overlay.innerHTML,/Completed \/ historical offspring/);
+    assert.match(overlay.innerHTML,/value="k4" disabled/);
+    assert.match(overlay.innerHTML,/Salem renamed[\s\S]*Sold/);
+    click('[data-hh-bw-disposition]',{dataset:{hhBwDisposition:'retain'}});
+    assert.equal(commits.length,1);
+    if(success){
+      assert.match(overlay.innerHTML,/Kept \/ retained/);
+      assert.equal(Core.evaluationComplete(state,state.litters[0]),true);
+    }else{
+      assert.equal(state.litters[0].nextActionEvaluatedIds,undefined);
+      assert.equal(Core.evaluationComplete(state,state.litters[0]),false);
+    }
+  }
+});
