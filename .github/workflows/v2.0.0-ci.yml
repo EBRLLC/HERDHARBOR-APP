@@ -81,6 +81,16 @@ jobs:
            node --test tests/v2.0.2-auth-only-recovery-sql.test.cjs
            node --test tests/normalized-signup-provisioning-v2.0.4.test.cjs
            node --test tests/v2.0.2-release-snapshot-escrow.test.cjs
+      - name: Exercise signing migration and transactional acceptance in disposable PostgreSQL
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: "5432"
+          PGUSER: postgres
+          PGPASSWORD: synthetic-ci-only
+          PGDATABASE: postgres
+        run: |
+          createdb herdharbor_signing_ci
+          psql -X -v ON_ERROR_STOP=1 -d herdharbor_signing_ci -f supabase/tests/signing-persistence-smoke.sql
       - name: Run complete HerdHarbor regression suite in UTC
         env:
           TZ: UTC
@@ -133,6 +143,10 @@ jobs:
           grep -q '"build": "ci-v2.0.5"' herdharbor-monitoring-config.js
           grep -q '"enableTestCrash": true' herdharbor-monitoring-config.js
           git checkout -- herdharbor-monitoring-config.js
+      - name: Build pinned document preview assets
+        run: |
+          npm ci --prefix scripts/signing-toolchain --ignore-scripts --omit=optional --no-audit --no-fund
+          node scripts/build-signing-assets.mjs
       - name: Generate and validate a fingerprinted Pages release candidate without publishing
         env:
           HERDHARBOR_SENTRY_DSN: https://public@example.invalid/123
@@ -148,6 +162,7 @@ jobs:
             --exclude='monitoring/' \
             --exclude='scripts/' \
             --exclude='tests/' \
+            --exclude='supabase/' \
             --exclude='package.json' \
             --exclude='package-lock.json' \
             ./ _site/

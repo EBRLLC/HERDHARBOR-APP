@@ -1,0 +1,6 @@
+const test=require('node:test');const assert=require('node:assert/strict');
+const {prepareTemplate,prepareRequest}=require('../lib/electronic-signature-template.cjs');
+const {verifyToken}=require('../lib/electronic-signature-core.cjs');
+function fixture(){const bytes=Buffer.from('%PDF-1.7 fixture');const template=prepareTemplate({ownerId:'owner',title:'Policy',bytes,pageCount:1,fields:[{id:'sig',kind:'signature',page:0,x:0,y:0,width:.5,height:.1,required:true}]});return {ownerId:'owner',template,documentBytes:bytes,signerEmail:'buyer@example.com',consentVersion:'1',now:1000,expiresAt:2000};}
+test('reused templates produce independent tokens and immutable layouts',()=>{const f=fixture(),a=prepareRequest(f),b=prepareRequest(f);assert.notEqual(a.record.id,b.record.id);assert.notEqual(a.token,b.token);assert.ok(verifyToken(a.token,a.record.tokenHash));f.template.fields[0].x=.1;assert.equal(a.record.fields[0].x,0);assert.throws(()=>prepareRequest(f));});
+test('reject wrong owner, altered source and invalid expiration',()=>{const f=fixture();assert.throws(()=>prepareRequest({...f,ownerId:'other'}));assert.throws(()=>prepareRequest({...f,documentBytes:Buffer.from('altered')}));assert.throws(()=>prepareRequest({...f,expiresAt:1000}));});
