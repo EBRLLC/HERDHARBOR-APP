@@ -38,8 +38,17 @@
   function liveAvailable(litter={}){
     return Math.max(0,Number(litter.bornAlive||0)+Number(litter.fosteredIn||0)-Number(litter.fosteredOut||0)-Number(litter.lostBeforeWeaning||0));
   }
-  function nextActionCore(){return root.HerdHarborBreedingNextActionCore||(typeof require==="function"?require("./breeding-next-action-core-v1.8.2.js"):null);}
-  function statusFor(state,animal){return nextActionCore()?.offspringStatus(state,animal)||clean(animal?.status)||"Active";}
+  // This workspace is available before the reminder engine loads. Its write
+  // permissions and completed-sale checks must not depend on a later script.
+  // Keep the effective-status rule in parity with next-action-core's litter
+  // policy (covered by regression tests).
+  function statusFor(state,animal={}){
+    const status=lower(animal.status);
+    if(PROTECTED_STATUSES.has(status))return clean(animal.status);
+    if(clean(animal.id)&&array(state,"sales").some(sale=>lower(sale.status)==="completed"&&
+      array(sale,"items").some(item=>String(item.animalId)===String(animal.id))))return "Sold";
+    return clean(animal.status)||"Active";
+  }
   function protectedAnimal(state,animal={}){return PROTECTED_STATUSES.has(lower(statusFor(state,animal)));}
   function livingOffspring(state,litterId){return offspringForLitter(state,litterId).filter(animal=>lower(statusFor(state,animal))!=="deceased");}
   function editableOffspring(state,litterId){return offspringForLitter(state,litterId).filter(animal=>!protectedAnimal(state,animal));}
@@ -156,8 +165,8 @@
   }
 
   function setDisposition(state={},litterId,animalIds=[],disposition="retain",now=new Date().toISOString()){
-    const litter=litterById(state,litterId),core=nextActionCore();
-    if(!litter||!core?.markEvaluated||!["retain","for-sale","reserved"].includes(disposition))return{state,updated:[]};
+    const litter=litterById(state,litterId);
+    if(!litter||!["retain","for-sale","reserved"].includes(disposition))return{state,updated:[]};
     const allowed=new Set(editableOffspring(state,litterId).map(animal=>String(animal.id)));
     const selected=new Set(unique(Array.isArray(animalIds)?animalIds:[]).filter(id=>allowed.has(id)));
     const status=disposition==="for-sale"?"For Sale":disposition==="reserved"?"Reserved":"Active";
@@ -173,7 +182,10 @@
     if(!updated.length)return{state,updated:[],status};
     // A Keep decision is meaningful even when the animal was already Active.
     // Save the decision and status together, not in a delayed click handler.
-    return{state:core.markEvaluated(next,litterId,[...selected],now),updated,status};
+    const newlyEvaluated=[...selected].filter(id=>!previouslyEvaluated.has(id));
+    if(newlyEvaluated.length)replaceLitter(next,{...litter,
+      nextActionEvaluatedIds:unique([...array(litter,"nextActionEvaluatedIds"),...newlyEvaluated]),updatedAt:now});
+    return{state:next,updated,status};
   }
 
   function summary(state={},litterId){
