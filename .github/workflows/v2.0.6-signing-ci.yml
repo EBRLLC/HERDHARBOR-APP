@@ -1,0 +1,45 @@
+name: HerdHarbor 2.0.6 signing runtime
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'supabase/functions/electronic-signatures/**'
+      - 'supabase/functions/_shared/*signing*'
+      - 'supabase/functions/_shared/electronic-signature*'
+      - 'supabase/tests/signing*'
+      - 'scripts/signing-toolchain/**'
+      - 'scripts/build-signing-assets.mjs'
+      - 'signing*'
+      - 'sign-document.html'
+      - '.github/workflows/v2.0.6-signing-ci.yml'
+permissions:
+  contents: read
+jobs:
+  signing-runtime:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Signing domain regression tests
+        run: node --test tests/electronic-signature-*.test.cjs
+      - name: Actual PDF processing and geometry tests
+        run: deno test --node-modules-dir=auto --no-check supabase/tests/signing-pdf-runtime.test.mjs
+      - name: Edge Function typecheck
+        if: always()
+        run: deno check --node-modules-dir=auto supabase/functions/electronic-signatures/index.ts
+      - name: Resolve pinned PDF.js build dependencies
+        if: always()
+        run: npm ci --prefix scripts/signing-toolchain --ignore-scripts --omit=optional --no-audit --no-fund
+      - name: Validate document browser modules
+        run: |
+          node --check signing-dashboard.mjs
+          node --check signing-portal.mjs
+          node --check signing-pdf-viewer.mjs
+          node --check signing-navigation-v2.0.6.js
+      - name: Build local PDF preview assets
+        run: node scripts/build-signing-assets.mjs

@@ -569,6 +569,7 @@
           <button class="button button-ghost" id="detail-close">Close</button>
           <button class="button button-ghost" id="detail-analytics">View analytics</button>
           <button class="button button-ghost" id="detail-print-qr">Print QR card</button>
+          ${root.HerdHarborSigningNav?.available && animal.ownershipScope !== "external_reference" ? '<button class="button button-ghost" id="detail-signing">Documents &amp; Signatures</button>' : ""}
           ${isCanine ?
             '<button class="button button-ghost" id="detail-print-canine">Print Dog Pedigree</button>' +
             '<button class="button button-primary" id="detail-dog-genetics">Dog genetics &amp; pair prediction</button>' +
@@ -608,6 +609,7 @@
         }
       };
       $("#detail-close")?.addEventListener("click", deps.closeModal);
+      $("#detail-signing")?.addEventListener("click", () => {deps.closeModal();root.HerdHarborSigningNav?.openLinked({animalId:id},deps.navigate);});
       $("#detail-analytics")?.addEventListener("click", () => {
         if (typeof root.HerdHarborAnalytics?.openAnimal !== "function") {
           deps.toast("Animal analytics is unavailable. Reload HerdHarbor and try again.", "error");

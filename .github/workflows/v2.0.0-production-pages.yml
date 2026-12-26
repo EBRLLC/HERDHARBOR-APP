@@ -92,6 +92,10 @@ jobs:
           test "$RELEASE_SHA" = "${GITHUB_SHA}"
           HERDHARBOR_BUILD_ID="$RELEASE_SHA" NODE_ENV=production npm run build:monitoring
           HERDHARBOR_BUILD_ID="$RELEASE_SHA" npm run build:monitoring-config
+      - name: Build pinned document preview assets
+        run: |
+          npm ci --prefix scripts/signing-toolchain --ignore-scripts --omit=optional --no-audit --no-fund
+          node scripts/build-signing-assets.mjs
       - name: Stage and verify static Pages artifact
         env:
           APPROVED_RELEASE_VERSION: ${{ inputs.release_version }}
@@ -106,6 +110,7 @@ jobs:
             --exclude='monitoring/' \
             --exclude='scripts/' \
             --exclude='tests/' \
+            --exclude='supabase/' \
             --exclude='package.json' \
             --exclude='package-lock.json' \
             ./ _site/

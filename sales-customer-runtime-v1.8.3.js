@@ -265,7 +265,7 @@
           <div class="panel-header"><div><h3>Customers</h3><small>${customers.length} matching contact${customers.length === 1 ? "" : "s"}</small></div></div>
           ${customers.length ? `<div class="data-table-wrap"><table class="data-table">
             <thead><tr><th>Name</th><th>Phone</th><th>Email</th><th>Address</th><th>Sales</th><th></th></tr></thead>
-            <tbody>${customers.map((customer) => `<tr><td><strong>${esc(customer.name)}</strong></td><td>${esc(customer.phone || "—")}</td><td>${esc(customer.email || "—")}</td><td>${esc(customer.address || "—")}</td><td>${saleCountByCustomerId.get(customer.id) || 0}</td><td><button class="button button-ghost button-small" data-edit-customer="${customer.id}">Edit</button></td></tr>`).join("")}</tbody>
+            <tbody>${customers.map((customer) => `<tr><td><strong>${esc(customer.name)}</strong></td><td>${esc(customer.phone || "—")}</td><td>${esc(customer.email || "—")}</td><td>${esc(customer.address || "—")}</td><td>${saleCountByCustomerId.get(customer.id) || 0}</td><td><button class="button button-ghost button-small" data-edit-customer="${customer.id}">Edit</button>${root.HerdHarborSigningNav?.available ? `<button class="button button-ghost button-small" data-customer-signing="${esc(customer.id)}">Documents</button>` : ""}</td></tr>`).join("")}</tbody>
           </table></div>` : emptyState("No customers yet.", "Save a buyer once, then reuse the contact on reservations, invoices, receipts, and transfers.")}
         </section>`;
   
@@ -288,6 +288,7 @@
       });
       $$('[data-view-sale]', $("#view-sales")).forEach((button) => button.addEventListener("click", () => openSaleDetail(button.dataset.viewSale)));
       $$('[data-edit-customer]', $("#view-sales")).forEach((button) => button.addEventListener("click", () => openCustomerForm(button.dataset.editCustomer)));
+      $$("[data-customer-signing]").forEach(button=>button.addEventListener("click",()=>{const c=stateNow().customers.find(c=>c.id===button.dataset.customerSigning);if(c)root.HerdHarborSigningNav?.openLinked({customerId:c.id,signerEmail:c.email||""},navigate);}));
     }
   
     function openCustomerForm(id = "") {
@@ -598,6 +599,7 @@
           <button class="button button-ghost" id="sale-invoice">Invoice</button>
           <button class="button button-ghost" id="sale-receipt">Receipt</button>
           <button class="button button-ghost" id="sale-bill">Bill of sale</button>
+          ${root.HerdHarborSigningNav?.available ? '<button class="button button-ghost" id="sale-signing">Documents &amp; signatures</button>' : ""}
           <button class="button button-ghost" id="sale-transfer" ${sale.status === "Completed" ? "" : 'disabled title="Complete the sale before creating a transfer file"'}>Transfer file</button>
           <button class="button button-secondary" id="sale-payment" ${sale.status === "Cancelled" ? "disabled" : ""}>+ Payment</button>
           ${["Draft", "Reserved", "Pending"].includes(sale.status) ? '<button type="button" class="button button-primary" id="sale-complete">Complete sale</button>' : ""}
@@ -608,6 +610,7 @@
       $("#sale-invoice").addEventListener("click", () => printSaleDocument(sale.id, "Invoice"));
       $("#sale-receipt").addEventListener("click", () => printSaleDocument(sale.id, "Receipt"));
       $("#sale-bill").addEventListener("click", () => printSaleDocument(sale.id, "Bill of Sale"));
+      $("#sale-signing")?.addEventListener("click", () => { closeModal(); root.HerdHarborSigningNav?.openLinked({saleId:sale.id,customerId:sale.customerId,signerEmail:customer?.email||""},navigate); });
       $("#sale-transfer").addEventListener("click", () => exportAnimalTransfer(sale.id));
       $("#sale-payment").addEventListener("click", () => openPaymentForm(sale.id));
       $("#sale-edit").addEventListener("click", () => openSaleForm(sale.id));

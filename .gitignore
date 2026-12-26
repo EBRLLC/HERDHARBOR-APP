@@ -48,3 +48,6 @@ Thumbs.db
 *.bak
 *.orig
 *~
+
+# Generated, pinned PDF.js preview runtime
+vendor/signing-pdfjs/

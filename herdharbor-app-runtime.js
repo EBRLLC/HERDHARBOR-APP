@@ -96,7 +96,7 @@
   try { lastSavedRaw = canonicalStateStore?.getRaw?.() || localStorage.getItem(STORAGE_KEY) || ""; }
   catch (error) { localStateLoadError = error; }
   const requestedRoute = String(window.location.hash || "").replace(/^#/, "");
-  let currentRoute = ["dashboard", "analytics", "animals", "pedigrees", "breeding", "litters", "health", "symptoms", "tasks", "budget", "sales", "settings", "admin"].includes(requestedRoute)
+  let currentRoute = ["dashboard", "analytics", "animals", "pedigrees", "breeding", "litters", "health", "symptoms", "tasks", "budget", "sales", "documents", "settings", "admin"].includes(requestedRoute)
     ? requestedRoute
     : "dashboard";
   let symptomView = {
@@ -1211,6 +1211,7 @@
       tasks: "Tasks and reminders",
       budget: "Budget and cost per head",
       sales: "Sales, customers, and transfers",
+      documents: "Documents and electronic signatures",
       settings: "Workspace settings",
       admin: "Admin · Members"
     })[route] || "Overview";
@@ -1246,6 +1247,7 @@
       tasks: renderTasks,
       budget: renderBudget,
       sales: renderSales,
+      documents: () => window.HerdHarborSigningNav?.render({root:$("#view-documents"),getState:()=>state,navigate,toast}),
       settings: renderSettings,
       admin: () => window.HerdHarborAdmin?.render?.()
     };

@@ -1,0 +1,5 @@
+const test=require('node:test');const assert=require('node:assert/strict');const c=require('../lib/electronic-signature-core.cjs');
+const field={id:'sig',kind:'signature',page:0,x:0.1,y:0.1,width:0.5,height:0.1,required:true};
+test('token digest and verification',()=>{const a=c.issueToken(),b=c.issueToken();assert.equal(c.verifyToken(a.token,a.hash),true);assert.equal(c.verifyToken(b.token,a.hash),false);assert.equal(c.verifyToken(a.token,'bad'),false);});
+test('layout bounds and required signature',()=>{assert.equal(c.validateFields([field],1),true);assert.throws(()=>c.validateFields([field,field],1));assert.throws(()=>c.validateFields([{...field,x:0.9}],1));assert.throws(()=>c.validateFields([{...field,page:1}],1));assert.throws(()=>c.validateFields([{...field,required:false}],1));});
+test('consent and required values',()=>{assert.equal(c.validateSubmission([field],{sig:'Customer'},true),true);assert.throws(()=>c.validateSubmission([field],{sig:'Customer'},false));assert.throws(()=>c.validateSubmission([field],{},true));assert.throws(()=>c.validateSubmission([field],{sig:'Customer',extra:'x'},true));});
