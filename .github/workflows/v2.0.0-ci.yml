@@ -263,22 +263,21 @@ jobs:
 
   staging-authenticated-http:
     name: Real GoTrue staging Auth/REST/RPC (manual isolated gate)
-    # Run against synthetic users in the isolated staging environment for an
-    # explicitly dispatched release validation or a named repository-owned integration PR.
+    # Owner-approved tester-only 2.0.5 release: hosted staging acceptance
+    # is opt-in on the stabilization branch, not an automatic PR gate.
+    # Keep existing unrelated integration-branch policies and all local CI.
     # External/fork PRs never receive staging credentials.
     if: >-
       (github.event_name == 'workflow_dispatch' &&
        inputs.run_staging_auth &&
        (github.ref == 'refs/heads/release/2.0.2-normalized-cloud' ||
         github.ref == 'refs/heads/feature/2.0.3-b14-integration-hardening' ||
-        github.ref == 'refs/heads/feature/2.0.4-shared-pedigree-integrity')) ||
+        github.ref == 'refs/heads/feature/2.0.4-shared-pedigree-integrity' ||
+        (github.repository == 'EBRLLC/HERDHARBOR-APP' &&
+         github.ref == 'refs/heads/stabilize/2.0.5-audit-dec26'))) ||
       (github.event_name == 'pull_request' &&
        github.event.pull_request.head.repo.full_name == github.repository &&
-       (github.head_ref == 'feature/2.0.3-b14-integration-hardening' ||
-        (github.repository == 'EBRLLC/HERDHARBOR-APP' &&
-         github.head_ref == 'stabilize/2.0.5-audit-dec26' &&
-         github.base_ref == 'main' &&
-         github.event.pull_request.number == 571)))
+       github.head_ref == 'feature/2.0.3-b14-integration-hardening')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -292,15 +291,15 @@ jobs:
           node-version: 22
       - name: Verify staging-only auth test prerequisites
         env:
-          HH_STAGE_SUPABASE_URL: ${{ vars.HH_STAGE_SUPABASE_URL || 'https://vaxsrkhiidoxctrtzkug.supabase.co' }}
-          HH_STAGE_PUBLISHABLE_KEY: ${{ secrets.HH_STAGE_PUBLISHABLE_KEY || 'sb_publishable_0C2eZIeB6wQb2G_XYtDldA_zhrMdP0d' }}
-          HH_STAGE_USER_A_EMAIL: ${{ secrets.HH_STAGE_USER_A_EMAIL || (github.event_name == 'pull_request' && github.event.pull_request.number == 571 && github.head_ref == 'stabilize/2.0.5-audit-dec26' && 's22-normalized-a@example.invalid') || '' }}
+          HH_STAGE_SUPABASE_URL: ${{ vars.HH_STAGE_SUPABASE_URL }}
+          HH_STAGE_PUBLISHABLE_KEY: ${{ secrets.HH_STAGE_PUBLISHABLE_KEY }}
+          HH_STAGE_USER_A_EMAIL: ${{ secrets.HH_STAGE_USER_A_EMAIL }}
           HH_STAGE_USER_A_PASSWORD: ${{ secrets.HH_STAGE_USER_A_PASSWORD }}
-          HH_STAGE_USER_B_EMAIL: ${{ secrets.HH_STAGE_USER_B_EMAIL || (github.event_name == 'pull_request' && github.event.pull_request.number == 571 && github.head_ref == 'stabilize/2.0.5-audit-dec26' && 's22-normalized-b@example.invalid') || '' }}
+          HH_STAGE_USER_B_EMAIL: ${{ secrets.HH_STAGE_USER_B_EMAIL }}
           HH_STAGE_USER_B_PASSWORD: ${{ secrets.HH_STAGE_USER_B_PASSWORD }}
-          HH_STAGE_USER_C_EMAIL: ${{ secrets.HH_STAGE_USER_C_EMAIL || (github.event_name == 'pull_request' && github.event.pull_request.number == 571 && github.head_ref == 'stabilize/2.0.5-audit-dec26' && 'synthetic-migration-legacy@example.invalid') || '' }}
+          HH_STAGE_USER_C_EMAIL: ${{ secrets.HH_STAGE_USER_C_EMAIL }}
           HH_STAGE_USER_C_PASSWORD: ${{ secrets.HH_STAGE_USER_C_PASSWORD }}
-          HH_STAGE_STABILIZATION: ${{ github.event_name == 'pull_request' && github.event.pull_request.number == 571 && github.head_ref == 'stabilize/2.0.5-audit-dec26' }}
+          HH_STAGE_STABILIZATION: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'EBRLLC/HERDHARBOR-APP' && github.ref == 'refs/heads/stabilize/2.0.5-audit-dec26' }}
         run: |
           npm ci --no-audit --no-fund
           node scripts/v2.0.2-staging-auth-http-acceptance.mjs
