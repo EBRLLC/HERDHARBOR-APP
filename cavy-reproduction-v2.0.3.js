@@ -41,8 +41,9 @@ function addRecord(state,sowId,entry,options={}){
  if(type==="exposure"&&(!date(entry?.endDate)||text(entry.endDate)<text(entry.date)))issues.push("Exposure end date must be on or after its start date.");
  if(text(entry?.followUpDate)&&!date(entry.followUpDate))issues.push("Cavy follow-up must be a real calendar date.");
  if(type==="pregnancy-assessment"&&!["positive","negative","inconclusive","not-assessed"].includes(text(entry?.result)))issues.push("Record the observed assessment outcome.");
- if(["planned-pairing","exposure"].includes(type)&&!text(entry?.boarId)&&!text(entry?.externalBoar))issues.push("Record an owned or external boar.");
+ if(["planned-pairing","exposure"].includes(type)&&!text(entry?.boarId)&&!text(entry?.externalBoar)&&!entry.unknownSire)issues.push("Record an owned or external boar.");
  const boar=animals.find(a=>a.id===entry?.boarId);
+ if(entry.boarId&&!boar)issues.push("Select an existing boar.");
  if(boar&&(!isCavy(boar)||text(boar.sex).toLowerCase()!=="male"))issues.push("Referenced boar must be a male Cavy.");
  if(boar&&owner(boar)&&owner(boar)!==user)issues.push("Boar is outside this account.");
  if(type==="birth"&&(!Number.isSafeInteger(Number(entry?.bornAlive))||Number(entry.bornAlive)<0))issues.push("Birth requires a nonnegative live-birth count.");
@@ -60,6 +61,12 @@ function addRecord(state,sowId,entry,options={}){
  if(old)Object.assign(old,record);else prior.push(record);
  prior.sort((a,b)=>a.date.localeCompare(b.date)||a.id.localeCompare(b.id));
  const changed={...sow,cavyReproduction:{...sow.cavyReproduction,records:prior}};
+ if(type==="birth"){
+  const next={...state,animals:animals.map(a=>a===sow?changed:a),tasks:syncFollowUpTasks(state,sow,record)};
+  const result=lifecycle()?.recordWorkspaceBirth(next,changed,old||record,entry);
+  if(!result?.valid)return {valid:false,issues:result?.issues||["Reload breeding tools."],state};
+  return {...result,record:old||record};
+ }
  return {valid:true,issues:[],record,
   estimate:type==="exposure"?windowFromExposure(record.date,record.endDate):null,
   state:{...state,animals:animals.map(a=>a===sow?changed:a),tasks:syncFollowUpTasks(state,sow,record)}};
@@ -74,6 +81,9 @@ function summary(sow){
   birthHistory:births,reminders:records.filter(r=>date(r.followUpDate)).map(r=>({sourceId:r.id,dueDate:r.followUpDate,kind:r.type})),
   potentialBoars:[...new Set(exposures.map(e=>e.boarId||e.externalBoar||"unknown"))]};
 }
+function lifecycle(){
+ return root.HerdHarborFlowPhase2Lifecycle || (typeof require==="function" ? require("./flow-phase2-lifecycle-v1.8.2.js") : null);
+}
 function openForAnimal(id){
  const state=root?.HerdHarborApp?.getState?.(),sow=arr(state?.animals).find(a=>a.id===id),account=text(root?.HerdHarborCloud?.getSession?.()?.user?.id);
  if(!isCavy(sow)||text(sow.sex).toLowerCase()!=="female"||(owner(sow)&&owner(sow)!==account))return false;
@@ -87,12 +97,13 @@ function openForAnimal(id){
  box.innerHTML='<h2>Cavy sow breeding records</h2><p>Recorded exposures: '+history.exposures.length+'. Dates are estimates, not pregnancy diagnosis.</p>'+
  '<form id="hh-cavy-repro-form"><label>Event<select name="type"><option value="planned-pairing">Planned pairing</option><option value="exposure">Exposure period</option><option value="pregnancy-observation">Pregnancy observation</option><option value="pregnancy-assessment">Pregnancy assessment</option><option value="birth">Birth outcome</option><option value="follow-up">Follow-up</option></select></label>'+
  '<label>Start/event date<input type="date" name="date" required></label><label>Exposure end<input type="date" name="endDate"></label>'+
- '<label>Owned boar ID<input name="boarId"></label><label>External boar<input name="externalBoar"></label>'+
- '<label>Assessment<select name="result"><option value="not-assessed">Not assessed</option><option value="positive">Positive</option><option value="negative">Negative</option><option value="inconclusive">Inconclusive</option></select></label>'+
+ '<label>Find boar<input type="search" data-sire-search></label><label>Boar<select name="boarId"></select></label><label>External boar<input name="externalBoar"></label>'+
+ '<label>Planned weaning review (birth only)<input type="date" name="expectedWeanDate"></label><label>Assessment<select name="result"><option value="not-assessed">Not assessed</option><option value="positive">Positive</option><option value="negative">Negative</option><option value="inconclusive">Inconclusive</option></select></label>'+
  '<label>Born alive<input type="number" name="bornAlive" min="0"></label><label>Stillborn<input type="number" name="stillborn" min="0"></label>'+
  '<label>Next reminder date<input type="date" name="followUpDate"></label><label>Evidence reference<input name="evidenceRef"></label>'+
  '<label>Notes<textarea name="notes"></textarea></label><p role="alert" id="hh-cavy-error"></p>'+
  '<button type="submit">Save record</button><button type="button" id="hh-cavy-close">Close</button></form>';
+ lifecycle()?.installSirePicker(box,state.animals,a=>isCavy(a)&&(!owner(a)||owner(a)===account),"boarId");
  overlay.appendChild(box);root.document.body.appendChild(overlay);
  box.querySelector("#hh-cavy-close").addEventListener("click",()=>overlay.remove());
  box.querySelector("form").addEventListener("submit",event=>{
@@ -102,6 +113,7 @@ function openForAnimal(id){
    error.textContent="Account or sow records changed; reopen this form.";return;
   }
   const data=Object.fromEntries(new FormData(event.currentTarget));
+  data.unknownSire = true;
   const result=addRecord(live,id,data,{ownerId:account});
   if(!result.valid){error.textContent=result.issues.join(" ");return;}
   if(!root.HerdHarborApp?.commitState?.(result.state)){error.textContent="Local save failed. Existing data retained.";return;}

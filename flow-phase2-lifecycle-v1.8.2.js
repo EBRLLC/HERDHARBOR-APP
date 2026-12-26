@@ -56,6 +56,73 @@
     return terms[lower(species)]||"Offspring";
   }
 
+  function dogParentage(state,litter){
+    // Individual attribution belongs to the canine workspace. A selected
+    // male in the generic birth form is only a candidate.
+    const candidates = [...new Set([...array(litter,"potentialSireIds"),litter.sireId].filter(Boolean))];
+    return {sireId:"",potentialSireIds:candidates,
+      paternityStatus:candidates.length>1?"unresolved-multiple-sires":candidates.length?"recorded-unverified":"unknown",
+      canineParentage:{damId:litter.damId,sireRef:{type:"unknown"},status:"pending_or_multiple_potential_sires",evidenceNote:""}};
+  }
+
+  function recordWorkspaceBirth(state,dam,event,entry){
+    const bad = message => ({valid:false,issues:[message]});
+    const alive = Number(entry.bornAlive), still = Number(entry.stillborn || 0);
+    if (!clean(entry.bornAlive) || ![alive,still].every(n => Number.isSafeInteger(n) && n>=0 && n<=200))
+      return bad("Enter whole live and stillborn counts from 0 to 200.");
+    const planner = root.HerdHarborBreedingSchedule203 ||
+      (typeof require === "function" ? require("./breeding-scheduling-v2.0.3.js") : null);
+    const litters = array(state,"litters");
+    const matches = litters.filter(l => l.damId===dam.id &&
+      (l.birthDate===event.date || l.reproductionEventId===event.id || l.id===event.litterId));
+    const prior = matches[0];
+    if (matches.length>1 || (prior?.reproductionEventId && prior.reproductionEventId!==event.id) ||
+        (prior && !prior.reproductionEventId && (Number(prior.bornAlive)!==alive || Number(prior.stillborn||0)!==still)))
+      return bad("Review the existing birth in Litters before linking this event.");
+    const id = prior?.id || "birth_"+encodeURIComponent(dam.id)+"_"+event.date;
+    if (!prior && litters.some(l => l.id===id)) return bad("Existing birth identifier conflict.");
+    if (prior && offspringForLitter(state,prior).length>alive) return bad("Review identified offspring before reducing the live count.");
+    const litter = {weaned:0,offspringIds:[],...prior,id,damId:dam.id,species:dam.species,
+      birthDate:event.date, bornAlive:alive, stillborn:still, reproductionEventId:event.id,
+      ...planner.planWeaning(dam.species,event.date,prior,entry.expectedWeanDate || undefined)};
+    event.litterId = id;
+    event.bornAlive = alive; event.stillborn = still;
+    const draft = {...state,litters:prior?litters.map(l=>l===prior?litter:l):[...litters,litter]};
+    const result = autoCreateBornOffspring(draft,litter);
+    if (offspringForLitter(result.state,result.litter).length !== alive) return bad("Review the litter and offspring before saving.");
+    const tasks = array(state,"tasks").map(t=>({...t}));
+    const taskId = "task_birth_"+id.replace(/[^a-zA-Z0-9_-]/g,"").slice(-72)+"_weaning";
+    const task = tasks.find(t=>t.sourceType==="birth" && t.sourceRecordId===id && t.reminderType==="weaning");
+    if (!task && tasks.some(t=>t.id===taskId)) return bad("Review conflicting birth reminders.");
+    const done = liveAvailable(litter)<=Number(litter.weaned||0) || !litter.expectedWeanDate;
+    const now = new Date().toISOString();
+    if (task || !done) {
+      const values = {id:task?.id||taskId,title:"Review weaning readiness: "+(dam.name||dam.species),
+        dueDate:litter.expectedWeanDate,animalId:dam.id,category:"Weaning",sourceType:"birth",
+        sourceRecordId:id,reminderType:"weaning",recurrence:"None",updatedAt:now,
+        completed:done || Boolean(task?.completed && task.dueDate===litter.expectedWeanDate)};
+      if(task)Object.assign(task,values);else tasks.push({...values,createdAt:now});
+    }
+    return {valid:true,issues:[],state:{...result.state,tasks},litter:result.litter};
+  }
+
+  function installSirePicker(box,animals,eligible,name){
+    const search=box.querySelector("[data-sire-search]"),select=box.querySelector('select[name="'+name+'"]');
+    if (!search || !select) return;
+    const choices=animals.filter(a=>eligible(a) && lower(a.sex)==="male" &&
+      (!["sold","deceased","archived","ancestor only"].includes(lower(a.status)) || a.ownershipScope==="external_reference"));
+    const populate=()=>{
+      const value=select.value;
+      select.replaceChildren(new Option("Unknown / external",""));
+      for(const a of choices){
+        const label=[a.name||"Unnamed",a.tag,a.registrationNumber].filter(Boolean).join(" · ");
+        if(lower(label).includes(lower(search.value)))select.add(new Option(label,a.id,false,a.id===value));
+      }
+    };
+    search.addEventListener("input",populate);
+    populate();
+  }
+
   function autoCreateBornOffspring(state={},litter={},now=new Date().toISOString()){
     const target=Math.max(0,Math.floor(Number(litter?.bornAlive)||0));
     if(!clean(litter?.id)||target===0)return{state,created:[],litter};
@@ -114,6 +181,22 @@
       sequence+=1;
     }
 
+    const cat = /^(cats?|feline)$/i.test(species), cavy = /^(cavy|cavies|guinea[ -]pigs?)$/i.test(species);
+    if (cat || cavy) {
+      const generator = cat ? (root.HerdHarborFelineKittens203 ||
+        (typeof require==="function" && require("./feline-kittens-v2.0.3.js")))?.createKittens :
+        (root.HerdHarborCavyOffspring203 || (typeof require==="function" && require("./cavy-offspring-v2.0.3.js")))?.generatePups;
+      const result = generator?.(state,litter.id,created);
+      if (!result?.valid) return {state,created:[],litter,issues:result?.issues};
+      const generated = new Map(result.created.map(a=>[a.id,a]));
+      for (const animal of created) {
+        const {status,createdAt} = animal;
+        Object.assign(animal,generated.get(animal.id),{status,createdAt});
+      }
+    } else if (/^(dogs?|canine)$/i.test(species)) {
+      if (litter.canineWhelping) return {state,created:[],litter};
+      for (const animal of created) Object.assign(animal,dogParentage(state,litter));
+    }
     if(!created.length)return{state,created:[],litter};
     const offspringIds=[...new Set([...existing.map(animal=>String(animal.id)),...created.map(animal=>String(animal.id))])];
     const nextLitter={...litter,offspringIds,updatedAt:now};
@@ -365,6 +448,6 @@
   }
   function uninstall(){observer?.disconnect?.();observer=null;root.removeEventListener?.("click",onClick,true);root.removeEventListener?.("submit",onSubmit,true);installed=false;queued=false;pendingReturn=null;}
 
-  const API=Object.freeze({VERSION,STAGES,offspringForLitter,linkedLitter,liveAvailable,offspringAnimalId,offspringTerm,autoCreateBornOffspring,breedingStage,lifecycleAction,ownershipRows,offspringDisposition,install,uninstall});
+  const API=Object.freeze({VERSION,STAGES,recordWorkspaceBirth,installSirePicker,dogParentage,offspringForLitter,linkedLitter,liveAvailable,offspringAnimalId,offspringTerm,autoCreateBornOffspring,breedingStage,lifecycleAction,ownershipRows,offspringDisposition,install,uninstall});
   return API;
 });
