@@ -240,6 +240,10 @@ for(const species of ["Cat","Cavy"])test(species+" weaning review can be disable
   reminder().completed=true;reminder().completedAt="2026-05-10T00:00:00Z";
   save({});
   assert.equal(reminder().completed,true);
+  save({weaningPlan:"disabled"});
+  save({weaningPlan:"default"});
+  assert.equal(reminder().completed,true);
+  assert.equal(reminder().completedAt,"2026-05-10T00:00:00Z");
   save({expectedWeanDate:"2026-07-01"});
   assert.equal(reminder().completed,false);
   assert.equal(reminder().dueDate,"2026-07-01");

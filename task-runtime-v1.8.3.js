@@ -176,6 +176,8 @@
       if (!task) return null;
       const wasCompleted = Boolean(task.completed);
       task.completed = Boolean(completed);
+      // An explicit user action supersedes an earlier automatic closure reason.
+      delete task.completionReason;
       task.updatedAt = now;
       if (task.completed) {
         if (!wasCompleted || !task.completedAt) task.completedAt = now;

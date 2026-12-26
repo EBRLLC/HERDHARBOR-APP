@@ -119,7 +119,7 @@
     const now = new Date().toISOString();
     if (task || !done) {
       const values = {id:task?.id||taskId,title:"Review weaning readiness: "+(dam.name||dam.species),
-        dueDate:litter.expectedWeanDate,animalId:dam.id,category:"Weaning",sourceType:"birth",
+        dueDate:litter.expectedWeanDate || task?.dueDate || "",animalId:dam.id,category:"Weaning",sourceType:"birth",
         sourceRecordId:id,reminderType:"weaning",recurrence:"None",updatedAt:now,
         completed:done || Boolean(task?.completed && !planner.reminderShouldReopen(task,litter.expectedWeanDate))};
       if (task && !values.completed) { task.completedAt=""; delete task.completionReason; }

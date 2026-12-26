@@ -290,3 +290,14 @@ test("failed recurring task form save restores tasks and activity, keeps form op
     assert.equal(rendered,1);
   }finally{global.FormData=originalFormData;}
 });
+
+
+test("manual task completion clears a prior automatic closure marker",()=>{
+  const task={id:"review",title:"Review litter",dueDate:"2026-09-21",completed:true,completionReason:"workflow_reminder_removed"};
+  const api=createApi({tasks:[task],animals:[]});
+  api.setTaskCompleted(task,false,"2026-09-21T12:00:00Z");
+  assert.equal(task.completionReason,undefined);
+  api.setTaskCompleted(task,true,"2026-09-21T12:00:01Z");
+  assert.equal(task.completed,true);
+  assert.equal(task.completionReason,undefined);
+});
