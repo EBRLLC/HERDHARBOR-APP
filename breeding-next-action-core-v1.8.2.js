@@ -190,7 +190,10 @@
     return array(state,"breedings").filter(record=>String(record.femaleId)===String(animalId)||String(record.maleId)===String(animalId)).sort((a,b)=>String(b.breedingDate||b.createdAt||"").localeCompare(String(a.breedingDate||a.createdAt||"")))[0]||null;
   }
   function animalNextAction(state,animalId,today=todayValue()){
-    const animal=animalById(state,animalId);if(!animal||!isManagedOffspring(state,animal))return null;
+    // A profile's current management status controls its breeding actions.
+    // Historical sales are evidence for litter outcomes, not a global veto
+    // on a later breeding involving a currently managed animal.
+    const animal=animalById(state,animalId);if(!animal||TERMINAL_ANIMAL.has(lower(animal.status)))return null;
     const breeding=latestBreedingForAnimal(state,animalId);
     if(breeding){const next=breedingNextAction(state,breeding,today);if(next)return next;}
     if(["active","breeding","growing","retired"].includes(lower(animal.status)))return action({kind:"start-breeding",label:"Plan breeding",shortLabel:"Plan breeding",animalId:animal.id,reason:"No current breeding lifecycle is linked to this animal."});
