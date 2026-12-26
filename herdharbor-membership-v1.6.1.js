@@ -165,23 +165,63 @@
     return Boolean(animal) && !INACTIVE_STATUSES.has(normalize(animal.status || "Active"));
   }
 
-  function activeAnimalCount(animals = []) {
-    return (Array.isArray(animals) ? animals : []).filter(isActiveAnimal).length;
+  // A status label cannot establish dependency. Require a reciprocal birth
+  // link, matching dam, species and date, and a bounded number of live births.
+  function capacity(animals, state = {}) {
+    const rows = Array.isArray(animals) ? animals : [];
+    const byId = new Map(rows.map(a => [a?.id, a]));
+    const dependents = new Set(), born = new Set(), independent = new Set();
+    const breeding = new Set((state.breedings || []).flatMap(b => [b.femaleId,b.maleId]).filter(Boolean));
+    const species = value => window.HerdHarborBreedingSchedule203?.canonicalSpecies?.(value) || normalize(value);
+    for (const litter of state.litters || []) {
+      const dam = byId.get(litter.damId);
+      const alive = Number(litter.bornAlive);
+      if (!litter.id || !dam || !dam.species || normalize(dam.sex) !== "female" ||
+          !Number.isSafeInteger(alive) || alive <= 0 || !Array.isArray(litter.offspringIds) ||
+          !/^\d{4}-\d\d-\d\d$/.test(litter.birthDate) ||
+          !Number.isFinite(Date.parse(litter.birthDate)) ||
+          new Date(litter.birthDate).toISOString().slice(0,10) !== litter.birthDate) continue;
+      const children = [...new Set(litter.offspringIds)].map(id => byId.get(id)).filter(a =>
+        a && a.id !== dam.id && a.damId === dam.id && a.dob === litter.birthDate &&
+        (a.sourceBirthId === litter.id || (litter.canineWhelpingId && a.sourceBirthId === litter.canineWhelpingId)) &&
+        species(a.species) === species(dam.species) && !a.birthProvenance && !a.acquiredDate &&
+        !a.ownershipHistory?.some(h => normalize(h.type) === "transfer"));
+      if (children.length > alive) continue;
+      const eligible = children.filter(a => {
+        born.add(a.id);
+        return isActiveAnimal(a) && !a.weanedDate && !a.retainedAt && !a.retained &&
+          !breeding.has(a.id) && !["retained","breeding","weaned"].includes(normalize(a.status));
+      });
+      // Partial aggregate counts reduce slots without claiming which young weaned.
+      const slots = Math.max(0, alive - Number(litter.lostBeforeWeaning || 0) - Number(litter.weaned || 0));
+      eligible.slice(0,slots).forEach(a => dependents.add(a.id));
+    }
+    let count = 0;
+    for (const a of rows) if (isActiveAnimal(a) && !dependents.has(a.id)) {
+      count++;
+      independent.add(a.id);
+    }
+    return {count, born, independent, dependents};
   }
 
-  function validateAnimalTransition(beforeAnimals = [], afterAnimals = []) {
-    const before = activeAnimalCount(beforeAnimals);
-    const after = activeAnimalCount(afterAnimals);
-    const current = getAccount();
-    // Enrollment flags must not change the limits of an existing plan.
-    const limit = current.maxActiveAnimals;
-    return {
-      allowed: limit === null || after <= limit || after <= before,
-      before,
-      after,
-      limit,
-      remaining: limit === null ? null : Math.max(0, limit - after)
-    };
+  function activeAnimalCount(animals = [], state = window.HerdHarborApp?.getState?.() || {}) {
+    return capacity(animals, state).count;
+  }
+
+  function capacityTransition(beforeAnimals, afterAnimals, beforeState, afterState, limit) {
+    const from = capacity(beforeAnimals, beforeState);
+    const to = capacity(afterAnimals, afterState);
+    const before = from.count, after = to.count;
+    const existing = new Set(beforeAnimals.filter(isActiveAnimal).map(a => a.id));
+    const acquisition = afterAnimals.some(a => isActiveAnimal(a) && !existing.has(a.id) && !to.born.has(a.id));
+    const lifecycleOnly = !acquisition && afterAnimals.every(a => !isActiveAnimal(a) ||
+      from.independent.has(a.id) || from.dependents.has(a.id) || to.born.has(a.id));
+    return { allowed: limit === null || after <= limit || (after <= before && !acquisition) || lifecycleOnly,
+      before, after, limit, remaining: limit === null ? null : Math.max(0, limit - after) };
+  }
+
+  function validateAnimalTransition(beforeAnimals = [], afterAnimals = [], beforeState = {}, afterState = beforeState) {
+    return capacityTransition(beforeAnimals, afterAnimals, beforeState, afterState, getAccount().maxActiveAnimals);
   }
 
   function closeLimitDialog() {
@@ -198,7 +238,7 @@
       <section class="hh-membership-dialog" role="dialog" aria-modal="true" aria-labelledby="hh-junior-limit-title">
         <span class="hh-membership-kicker">HerdHarbor ${planName}</span>
         <h2 id="hh-junior-limit-title">Your ${planName} herd is full</h2>
-        <p>HerdHarbor ${planName} includes up to ${INCLUDED_ANIMALS} active animals. You can continue viewing and managing your current animals, archive or mark an animal as sold when it leaves your project, or upgrade to Member for unlimited animals.</p>
+        <p>HerdHarbor ${planName} includes up to ${INCLUDED_ANIMALS} independent active animals. Dependent, unweaned young are excluded. You can continue viewing and managing your current animals, archive or mark an animal as sold when it leaves your project, or upgrade to Member for unlimited animals.</p>
         ${Number.isFinite(details.before) ? `<p class="hh-membership-usage"><strong>${details.before} active animal${details.before === 1 ? "" : "s"}</strong> · ${INCLUDED_ANIMALS} included</p>` : ""}
         <div class="hh-membership-actions">
           <button type="button" class="button button-primary" data-hh-upgrade-member>Upgrade to Member</button>
@@ -217,8 +257,8 @@
     limitDialog.querySelector("[data-hh-limit-close]")?.focus();
   }
 
-  function enforceAnimalTransition(beforeAnimals, afterAnimals) {
-    const result = validateAnimalTransition(beforeAnimals, afterAnimals);
+  function enforceAnimalTransition(beforeAnimals, afterAnimals, ...contexts) {
+    const result = validateAnimalTransition(beforeAnimals, afterAnimals, ...contexts);
     if (!result.allowed) showJuniorLimit(result);
     return result.allowed;
   }
@@ -251,6 +291,7 @@
     applySubscriptionState,
     isActiveAnimal,
     activeAnimalCount,
+    capacityTransition,
     validateAnimalTransition,
     enforceAnimalTransition,
     showJuniorLimit,

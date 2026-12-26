@@ -653,9 +653,9 @@
       ?? !["Sold", "Deceased", "Archived", "Ancestor Only"].includes(animal.status));
   }
 
-  function allowsAnimalTransition(beforeAnimals, afterAnimals) {
+  function allowsAnimalTransition(beforeAnimals, afterAnimals, next = state) {
     const policy = typeof window !== "undefined" ? window.HerdHarborMembership?.enforceAnimalTransition : null;
-    return typeof policy === "function" ? policy(beforeAnimals, afterAnimals) : true;
+    return typeof policy === "function" ? policy(beforeAnimals, afterAnimals, state, next) : true;
   }
 
   function transactionSpecies(transaction) {
@@ -3812,7 +3812,7 @@
           const total = animalCount + breedingCount + birthCount + customerCount + saleCount + paymentCount + transactionCount + productionCount + annualPlanCount + healthCount;
 
           if (!allowsAnimalTransition(state.animals, [...state.animals, ...records.animals])) {
-            throw new Error("The spreadsheet would exceed the HerdHarbor Junior limit of 5 active animals. No spreadsheet records were imported.");
+            throw new Error("The spreadsheet would exceed the current membership limit of 5 active animals. No spreadsheet records were imported.");
           }
           state.animals.push(...records.animals);
           state.breedings.push(...breedingRecords);
@@ -4096,6 +4096,7 @@
     commitState: (next, message = "") => {
       if (!next || typeof next !== "object") return false;
       if (next === state) return saveState(message);
+      if (Array.isArray(next.animals) && !allowsAnimalTransition(state.animals, next.animals, next)) return false;
       try {
         const assessment = window.HerdHarborBreedingIntegrity203?.validateMutation?.(state,next);
         if (!assessment?.ok) {

@@ -926,7 +926,7 @@
               if (result.created.length !== Number(data.bornAlive) ||
                   result.created.filter(animal => animal.status === "Deceased").length !== expectedLosses)
                 throw new Error("Offspring outcomes could not be reconciled safely. No birth was saved.");
-              if (!allowsAnimalTransition(stateNow().animals, result.state.animals))
+              if (!allowsAnimalTransition(stateNow().animals, result.state.animals, result.state))
                 throw new Error("The offspring cannot be added under the current animal limit. No birth was saved.");
               stateNow().animals = result.state.animals;
               saved.offspringIds = result.litter.offspringIds;
@@ -1106,7 +1106,7 @@
           if(created.some(animal=>data.get(`offspringSire_${formIndexById.get(animal.id)}`)&&!String(data.get(`offspringSireEvidence_${formIndexById.get(animal.id)}`)||"").trim()))
             return toast("Provide evidence for every breeder-attributed cavy sire.","error");
           if(!cavy.valid)return toast(cavy.issues.join(" "),"error");
-          if(!allowsAnimalTransition(stateNow().animals,cavy.state.animals))return;
+          if(!allowsAnimalTransition(stateNow().animals,cavy.state.animals,cavy.state))return;
           const committed=persistMutation(`${cavy.created.length} cavy pup records created.`,()=>{
             stateNow().animals=cavy.state.animals;
             stateNow().litters=cavy.state.litters;
@@ -1124,7 +1124,7 @@
           if(created.some(animal=>data.get(`offspringSire_${formIndexById.get(animal.id)}`)&&!String(data.get(`offspringSireEvidence_${formIndexById.get(animal.id)}`)||"").trim()))
             return toast("Provide an evidence reference for every breeder-attributed kitten sire.","error");
           if (!feline.valid) return toast(feline.issues.join(" "), "error");
-          if (!allowsAnimalTransition(stateNow().animals, feline.state.animals)) return;
+          if (!allowsAnimalTransition(stateNow().animals, feline.state.animals, feline.state)) return;
           const committed = persistMutation(`${feline.created.length} kitten records added.`, () => {
             stateNow().animals = feline.state.animals;
             stateNow().litters = feline.state.litters;
@@ -1133,14 +1133,15 @@
           if (!committed) return;
           closeModal();renderCurrentView();return;
         }
-        if (!allowsAnimalTransition(stateNow().animals, [...stateNow().animals, ...created])) return;
         const committed = persistMutation(`${created.length} offspring record${created.length === 1 ? "" : "s"} created with parent and pedigree links.`, () => {
           const currentLitter = stateNow().litters.find((row) => row.id === litterId);
           if (!currentLitter) throw new Error("This litter was removed before offspring could be saved.");
           const conflicting = created.some((animal) => stateNow().animals.some((row) => row.id === animal.id));
           if (conflicting) throw new Error("Some offspring records already exist. Reopen the litter to reconcile before retrying.");
-          stateNow().animals.push(...created);
           currentLitter.offspringIds = [...new Set([...(Array.isArray(currentLitter.offspringIds) ? currentLitter.offspringIds : []), ...created.map((animal) => animal.id)])];
+          if (!allowsAnimalTransition(stateNow().animals, [...stateNow().animals, ...created]))
+            throw new Error("Check your animal allowance before saving.");
+          stateNow().animals.push(...created);
           currentLitter.updatedAt = now;
           recordActivity(`Created ${created.length} offspring animal record${created.length === 1 ? "" : "s"} from ${animalName(currentLitter.damId)}'s birth record.`, "animal");
         });

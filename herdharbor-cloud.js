@@ -787,17 +787,19 @@
 
     return validator(
       Array.isArray(beforeState.animals) ? beforeState.animals : [],
-      Array.isArray(afterState.animals) ? afterState.animals : []
+      Array.isArray(afterState.animals) ? afterState.animals : [], beforeState, afterState
     );
   }
 
-  function allowAnimalStateTransition(beforeRaw, afterRaw, message) {
+  function allowAnimalStateTransition(beforeRaw, afterRaw, message, origin = "local") {
+    // Hydration is not acquisition. Existing server records remain accessible after downgrade.
+    if (origin === "cloud") return true;
     const result = animalStateTransitionResult(beforeRaw, afterRaw);
     if (result.allowed) return true;
 
     window.HerdHarborMembership?.showJuniorLimit?.(result);
     setSyncState(
-      message || "Cloud sync paused: the change would exceed HerdHarbor Junior's limit of 5 active animals.",
+      message || "Cloud sync paused: the change would exceed the current membership limit of 5 independent animals.",
       "error"
     );
     return false;
@@ -1930,7 +1932,7 @@
       !allowAnimalStateTransition(
         localBaselineRaw,
         rawValue,
-        "Cloud save paused: this change would exceed HerdHarbor Junior's limit of 5 active animals."
+        "Cloud save paused: this change would exceed the current membership limit of 5 independent animals."
       )
     ) {
       return false;
@@ -1993,14 +1995,14 @@
         !allowAnimalStateTransition(
           localRawBeforeMerge,
           rawValue,
-          "Cloud merge paused: the incoming change would exceed HerdHarbor Junior's limit of 5 active animals."
+          "Cloud merge paused: the incoming change would exceed the current membership limit of 5 independent animals.", "cloud"
         )
       ) {
         return markConflict(
           userId,
           localRawBeforeMerge,
           remoteRecord,
-          "Cloud merge paused because the combined records would exceed HerdHarbor Junior's limit of 5 active animals."
+          "Cloud merge paused because the combined records would exceed the current membership limit of 5 independent animals."
         );
       }
       autoMerged = true;
@@ -2110,7 +2112,7 @@
           !allowAnimalStateTransition(
             rawValue,
             rebasedRaw,
-            "Cloud merge paused: the incoming change would exceed HerdHarbor Junior's limit of 5 active animals."
+            "Cloud merge paused: the incoming change would exceed the current membership limit of 5 independent animals.", "cloud"
           )
         ) {
           return markConflict(
@@ -2693,7 +2695,7 @@
           !allowAnimalStateTransition(
             activeRaw,
             deviceCloudRaw,
-            "Cloud update paused: the incoming records would exceed HerdHarbor Junior's limit of 5 active animals."
+            "Cloud update paused: the incoming records would exceed the current membership limit of 5 independent animals.", "cloud"
           )
         ) {
           setSyncState("Normalized cloud update paused by the current account animal limit.", "error");
@@ -2859,14 +2861,14 @@
         !allowAnimalStateTransition(
           activeRaw,
           deviceCloudRaw,
-          "Cloud update paused: the incoming records would exceed HerdHarbor Junior's limit of 5 active animals."
+          "Cloud update paused: the incoming records would exceed the current membership limit of 5 independent animals.", "cloud"
         )
       ) {
         return markConflict(
           userId,
           activeRaw,
           data,
-          "Cloud update paused because the incoming records would exceed HerdHarbor Junior's limit of 5 active animals."
+          "Cloud update paused because the incoming records would exceed the current membership limit of 5 independent animals."
         );
       }
       const baselineRefresh = await refreshDualWriteBaselineForRemoteState();
@@ -3843,7 +3845,7 @@
         !allowAnimalStateTransition(
           conflict.localRaw,
           deviceCloudRaw,
-          "Cloud copy was not selected: it would exceed HerdHarbor Junior's limit of 5 active animals."
+          "Cloud copy was not selected: it would exceed the current membership limit of 5 independent animals.", "cloud"
         )
       ) {
         return false;
@@ -4158,7 +4160,7 @@
         !allowAnimalStateTransition(
           activeRaw,
           deviceCloudRaw,
-          "Cloud load paused: the incoming records would exceed HerdHarbor Junior's limit of 5 active animals."
+          "Cloud load paused: the incoming records would exceed the current membership limit of 5 independent animals.", "cloud"
         )
       ) {
         unlockApp();
@@ -4358,14 +4360,14 @@
           !allowAnimalStateTransition(
             activeRaw,
             deviceCloudRaw,
-            "Cloud load paused: the incoming records would exceed HerdHarbor Junior's limit of 5 active animals."
+            "Cloud load paused: the incoming records would exceed the current membership limit of 5 independent animals.", "cloud"
           )
         ) {
           await markConflict(
             userId,
             activeRaw,
             data,
-            "Cloud load paused because the incoming records would exceed HerdHarbor Junior's limit of 5 active animals."
+            "Cloud load paused because the incoming records would exceed the current membership limit of 5 independent animals."
           );
           if (!isCurrentHydration()) return staleHydration();
           unlockApp();
