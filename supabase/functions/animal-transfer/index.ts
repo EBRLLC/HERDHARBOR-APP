@@ -201,43 +201,94 @@ function sanitizePayload(value: unknown) {
   };
 }
 
-// The buyer cannot supply the plan, subject count, herd or birth links.
-// This is a preflight, not a replacement for the device transaction check.
-async function checkCapacity(admin: Admin, userId: string, token: string, url: string, count: number) {
+// The buyer cannot supply the plan, count, state version or receipt list.
+// Use the shared capacity policy on the authoritative snapshot; the database
+// serializes acceptance and reserves space for accepted incomplete imports.
+async function readCapacity(admin: Admin, userId: string, token: string, url: string) {
   const response = await fetch(url + "/functions/v1/subscription-billing", {
     method:"POST", headers:{"Content-Type":"application/json",Authorization:"Bearer " + token,
       apikey:Deno.env.get("SUPABASE_ANON_KEY") || ""}, body:JSON.stringify({action:"snapshot"})
   });
   if (!response.ok) throw new Error("Unable to verify membership. Retry before accepting.");
   const plan = await response.json();
-  if (plan.maxActiveAnimals === null) return true;
-  if (!Number.isSafeInteger(plan.maxActiveAnimals) || !Number.isSafeInteger(count) || count < 1)
+  const empty = {p_limit:null,p_independent_count:null,p_stage:null,p_generation:null,
+    p_legacy_updated_at:null,p_imported_receipts:[]};
+  if (plan.maxActiveAnimals === null) return empty;
+  if (!Number.isSafeInteger(plan.maxActiveAnimals) || plan.maxActiveAnimals < 0)
     throw new Error("Unable to verify the active animal allowance.");
-  const [herd, manifest] = await Promise.all([
-    admin.rpc("herdharbor_direct_transfer_owned_animals", {owner_user_id:userId}),
-    admin.from("herdharbor_sync_manifest").select("cutover_stage").eq("user_id",userId).maybeSingle()
-  ]);
-  if (herd.error || manifest.error || !Array.isArray(herd.data)) throw new Error("Cannot verify the recipient herd.");
-  const state:Record<string,unknown[]> = {litters:[],breedings:[],transfers:[]};
-  if (manifest.data?.cutover_stage === "normalized") {
+  const manifest = await admin.from("herdharbor_sync_manifest").select("cutover_stage,sync_generation")
+    .eq("user_id",userId).maybeSingle();
+  if (manifest.error) throw new Error("Cannot verify the recipient herd.");
+  const stage = manifest.data?.cutover_stage || "legacy";
+  const generation = manifest.data?.sync_generation ?? null;
+  if (!["legacy","shadow","dual_write","normalized"].includes(stage) ||
+      (generation !== null && !Number.isSafeInteger(Number(generation))))
+    throw new Error("Cannot verify the recipient cloud version.");
+  const state:Record<string,unknown[]> = {animals:[],litters:[],breedings:[],transfers:[]};
+  const deletedAnimalIds = new Set<string>();
+  let legacyUpdatedAt = null;
+  if (stage === "normalized") {
+    type CapacityRow={record_id:string;payload:Record<string,unknown>;deleted_at:string|null};
+    const records:CapacityRow[]=[];
     for (let offset=0; ; offset+=250) {
-      const rows = await admin.from("herdharbor_sync_records").select("payload")
-        .eq("user_id",userId).eq("namespace","legacy-state").is("deleted_at",null)
-        .eq("payload->>kind","array_item").in("payload->>key",Object.keys(state))
-        .order("record_id").range(offset,offset+249);
-      if (rows.error || !rows.data) throw new Error("Cannot verify birth records.");
-      for (const {payload} of rows.data) state[payload.key].push(payload.value);
-      if (rows.data.length < 250) break;
+      const page=await admin.from("herdharbor_sync_records").select("record_id,payload,deleted_at")
+        .eq("user_id",userId).eq("namespace","legacy-state")
+        .in("payload->>key",Object.keys(state)).order("record_id").range(offset,offset+249);
+      if (page.error || !page.data) throw new Error("Cannot verify authoritative birth records.");
+      records.push(...page.data as CapacityRow[]);
+      if (page.data.length<250) break;
+    }
+    for (const key of Object.keys(state)) {
+      const active=records.filter(r=>!r.deleted_at&&r.payload?.key===key);
+      const manifests=active.filter(r=>r.payload.kind==="array_manifest");
+      const items=active.filter(r=>r.payload.kind==="array_item");
+      const ids=manifests[0]?.payload.item_record_ids;
+      if (active.length!==manifests.length+items.length || manifests.length>1 ||
+          (!manifests.length && items.length) ||
+          (manifests.length && (!Array.isArray(ids) || ids.length!==items.length || new Set(ids).size!==ids.length)))
+        throw new Error("Cloud membership records require synchronization repair before accepting.");
+      const byId=new Map(items.map(r=>[r.record_id,r.payload.value]));
+      for (const id of Array.isArray(ids)?ids:[]) {
+        const item=byId.get(String(id));
+        if (!item || typeof item!=="object" || Array.isArray(item))
+          throw new Error("A cloud membership record is missing or invalid.");
+        state[key].push(item);
+      }
+    }
+    for(const row of records) if(row.deleted_at&&row.payload?.key==="animals"&&row.payload.kind==="array_item"){
+      const animal=row.payload.value as Record<string,unknown>|null;
+      const id=clean(animal?.id,160);
+      if(id)deletedAnimalIds.add(id);
     }
   } else {
-    const legacy = await admin.from("herdharbor_user_data").select("app_state").eq("user_id",userId).maybeSingle();
-    if (legacy.error) throw new Error("Cannot verify legacy birth records.");
-    for (const key of Object.keys(state)) state[key] = legacy.data?.app_state?.[key] || [];
+    const legacy=await admin.from("herdharbor_user_data").select("app_state,updated_at").eq("user_id",userId).maybeSingle();
+    if(legacy.error) throw new Error("Cannot verify legacy birth records.");
+    legacyUpdatedAt=legacy.data?.updated_at??null;
+    for(const key of Object.keys(state)){
+      const items=legacy.data?.app_state?.[key]??[];
+      if(!Array.isArray(items))throw new Error("Legacy membership records require review before accepting.");
+      state[key]=items;
+    }
   }
-  const {capacity} = (globalThis as unknown as {HerdHarborAnimalCapacity:{
-    capacity:(animals:unknown[], state:Record<string,unknown[]>)=>{count:number}
+  const {capacity}=(globalThis as unknown as {HerdHarborAnimalCapacity:{
+    capacity:(animals:unknown[],state:Record<string,unknown[]>)=>{count:number}
   }}).HerdHarborAnimalCapacity;
-  return capacity(herd.data,state).count + count <= plan.maxActiveAnimals;
+  const visible=new Set(state.animals.map(row=>clean((row as Record<string,unknown>)?.id,160)).filter(Boolean));
+  const imported=[];
+  for(const raw of state.transfers){
+    const receipt=raw as Record<string,unknown>;
+    if(clean(receipt?.direction,30).toLowerCase()!=="received" ||
+       clean(receipt?.channel,40).toLowerCase()!=="herdharbor direct")continue;
+    const id=clean(receipt.serverTransferId,160);
+    const ids=Array.isArray(receipt.animalIds)?receipt.animalIds.map(v=>clean(v,160)):[];
+    if(!id || !ids.length || ids.some(v=>!v) || new Set(ids).size!==ids.length)continue;
+    // A legacy profile is atomic. A normalized receipt alone is insufficient:
+    // every subject must already exist (or have an authoritative tombstone).
+    if(stage==="normalized"&&ids.some(v=>!visible.has(v)&&!deletedAnimalIds.has(v)))continue;
+    imported.push({id,count:ids.length});
+  }
+  return {p_limit:plan.maxActiveAnimals,p_independent_count:capacity(state.animals,state).count,
+    p_stage:stage,p_generation:generation,p_legacy_updated_at:legacyUpdatedAt,p_imported_receipts:imported};
 }
 
 async function authoritativeTransferAnimals(admin: Admin, userId: string, subjectIds: string[], categories: Record<string, boolean>) {
@@ -560,20 +611,18 @@ Deno.serve(async (req) => {
       const currentRow = await expireTransferIfDue(admin, current as TransferRow, user.id);
       if (currentRow.status === "accepted") return json({ transfer: metadata(currentRow), existing: true });
       if (currentRow.status !== "pending") return json({ error: `This transfer is ${currentRow.status}.` }, 409);
-      if (!await checkCapacity(admin,user.id,token,supabaseUrl,currentRow.subject_count))
-        return json({error:"This transfer would exceed your independent animal allowance. Sync recent changes before retrying."},409);
-      const now = new Date().toISOString();
-      const { data, error } = await admin.from("herdharbor_direct_animal_transfers")
-        .update({ status: "accepted", accepted_at: now, updated_at: now })
-        .eq("id", transferId)
-        .eq("recipient_id", user.id)
-        .eq("status", "pending")
-        .select(META_COLUMNS)
-        .maybeSingle();
-      if (error) throw error;
-      if (!data) return json({ error: "The transfer changed before acceptance completed. Refresh and try again." }, 409);
-      await audit(admin, data.id, user.id, "accepted");
-      return json({ transfer: metadata(data as TransferRow) });
+      const capacity = await readCapacity(admin,user.id,token,supabaseUrl);
+      const {data,error}=await admin.rpc("herdharbor_direct_transfer_accept_checked",{
+        p_transfer_id:transferId,p_recipient_id:user.id,...capacity
+      });
+      if(error)throw error;
+      if(data?.status==="capacity")
+        return json({error:"This transfer would exceed your independent animal allowance, including accepted transfers awaiting import. Finish imports and sync before retrying."},409);
+      if(data?.status==="not_found")return json({error:"That transfer is not available to this account."},404);
+      if(data?.status!=="accepted"||!data?.transfer)
+        return json({error:"The transfer or cloud herd changed before acceptance. Sync and retry."},409);
+      if(!data.existing)await audit(admin,data.transfer.id,user.id,"accepted");
+      return json({transfer:metadata(data.transfer as TransferRow),existing:Boolean(data.existing)});
     }
 
     if (action === "decline") {
