@@ -29,6 +29,12 @@
       navigate, refreshDeviceStorageSummary
     } = deps;
     const stateNow = () => deps.getState() || {};
+    function workspaceFence(state) {
+      const owner = () => root.HerdHarborCloud?.getSession?.()?.user?.id || "";
+      const startedOwner = owner();
+      return () => stateNow() === state && owner() === startedOwner;
+    }
+    const staleWorkspace = () => toast("The workspace changed. Reopen this action and try again.", "error");
     const defaultSettings = () => deps.getDefaultSettings() || {};
     const currentRoute = () => deps.getCurrentRoute() || "dashboard";
     const appVersion = () => deps.getAppVersion() || "1.8.4";
@@ -36,6 +42,7 @@
 
     function renderSettings() {
       const state = stateNow();
+      const current = workspaceFence(state);
       const sync = currentSyncDetails();
       const marketConsent = root.HerdHarborMarket?.getConsent?.(state) || defaultSettings().marketAnalyticsConsent || {};
       const membership = root.HerdHarborMembership?.getAccount?.() || {
@@ -71,9 +78,9 @@
               ${detailField("Membership source", String(membership.membershipSource || "default").replaceAll("_", " ").replace(/^./, (letter) => letter.toUpperCase()))}
               ${detailField("Account status", String(membership.accountStatus || "active").replace(/^./, (letter) => letter.toUpperCase()))}
               ${detailField("Subscription", String(membership.subscriptionStatus || "not_configured").replaceAll("_", " ").replace(/^./, (letter) => letter.toUpperCase()))}
-              ${detailField("Active-animal allowance", membership.maxActiveAnimals === 5 ? `${activeAnimals().length} / 5` : "Unlimited")}
+              ${detailField("Independent active-animal allowance", membership.maxActiveAnimals === 5 ? (typeof root.HerdHarborMembership?.activeAnimalCount === "function" ? `${root.HerdHarborMembership.activeAnimalCount(state.animals || [], state)} / 5` : "Checking allowance…") : "Unlimited")}
             </div>
-            ${membership.overrideExpired ? `<p class="brand-file-note">The prior manual override expired. Current automatic access resolves to Member until billing launches.</p>` : ""}
+            ${membership.overrideExpired ? `<p class="brand-file-note">The prior manual override expired. The current effective plan is shown above.</p>` : ""}
           </article>
 
           <article class="settings-card">
@@ -251,11 +258,17 @@
         renderSettings();
       }));
       $("#preferred-weight-display").addEventListener("change", (event) => {
+        if (!current()) return staleWorkspace();
+        const previous = {...state.settings};
         state.settings.preferredWeightDisplay = event.currentTarget.value;
-        saveState("Preferred weight display saved.");
+        if (!saveState("Preferred weight display saved.")) {
+          state.settings = previous;
+          event.currentTarget.value = previous.preferredWeightDisplay || "lb";
+        }
       });
       $("#market-analytics-consent-form").addEventListener("submit", async (event) => {
         event.preventDefault();
+        if (!current()) return staleWorkspace();
         const form = event.currentTarget;
         const data = Object.fromEntries(new root.FormData(form));
         const enabled = $("[name=enabled]", form).checked;
@@ -269,12 +282,14 @@
             regionCode: String(data.regionCode || "").trim(),
             broadRegion: String(data.broadRegion || "").trim()
           });
+          if (!current()) return;
           if (!saveState(enabled ? "Market Analytics participation enabled." : "Market Analytics participation disabled.")) {
             state.settings = previousSettings;
             return;
           }
           renderSettings();
         } catch (error) {
+          if (!current()) return;
           state.settings = previousSettings;
           toast(error.message || "The Market Analytics choice could not be saved.", "error");
         }
@@ -283,12 +298,14 @@
       $("#load-demo").addEventListener("click", loadDemoData);
       $("#export-data").addEventListener("click", exportData);
       $("#export-excel").addEventListener("click", async (event) => {
+        if (!current()) return staleWorkspace();
         const button = event.currentTarget;
         const originalText = button.textContent;
         button.disabled = true;
         button.textContent = "Preparing Excel…";
         try {
           const spreadsheet = await ensureSpreadsheetToolsReady();
+          if (!current()) return staleWorkspace();
           await spreadsheet.downloadExport(state, {
             operationName: state.profile?.operationName || "HerdHarbor"
           });
@@ -360,6 +377,7 @@
     }
 
     function openAccountDeletionForm() {
+      const current = workspaceFence(stateNow());
       const account = root.HerdHarborCloud?.getSyncDetails?.() || {};
       openModal("Request account deletion", `
         <form id="account-deletion-form">
@@ -383,6 +401,7 @@
       $("#cancel-account-deletion").addEventListener("click", closeModal);
       $("#account-deletion-form").addEventListener("submit", async (event) => {
         event.preventDefault();
+        if (!current()) return staleWorkspace();
         const form = event.currentTarget;
         if (!form.reportValidity()) return;
         const button = $("#submit-account-deletion");
@@ -395,12 +414,14 @@
             reason: $("#account-deletion-reason").value.trim(),
             confirmation: $("#account-deletion-confirmation").value
           });
+          if (!current()) return;
           if (!result?.ok) throw new Error("The deletion request service is unavailable.");
           status.className = "feedback-status success";
           status.textContent = `Request submitted. Watch ${result.email} for verification or follow-up. Access may continue until deletion is processed.`;
           button.remove();
           $("#account-deletion-backup").textContent = "Export final backup";
         } catch (error) {
+          if (!current()) return;
           status.className = "feedback-status error";
           status.textContent = `${error.message || "The request could not be submitted."} You can also use herdharbor.com/delete-account.`;
           button.disabled = false;
@@ -410,6 +431,7 @@
 
     async function handleRabbitryLogoUpload(event) {
       const state = stateNow();
+      const current = workspaceFence(state);
       const file = event.target.files?.[0];
       if (!file) return;
       try {
@@ -420,26 +442,22 @@
           outputType: "image/webp",
           background: null
         });
-        const previous = {
-          logoData: state.profile.logoData || "",
-          logoFileName: state.profile.logoFileName || "",
-          logoUpdatedAt: state.profile.logoUpdatedAt || ""
-        };
+        if (!current()) return staleWorkspace();
+        const previous = {...state.profile};
+        const previousActivity = state.activity.slice();
         state.profile.logoData = prepared.dataUrl;
         state.profile.logoFileName = prepared.fileName;
         state.profile.logoUpdatedAt = new Date().toISOString();
         recordActivity("Updated the rabbitry logo.", "settings");
         if (!saveState("Rabbitry logo saved.")) {
-          state.profile.logoData = previous.logoData;
-          state.profile.logoFileName = previous.logoFileName;
-          state.profile.logoUpdatedAt = previous.logoUpdatedAt;
-          state.activity.shift();
+          state.profile = previous;
+          state.activity = previousActivity;
           return;
         }
         showApp();
       } catch (error) {
         event.target.value = "";
-        toast(error.message || "The rabbitry logo could not be uploaded.", "error");
+        if (current()) toast(error.message || "The rabbitry logo could not be uploaded.", "error");
       }
     }
 
@@ -447,18 +465,15 @@
       const state = stateNow();
       if (!state.profile?.logoData) return;
       if (!confirm("Remove the custom rabbitry logo and use the HerdHarbor logo on pedigrees?")) return;
-      const previous = {
-        logoData: state.profile.logoData,
-        logoFileName: state.profile.logoFileName,
-        logoUpdatedAt: state.profile.logoUpdatedAt
-      };
+      const previous = {...state.profile};
+      const previousActivity = state.activity.slice();
       delete state.profile.logoData;
       delete state.profile.logoFileName;
       delete state.profile.logoUpdatedAt;
       recordActivity("Removed the custom rabbitry logo.", "settings");
       if (!saveState("Custom rabbitry logo removed.")) {
-        Object.assign(state.profile, previous);
-        state.activity.shift();
+        state.profile = previous;
+        state.activity = previousActivity;
         return;
       }
       showApp();
@@ -466,6 +481,7 @@
 
     function openProfileForm() {
       const state = stateNow();
+      const current = workspaceFence(state);
       openModal("Edit operation profile", `
         <form id="profile-form">
           <div class="form-grid">
@@ -483,8 +499,13 @@
       $("#cancel-modal").addEventListener("click", closeModal);
       $("#profile-form").addEventListener("submit", (event) => {
         event.preventDefault();
+        if (!current()) return staleWorkspace();
+        const previous = {...state.profile};
         Object.assign(state.profile, Object.fromEntries(new root.FormData(event.currentTarget)));
-        saveState("Profile updated.");
+        if (!saveState("Profile updated.")) {
+          state.profile = previous;
+          return;
+        }
         closeModal();
         showApp();
       });
