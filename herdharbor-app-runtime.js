@@ -658,10 +658,6 @@
     return typeof policy === "function" ? policy(beforeAnimals, afterAnimals, state, next) : true;
   }
 
-  function importGate(candidate) {
-    return (before, after) => allowsAnimalTransition(before, after, candidate);
-  }
-
   function transactionSpecies(transaction) {
     if (transaction.species) return transaction.species;
     if (transaction.animalId) {
@@ -3839,10 +3835,10 @@
             if (!byBirth.has(animal.sourceBirthId)) byBirth.set(animal.sourceBirthId, []);
             byBirth.get(animal.sourceBirthId).push(animal.id);
           }
-          const allowsAnimalTransition = importGate({...state, breedings:[...state.breedings,...breedingRecords],
+          const candidateHerd = {...state, breedings:[...state.breedings,...breedingRecords],
             litters:[...state.litters,...birthRecords].map(l=>byBirth.has(l.id) ?
-              {...l, offspringIds:[...new Set([...(l.offspringIds||[]),...byBirth.get(l.id)])]} : l)});
-          if (!allowsAnimalTransition(state.animals, [...state.animals, ...records.animals])) {
+              {...l, offspringIds:[...new Set([...(l.offspringIds||[]),...byBirth.get(l.id)])]} : l)};
+          if (!allowsAnimalTransition(state.animals, [...state.animals, ...records.animals], candidateHerd)) {
             throw new Error("The spreadsheet would exceed the current membership limit of 5 active animals. No spreadsheet records were imported.");
           }
           state.animals.push(...records.animals);
@@ -4055,8 +4051,7 @@
       if(!current())throw new Error("Account or records changed while reading backup. Import cancelled.");
       const imported = parsed?.data ?? parsed;
       validateBackupStructure(imported);
-      const allowsAnimalTransition = importGate(imported);
-      if (!allowsAnimalTransition(state.animals, imported.animals)) {
+      if (!allowsAnimalTransition(state.animals, imported.animals, imported)) {
         throw new Error("This backup would exceed your plan’s active-animal limit. No backup records were imported.");
       }
       const candidate = {
