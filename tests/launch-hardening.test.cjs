@@ -46,7 +46,7 @@ assert.match(cloud, /navigator\.onLine === false/);
 assert.match(cloud, /dirty && !\(await syncNow\(\)\)/);
 assert.doesNotMatch(cloud, /SKIP_WAITING|registration\.update|HerdHarborPWA/);
 
-assert.match(worker, /const CACHE_NAME = "herdharbor-shell-v2\.0\.5-release-1-auth-hotfix-1"/);
+assert.match(worker, /const CACHE_NAME = "herdharbor-shell-v2\.0\.5-release-1-auth-hotfix-1-stabilization-1"/);
 assert.match(worker, /herdharbor-access-cache-v1\.6\.1\.js\?v=1\.7\.1/);
 assert.match(worker, /herdharbor-cloud\.js\?v=49/);
 assert.match(worker, /pwa\.js\?v=38/);
