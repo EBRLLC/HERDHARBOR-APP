@@ -282,7 +282,9 @@ test("failed recurring task form save restores tasks and activity, keeps form op
     assert.equal(state.tasks[0].title,"Feed updated");
     assert.equal(state.tasks[0].completed,true);
     assert.equal(state.tasks.length,2);
-    assert.equal(state.tasks[1].dueDate,"2026-09-22");
+    const completedDate=state.tasks[0].completedAt.slice(0,10);
+    const anchor=completedDate>state.tasks[0].dueDate?completedDate:state.tasks[0].dueDate;
+    assert.equal(state.tasks[1].dueDate,addDays(anchor,1));
     assert.equal(state.activity.length,1);
     assert.equal(closed,1);
     assert.equal(rendered,1);
