@@ -153,6 +153,12 @@
         return true;
       }
       let changed = false;
+      if (existing.completed && !completed && existing.dueDate !== definition.dueDate) {
+        existing.completed = false;
+        existing.completedAt = "";
+        delete existing.completionReason;
+        changed = true;
+      }
       ["title", "category", "dueDate", "animalId", "notes", "sourceType", "sourceRecordId", "reminderType"].forEach((fieldName) => {
         const nextValue = definition[fieldName] || "";
         if ((existing[fieldName] || "") === nextValue) return;
@@ -227,16 +233,20 @@
       const now = options.now || new Date().toISOString();
       const liveAvailable = Math.max(0, birthLiveRemaining(litter));
       const completed = liveAvailable === 0 || Number(litter.weaned || 0) >= liveAvailable;
+      const whelp = litter.canineWhelpingId;
+      const task = stateNow().tasks.find(t => whelp
+        ? t.sourceType==="canine_whelping" && t.sourceRecordId===whelp && t.reminderType==="owner_scheduled_weaning"
+        : t.sourceType==="birth" && t.sourceRecordId===litter.id && t.reminderType==="weaning");
       return upsertWorkflowTask({
-        id: workflowTaskId("birth", litter.id, "weaning"),
+        id: task?.id || (whelp ? "task_canine_whelping_"+String(whelp).replace(/[^a-zA-Z0-9_-]/g,"_").slice(-96)+"_weaning" : workflowTaskId("birth", litter.id, "weaning")),
         title: `Review weaning readiness: ${animalName(litter.damId)}`,
         category: "Weaning",
         dueDate: litter.expectedWeanDate,
         animalId: litter.damId || "",
         notes: "Automatically maintained from this birth or litter record.",
-        sourceType: "birth",
-        sourceRecordId: litter.id,
-        reminderType: "weaning"
+        sourceType: whelp ? "canine_whelping" : "birth",
+        sourceRecordId: whelp || litter.id,
+        reminderType: whelp ? "owner_scheduled_weaning" : "weaning"
       }, completed, now);
     }
   
@@ -826,7 +836,7 @@
             ${selectBreedingField(litter.breedingId)}
             ${selectField("Birth type", "birthType", BIRTH_TYPE_OPTIONS, litter.birthType || "Unknown", true)}
             ${selectAnimalField("Dam", "damId", litter.damId, "Female", true)}
-            ${selectAnimalField("Sire", "sireId", litter.sireId, "Male", true)}
+            ${selectAnimalField("Sire (if known)", "sireId", litter.sireId, "Male", false, true)}
             ${field("Birth date", "birthDate", litter.birthDate || linkedBreeding?.dueDate || todayISO(), true, "date")}
             ${field("Expected weaning date", "expectedWeanDate", litter.expectedWeanDate || (initialRule ? addDays(litter.birthDate || linkedBreeding?.dueDate || todayISO(), initialRule.weanDays) : ""), false, "date")}
             ${field("Additional litter follow-up date", "followUpDate", litter.followUpDate || "", false, "date")}
@@ -909,8 +919,31 @@
           if (id) {
             saved = stateNow().litters.find(record => record.id === id);
             if (!saved) throw new Error("This birth record is no longer available. Reopen it before saving.");
+            const linkedYoung = offspringForLitter(saved);
+            if (linkedYoung.length && (data.damId !== saved.damId || data.birthDate !== saved.birthDate ||
+                (data.sireId || "") !== (saved.sireId || "") || Number(data.bornAlive)<linkedYoung.length))
+              throw new Error("Review linked offspring before changing biological parents, birth date or reducing the recorded count.");
+            const grow = !saved.canineWhelping && linkedYoung.length === Number(saved.bornAlive) &&
+              Number(data.bornAlive)>linkedYoung.length;
             previousBreedingId = saved.breedingId || "";
             Object.assign(saved, data, { updatedAt: now, offspringIds: Array.isArray(saved.offspringIds) ? saved.offspringIds : [] });
+            if (grow) {
+              const lifecycle = root?.HerdHarborFlowPhase2Lifecycle ||
+                (typeof require === "function" ? require("./flow-phase2-lifecycle-v1.8.2.js") : null);
+              const added = lifecycle?.autoCreateBornOffspring(stateNow(), saved, now);
+              if (!added || added.created.length !== Number(data.bornAlive)-linkedYoung.length ||
+                  !allowsAnimalTransition(stateNow().animals,added.state.animals,added.state))
+                throw new Error("Review the updated birth and offspring count. No records changed.");
+              stateNow().animals = added.state.animals;
+              saved.offspringIds = added.litter.offspringIds;
+              initialOffspring = added.created;
+            }
+            if (saved.reproductionEventId) {
+              const dam = stateNow().animals.find(a=>a.id===saved.damId);
+              const events = dam?.felineReproduction?.events || dam?.cavyReproduction?.records || [];
+              const event = events.find(e=>e.id===saved.reproductionEventId && e.litterId===saved.id);
+              if (event) Object.assign(event,{bornAlive:Number(saved.bornAlive),stillborn:Number(saved.stillborn)});
+            }
           }
           else {
             saved = {
@@ -984,7 +1017,13 @@
             }
           });
           stateNow().animals.forEach((animal) => {
+            for (const event of animal.felineReproduction?.events || animal.cavyReproduction?.records || []) {
+              if (event.litterId===id) { delete event.litterId; event.detachedAt=now; }
+            }
             if (animal.sourceBirthId !== id) return;
+            if (!animal.paternityStatus && !animal.canineParentage && /^(dogs?|canine|cats?|feline|cavy|cavies|guinea[ -]pigs?)$/i.test(animal.species))
+              animal.paternityStatus = animal.sireId ? "recorded-unverified" : "unknown";
+            animal.birthProvenance ||= {birthDate:animal.dob,detachedAt:now};
             animal.sourceBirthId = "";
             animal.updatedAt = now;
           });

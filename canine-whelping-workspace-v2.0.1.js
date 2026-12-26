@@ -94,6 +94,7 @@
     const genericLitter = {
       ...(litter || {}), id: litterId, species: "Dog", canineWhelping: true, canineWhelpingId: id,
       damId: livePlan.damId, sireId: checked.sireRef.type === "owned_dog" ? checked.sireRef.id : "",
+      offspringCountReview: offspringIds.length > Number(input.bornAlive),
       birthDate: input.birthDate, birthTime: clean(input.time), birthType: input.method,
       bornAlive: String(Number(input.bornAlive)), stillborn: String(Number(input.stillborn)),
       lostBeforeWeaning: String(Number(input.neonatalLosses)), weaned: String(litter?.weaned || 0),
@@ -193,7 +194,10 @@
     const nextWhelping = next.canineWhelpings.find(row => row.id === whelpingId);
     const nextLitter = next.litters.find(row => row.canineWhelpingId === whelpingId || row.id === nextWhelping.litterId);
     const now = options.now || new Date().toISOString();
-    const sireRef = whelping.sireRef || singleRecordedSire(plan);
+    const sireRef = singleRecordedSire(plan);
+    const candidates = potentialSireRefs(plan);
+    const potentialSireIds = candidates.map(ref=>ref.type==="owned_dog" ? ref.id :
+      ref.type==="external_stud" ? externalAnimalId(ref.id) : "unknown");
     const sire = ensureReferenceSire(next, sireRef, ownerId, now);
     if (!sire.valid) return { valid: false, issues: sire.issues, state };
     const ids = new Set(arr(nextLitter.offspringIds).map(String));
@@ -211,7 +215,7 @@
       const puppy = { id, name: `Puppy ${order}`, species: "Dog", breed: dam.breed || "", sex: "Unknown", color: "", dob: nextLitter.birthDate,
         status: "Growing", damId: dam.id, sireId: sire.id || "", sourceBirthId: whelpingId, litterId: nextLitter.id,
         ...(clean(dam.ownerId||dam.userId||dam.accountId) ? { ownerId: clean(dam.ownerId||dam.userId||dam.accountId) } : {}),
-        birthOrder: order, caninePuppyId: `${whelpingId}:${order}`, canineParentage: { damId: dam.id, sireRef, status: sireRef.type === "unknown" ? "pending_or_multiple_potential_sires" : "breeder_recorded_from_all_mating_events", evidenceNote: "" },
+        potentialSireIds:potentialSireIds.slice(), birthOrder: order, caninePuppyId: `${whelpingId}:${order}`, canineParentage: { damId: dam.id, sireRef, status: sireRef.type === "unknown" ? "pending_or_multiple_potential_sires" : "breeder_recorded_from_all_mating_events", evidenceNote: "" },
         canine: Identity()?.normalize?.({}) || {}, createdAt: now, updatedAt: now };
       next.animals.push(puppy);
       const pedigree = Lineage()?.validate?.(next.animals, puppy, { ownerId });
@@ -239,7 +243,10 @@
     const sire = ensureReferenceSire(next, sireRef, ownerId, options.now || new Date().toISOString());
     if (!sire.valid) return { valid: false, issues: sire.issues, state };
     const current = next.animals.find(row => row.id === puppyId);
-    const proposed = { ...current, sireId: sire.id || "", canineParentage: { ...(current.canineParentage || {}), damId: current.damId, sireRef, status: sireRef.type === "unknown" ? "pending_or_unknown" : "breeder_confirmed", evidenceNote: clean(evidenceNote).slice(0, 2000) }, updatedAt: options.now || new Date().toISOString() };
+    const proposed = { ...current, sireId: sire.id || "",
+      potentialSireIds: [...new Set([...arr(current.potentialSireIds),sire.id].filter(Boolean))],
+      paternityStatus:sire.id ? "breeder-attributed" : "unresolved",
+      parentageEvidenceRef:clean(evidenceNote), canineParentage: { ...(current.canineParentage || {}), damId: current.damId, sireRef, status: sireRef.type === "unknown" ? "pending_or_unknown" : "breeder_confirmed", evidenceNote: clean(evidenceNote).slice(0, 2000) }, updatedAt: options.now || new Date().toISOString() };
     const lineage = Lineage()?.validateMutation?.(next.animals, proposed);
     if (lineage && !lineage.valid) return { valid: false, issues: lineage.issues, state };
     next.animals = next.animals.map(row => row.id === puppyId ? proposed : row);
@@ -271,7 +278,7 @@
     const plans = arr(state.canineBreedingPlans).filter(plan => plan.damId === dam.id && arr(plan.events).length && plan.status !== "cancelled");
     const whelpings = arr(state.canineWhelpings).filter(row => row.damId === dam.id);
     overlay.innerHTML = `<section class="hh-canine-repro-panel" aria-labelledby="hh-canine-whelping-title"><header><div><p class="eyebrow">Canine birth records</p><h2 id="hh-canine-whelping-title">${esc(dam.name)} · Whelpings & puppies</h2><p class="muted">Counts and parentage are breeder-entered. Puppies are individual canonical animal records; parentage stays unresolved where evidence is incomplete.</p></div><button type="button" class="button button-ghost" data-close aria-label="Close">Close</button></header>
-      <section class="hh-canine-repro-card"><h3>Record or update a whelping</h3><form data-form="whelping"><label>Breeding plan<select name="planId" required><option value="">Choose a plan with completed mating</option>${plans.map(plan=>`<option value="${esc(plan.id)}">${esc(plan.id)} · ${arr(plan.events).length} mating events</option>`).join("")}</select></label><div class="hh-canine-repro-inline"><label>Whelping date<input type="date" name="birthDate" required></label><label>Time<input type="time" name="time"></label><label>Method<select name="method"><option value="unknown">Unknown</option><option value="unassisted">Unassisted</option><option value="assisted">Assisted</option><option value="cesarean">Cesarean section</option></select></label><label>Born alive<input type="number" min="0" step="1" name="bornAlive" required value="0"></label><label>Stillborn<input type="number" min="0" step="1" name="stillborn" required value="0"></label><label>Neonatal losses<input type="number" min="0" step="1" name="neonatalLosses" required value="0"></label><label>Litter name / identifier<input name="litterName" maxlength="200"></label><label>Expected weaning date (optional)<input type="date" name="expectedWeanDate"></label><label>Veterinary involvement<input name="veterinaryInvolvement" maxlength="1000"></label><label>Custom follow-up title<input name="followUpTitle" maxlength="200"></label><label>Custom follow-up date<input type="date" name="followUpDate"></label><label>Notes<textarea name="notes" maxlength="8000"></textarea></label></div><button type="submit" class="button button-primary">Save whelping record</button><p class="muted">No universal care or treatment dates are added. Set only reminders appropriate to this litter.</p></form></section>
+      <section class="hh-canine-repro-card"><h3>Record or update a whelping</h3><form data-form="whelping"><label>Breeding plan<select name="planId" required><option value="">Choose a plan with completed mating</option>${plans.map(plan=>`<option value="${esc(plan.id)}">${esc(plan.id)} · ${arr(plan.events).length} mating events</option>`).join("")}</select></label><div class="hh-canine-repro-inline"><label>Whelping date<input type="date" name="birthDate" required></label><label>Time<input type="time" name="time"></label><label>Method<select name="method"><option value="unknown">Unknown</option><option value="unassisted">Unassisted</option><option value="assisted">Assisted</option><option value="cesarean">Cesarean section</option></select></label><label>Born alive<input type="number" min="0" step="1" name="bornAlive" required value="0"></label><label>Stillborn<input type="number" min="0" step="1" name="stillborn" required value="0"></label><label>Neonatal losses<input type="number" min="0" step="1" name="neonatalLosses" required value="0"></label><label>Litter name / identifier<input name="litterName" maxlength="200"></label><label>Expected weaning date (optional)<input type="date" name="expectedWeanDate"></label><label>Veterinary involvement<input name="veterinaryInvolvement" maxlength="1000"></label><label>Custom follow-up title<input name="followUpTitle" maxlength="200"></label><label>Custom follow-up date<input type="date" name="followUpDate"></label><label>Notes<textarea name="notes" maxlength="8000"></textarea></label></div><button type="submit" class="button button-primary">Save whelping record</button><p class="muted">The suggested weaning review is a planning reminder. Adjust it for this litter and record actual weaning separately.</p></form></section>
       <section class="hh-canine-repro-card"><h3>Whelping history · ${whelpings.length}</h3>${whelpings.map(row=>renderWhelping(state,row)).join("")||`<p class="muted">No whelpings recorded.</p>`}</section><footer><span class="muted">Saved to this device first. Cloud synchronization may still be pending.</span></footer></section>`;
     bind(overlay); return true;
   }

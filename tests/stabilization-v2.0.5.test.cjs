@@ -74,6 +74,7 @@ for(const species of ["Cat","Cavy"])test(species+" birth links eligible history,
   const birth={kind:"birth",type:"birth",date:"2026-05-05",bornAlive:2};
   const result=save(birth);
   assert.ok(result.valid,result.issues?.join());
+  assert.equal(result.litter.relatedReproductionEventIds.length,2);
   const babies=result.state.animals.filter(a=>a.sourceBirthId===result.litter.id);
   assert.equal(babies.length,2);
   const manualState={...state,litters:[{...result.litter,offspringIds:[]}]};

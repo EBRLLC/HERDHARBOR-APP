@@ -21,6 +21,7 @@ function build(state,filter={}){
  for(const animal of animals){const id=text(animal?.id);if(!id)continue;if(byId.has(id))duplicates.add(id);else byId.set(id,animal);}
  for(const id of duplicates)byId.delete(id);
  const calendar=[],review=[],seen=new Set();
+ const linkedTasks=new Set(arr(state?.tasks).filter(t=>t.sourceType==="cavy-reproduction").map(t=>JSON.stringify([t.animalId,t.sourceRecordId])));
  const today=dateOnly(filter.today)?filter.today:"";
  const push=(event)=>{
   if(!event||!dateOnly(event.date))return;
@@ -56,7 +57,7 @@ function build(state,filter={}){
     animalId:id,label:"Estimated queening",evidence:"mating-date-estimate-not-confirmation",source:"feline"});
   }
   if(species(animal.species)==="Cavy")for(const record of arr(animal.cavyReproduction?.records)){
-   if(dateOnly(record.followUpDate))
+   if(dateOnly(record.followUpDate)&&!linkedTasks.has(JSON.stringify([id,record.id])))
     push({id:"cavy:"+id+":"+record.id+":followup",date:record.followUpDate,species:"Cavy",
      animalId:id,label:"Sow follow-up",source:"cavy",evidence:"breeder-scheduled"});
    if(record.type!=="exposure"||!dateOnly(record.date)||!dateOnly(record.endDate)||record.endDate<record.date)continue;

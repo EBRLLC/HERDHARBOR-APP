@@ -80,7 +80,10 @@
   function parentageQualifier(animal) {
     if (!animal) return "";
     const species = clean(animal.species).toLowerCase();
-    if (!["cat", "cats", "feline", "cavy", "cavies", "guinea pig", "guinea pigs"].includes(species)) return "";
+    if (!["cat", "cats", "feline", "cavy", "cavies", "guinea pig", "guinea pigs"].includes(species)) {
+      const engine = globalThis.HerdHarborPedigreeEngine || (typeof require==="function" ? require("./pedigree-engine-v2.0.0.js") : null);
+      return animal.paternityStatus || animal.canineParentage ? engine?.sireLabel?.(animal) || "" : "";
+    }
     if (animal.paternityStatus === "disputed") return "Disputed parentage";
     const status = clean(animal.paternityStatus).toLowerCase();
     const evidenceReference = clean(animal.paternityEvidence?.reference || animal.paternityEvidence?.evidenceRef || animal.parentageEvidenceRef);

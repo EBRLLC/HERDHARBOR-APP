@@ -72,6 +72,9 @@
       return bad("Enter whole live and stillborn counts from 0 to 200.");
     const planner = root.HerdHarborBreedingSchedule203 ||
       (typeof require === "function" ? require("./breeding-scheduling-v2.0.3.js") : null);
+    if (!planner || (entry.expectedWeanDate && (!planner.plusDays(entry.expectedWeanDate,0) || entry.expectedWeanDate<event.date)))
+      return bad("Check the weaning review date.");
+    if (event.detachedAt) return bad("This historical birth was detached. Review the preserved offspring before linking another litter.");
     const litters = array(state,"litters");
     const matches = litters.filter(l => l.damId===dam.id &&
       (l.birthDate===event.date || l.reproductionEventId===event.id || l.id===event.litterId));
@@ -82,8 +85,20 @@
     const id = prior?.id || "birth_"+encodeURIComponent(dam.id)+"_"+event.date;
     if (!prior && litters.some(l => l.id===id)) return bad("Existing birth identifier conflict.");
     if (prior && offspringForLitter(state,prior).length>alive) return bad("Review identified offspring before reducing the live count.");
+    if (prior && prior.birthDate!==event.date && offspringForLitter(state,prior).length)
+      return bad("Review the birth dates of existing offspring before moving this record.");
+    const rule = planner.RULES[planner.canonicalSpecies(dam.species)];
+    const history = dam.felineReproduction?.events || dam.cavyReproduction?.records || [];
+    const related = history.filter(e=>{
+      if (!e.date || e.date>event.date) return false;
+      const type=e.kind||e.type;
+      if (["pregnancy-assessment","pregnancy-observation"].includes(type))
+        return planner.plusDays(e.date,rule.maxDays)>=event.date;
+      return ["exposure","mating"].includes(type) && planner.plusDays(e.date,rule.minDays)<=event.date &&
+        planner.plusDays(e.endDate||e.date,rule.maxDays)>=event.date;
+    });
     const litter = {weaned:0,offspringIds:[],...prior,id,damId:dam.id,species:dam.species,
-      birthDate:event.date, bornAlive:alive, stillborn:still, reproductionEventId:event.id,
+      birthDate:event.date, bornAlive:alive, stillborn:still, reproductionEventId:event.id, relatedReproductionEventIds:related.map(e=>e.id).filter(Boolean),
       ...planner.planWeaning(dam.species,event.date,prior,entry.expectedWeanDate || undefined)};
     event.litterId = id;
     event.bornAlive = alive; event.stillborn = still;
@@ -101,6 +116,7 @@
         dueDate:litter.expectedWeanDate,animalId:dam.id,category:"Weaning",sourceType:"birth",
         sourceRecordId:id,reminderType:"weaning",recurrence:"None",updatedAt:now,
         completed:done || Boolean(task?.completed && task.dueDate===litter.expectedWeanDate)};
+      if (task && !values.completed) { task.completedAt=""; delete task.completionReason; }
       if(task)Object.assign(task,values);else tasks.push({...values,createdAt:now});
     }
     return {valid:true,issues:[],state:{...result.state,tasks},litter:result.litter};

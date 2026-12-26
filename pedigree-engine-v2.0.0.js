@@ -129,7 +129,7 @@
     if (["unknown", "unresolved", "unresolved-multiple-sires", "recorded-unverified", "disputed"].includes(status)) return true;
     const species = speciesKey(animal);
     const attribution = ["breeder-attributed","dna-confirmed"].includes(status) &&
-      !!clean(animal?.paternityEvidence?.reference || animal?.parentageEvidenceRef);
+      !!clean(animal?.paternityEvidence?.reference || animal?.paternityEvidence?.evidenceRef || animal?.parentageEvidenceRef);
     if (["breeder-attributed","dna-confirmed"].includes(status) && !attribution) return true;
     if (["cat","cavy"].includes(species) && (clean(animal?.sourceBirthId) || animal.birthProvenance) && !attribution) return true;
     const candidates = [...new Set((Array.isArray(animal?.potentialSireIds) ? animal.potentialSireIds : []).map(clean).filter(Boolean))];
@@ -142,6 +142,8 @@
   function sireLabel(animal, sire) {
     const status = clean(animal?.paternityStatus).toLowerCase();
     if (status === "disputed") return "Disputed parentage";
+    if (animal?.sireId && (parseReference(animal.sireId).kind==="malformed" ||
+        (sire && (parentIssue(animal,sire,{key:"sire"}) || sire.id===animal.id)))) return "Invalid linked record";
     if (animal?.sireId && sire === null) return "Missing linked record";
     const uncertain = uncertainSire(animal, sire);
     if (!uncertain && animal?.sireId) {
@@ -332,7 +334,7 @@
 
         if (relation.key === "sire" && current.animal && !overridePresent &&
             (conflict === "uncertain-sire" || (!conflict && parsed.kind !== "malformed" && child.status !== "cycle"))) {
-          child.parentageLabel = sireLabel(current.animal, resolved);
+          child.parentageLabel = sireLabel(current.animal, resolved || null);
           if (parsed.kind === "empty" && child.parentageLabel !== "Unknown sire")
             issues.push({type:"uncertain-sire",key,referenceId:"",message:child.parentageLabel});
         }

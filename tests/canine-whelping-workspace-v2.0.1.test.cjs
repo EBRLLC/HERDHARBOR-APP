@@ -315,3 +315,23 @@ test("whelping corrections preserve existing generic litter follow-up dates", ()
   assert.equal(corrected.state.litters[0].followUpDate, "2026-07-20");
   assert.equal(corrected.state.litters[0].litterName, "Corrected litter");
 });
+
+test("2.0.5 multiple mating candidates, edited counts and manual weaning survive repeated puppy generation",()=>{
+  const first=record(baseState({multipleSires:true}),{expectedWeanDate:"",bornAlive:5,neonatalLosses:0});
+  assert.equal(first.valid,true);
+  assert.equal(first.litter.expectedWeanDate,"2026-08-30");
+  const pups=Whelp.generatePuppies(first.state,first.whelping.id,{ownerId:"acct-a"});
+  const puppy=pups.state.animals.find(a=>a.sourceBirthId===first.whelping.id);
+  assert.deepEqual(puppy.potentialSireIds,["sire","sire-2"]);
+  assert.equal(puppy.sireId,"");
+  const edit=record(pups.state,{expectedWeanDate:"2026-09-05",bornAlive:4});
+  assert.equal(edit.valid,true);
+  assert.equal(edit.litter.offspringCountReview,true);
+  const repeat=Whelp.generatePuppies(edit.state,edit.whelping.id,{ownerId:"acct-a"});
+  assert.equal(repeat.created.length,0);
+  assert.equal(repeat.actualCount,5);
+  const tasks=repeat.state.tasks.filter(t=>t.reminderType==="owner_scheduled_weaning");
+  assert.equal(tasks.length,1);
+  assert.equal(tasks[0].dueDate,"2026-09-05");
+  assert.equal(tasks[0].completed,false);
+});
