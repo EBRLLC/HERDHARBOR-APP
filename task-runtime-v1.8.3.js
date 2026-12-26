@@ -417,6 +417,8 @@
       const root = $("#task-results");
       if (!root) return;
       const rows = filterTasks();
+      const renderedState = stateNow();
+      const animalIds = new Set((renderedState.animals || []).map(a => String(a.id)));
       const count = $("#task-filter-count");
       if (count) count.textContent = `${rows.length} matching task${rows.length === 1 ? "" : "s"}`;
       root.innerHTML = rows.length ? `<div class="list">${rows.map((task) => {
@@ -425,7 +427,7 @@
           <input class="task-check" type="checkbox" data-toggle-task="${task.id}" ${task.completed ? "checked" : ""} aria-label="${task.completed ? "Reopen" : "Complete"} ${esc(task.title)}">
           <div class="list-item-main">
             <strong style="${task.completed ? "text-decoration:line-through;opacity:.65" : ""}">${esc(task.title)}</strong>
-            <span>${esc(task.category || "Task")} · ${formatDate(task.dueDate)}${task.animalId ? ` · ${esc(taskAnimalLabel(task.animalId))}` : ""}${taskRecurrenceLabel(task) ? ` · ${esc(taskRecurrenceLabel(task))}` : ""}</span>
+            <span>${esc(task.category || "Task")} · ${formatDate(task.dueDate)}${task.animalId ? ` · ${animalIds.has(String(task.animalId)) && deps.openAnimalDetail ? `<button type="button" class="button button-ghost button-small" data-task-animal="${esc(task.animalId)}">${esc(taskAnimalLabel(task.animalId))}</button>` : esc(taskAnimalLabel(task.animalId))}` : ""}${taskRecurrenceLabel(task) ? ` · ${esc(taskRecurrenceLabel(task))}` : ""}</span>
           </div>
           <span class="badge ${status.tone}">${status.label}</span>
           <div class="list-item-actions">
@@ -470,7 +472,11 @@
         }
         renderTasks();
       }));
-      $$("[data-edit-task]", root).forEach((button) =>
+      $("[data-task-animal]", root).forEach(button => button.addEventListener("click", () => {
+        if (stateNow() !== renderedState || !(stateNow().animals || []).some(a => String(a.id) === button.dataset.taskAnimal)) return;
+        deps.openAnimalDetail?.(button.dataset.taskAnimal);
+      }));
+      $("[data-edit-task]", root).forEach((button) =>
         button.addEventListener("click", () => openTaskForm(button.dataset.editTask)));
     }
   

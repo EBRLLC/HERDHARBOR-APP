@@ -163,7 +163,7 @@ function initialState() {
   };
 }
 
-async function makeDevice(name, cloud, state = initialState(), persisted = null) {
+async function makeDevice(name, cloud, state = initialState(), persisted = null, preserveReview = undefined) {
   const storage = persisted?.storage || new MemoryStorage({
     [OWNER_KEY]: USER_ID,
     [STATE_KEY]: JSON.stringify(state)
@@ -189,6 +189,7 @@ async function makeDevice(name, cloud, state = initialState(), persisted = null)
     normalizer: Normalizer,
     baselineStore,
     online: () => online,
+    preserveReview,
     now,
     baseBackoffMs: 100,
     maxBackoffMs: 1000
@@ -569,4 +570,26 @@ for (const choice of ["local","cloud"]) test("2.0.5 order review preserves a rem
   assert.deepEqual(animals.map(r=>r.id), choice==="local"?["a2","a1","a3"]:["a1","a2","a3"]);
   assert.equal(animals.find(r=>r.id==="a1").color,"red");
   assert.equal(animals.find(r=>r.id==="a2").weight,6);
+});
+
+
+test("normalized review requires durable pre-choice backup and rejects changes during backup",async()=>{
+  const cloud=new SharedRecordCloud(initialState());cloud.manifest.cutover_stage="normalized";
+  const a=await makeDevice("a",cloud);let mode="fail",archived=[],b;
+  b=await makeDevice("b",cloud,initialState(),null,async(owner,raw)=>{
+    assert.equal(owner,USER_ID);archived.push(JSON.parse(raw));
+    if(mode==="fail")return false;
+    if(mode==="race"){const latest=b.state;latest.animals[0].tag="new edit";b.save(latest);}
+    return true;
+  });
+  const local=b.state,remote=a.state;local.animals[0].name="Device";remote.animals[0].name="Cloud";b.save(local);a.save(remote);
+  await a.push();assert.equal((await b.push()).conflicts,1);
+  const row=b.stateStore.getOutbox(USER_ID).find(m=>m.retryState==="conflict");
+  const review=await b.worker.reviewConflict(USER_ID,row.mutationId);
+  await assert.rejects(b.worker.resolveConflict(review,"cloud"),/recovery snapshot/);
+  assert.equal(b.state.animals[0].name,"Device");assert.equal(b.stateStore.getOutbox(USER_ID).find(m=>m.mutationId===row.mutationId).retryState,"conflict");
+  mode="race";await assert.rejects(b.worker.resolveConflict(review,"cloud"),/during backup/);
+  assert.equal(b.state.animals[0].tag,"new edit");
+  mode="ok";const fresh=await b.worker.reviewConflict(USER_ID,row.mutationId);
+  await b.worker.resolveConflict(fresh,"cloud");assert.equal(archived.at(-1).animals[0].name,"Device");assert.equal(b.state.animals[0].name,"Cloud");assert.equal(b.state.animals[0].tag,"new edit");
 });

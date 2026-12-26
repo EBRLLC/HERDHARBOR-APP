@@ -5148,7 +5148,10 @@
     canonicalStateStore
   ) {
     try {
-      normalizedRollout = window.HerdHarborNormalizedSyncRolloutRuntime.createBrowserRuntime(window);
+      normalizedRollout = window.HerdHarborNormalizedSyncRolloutRuntime.createBrowserRuntime(window, async (ownerId,raw) => {
+        if (session?.user?.id !== ownerId || canonicalStateStore.activeOwnerId() !== ownerId) return false;
+        return recordRecoverySnapshot(ownerId, raw, "Device copy before normalized record conflict resolution");
+      });
       window.HerdHarborNormalizedSyncRollout = normalizedRollout;
       void normalizedRollout.start({ confirmLegacy: false }).catch((error) => {
         console.warn(

@@ -33,6 +33,8 @@
 
     function renderHealth() {
       const rows = healthRows();
+      const renderedState = stateNow();
+      const animalIds = new Set((renderedState.animals || []).map(a => String(a.id)));
       const view = $("#view-health");
       if (!view) return false;
       view.innerHTML = `
@@ -62,7 +64,7 @@
             <tbody>${rows.map((record) => `
               <tr>
                 <td>${deps.formatDate(record.date)}</td>
-                <td><strong>${esc(deps.animalName(record.animalId))}</strong></td>
+                <td>${record.animalId && animalIds.has(String(record.animalId)) && deps.openAnimalDetail ? `<button type="button" class="button button-ghost button-small" data-health-animal="${esc(record.animalId)}">${esc(deps.animalName(record.animalId))}</button>` : `<strong>${esc(deps.animalName(record.animalId))}</strong>`}</td>
                 <td><span class="badge">${esc(record.type)}</span></td>
                 <td>${esc(record.details)}</td>
                 <td>${esc(record.weight ? `${record.weight} ${record.weightUnit || "lb"}` : "—")}</td>
@@ -79,7 +81,11 @@
         deps.setSymptomSearch($("#health-symptom-query")?.value?.trim?.() || "");
         deps.navigate("symptoms");
       });
-      $$("[data-edit-health]", view).forEach((button) =>
+      $("[data-health-animal]", view).forEach(button => button.addEventListener("click", () => {
+        if (stateNow() !== renderedState || !(stateNow().animals || []).some(a => String(a.id) === button.dataset.healthAnimal)) return;
+        deps.openAnimalDetail?.(button.dataset.healthAnimal);
+      }));
+      $("[data-edit-health]", view).forEach((button) =>
         button.addEventListener("click", () => openHealthForm(button.dataset.editHealth)));
       return true;
     }

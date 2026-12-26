@@ -980,6 +980,15 @@
           fresh.key !== review.key || fresh.domain !== domain || fresh.recordId !== recordId ||
           JSON.stringify(fresh.local)!==JSON.stringify(review.local) || JSON.stringify(fresh.cloud)!==JSON.stringify(review.cloud))
         throw new Error("The record changed. Review the new values first.");
+      // Preserve the complete pre-choice device snapshot independently of
+      // the outbox. Browser recovery storage is account-scoped and bounded.
+      if (options.preserveReview) {
+        const preserved = await options.preserveReview(ownerId, JSON.stringify(stateStore.getState()));
+        checkReviewOwner(ownerId);
+        if (preserved !== true) throw new Error("Could not preserve a recovery snapshot. No conflict choice was applied.");
+        if (stateStore.getRevision(ownerId) !== fresh.revision)
+          throw new Error("Local changes detected during backup. Reopen review.");
+      }
       const next = stateStore.getState();
       let value = fresh[choice];
       if (fresh.base !== undefined && fresh.local !== undefined && fresh.cloud !== undefined)

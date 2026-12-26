@@ -200,3 +200,10 @@ test("current weight supports pounds plus ounces and app workflow sources latest
   assert.match(app, /currentWeight: latestWeight\.weight/);
   assert.match(app, /currentWeightUnit: latestWeight\.weightUnit \|\| "lb"/);
 });
+
+
+test("export footer identifies a breeder-maintained non-registry document",()=>{
+  const html=Birth.buildCertificateHtml({animal:animal(),exporter:Exporter});
+  assert.match(html,/Breeder-maintained record; not an official registry document\./);
+  assert.match(html,/not an official registry-issued certificate or registration document/);
+});
