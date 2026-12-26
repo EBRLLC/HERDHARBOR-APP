@@ -3150,6 +3150,7 @@
     }
     healthRuntimeInstance = create({
       getState: () => state,
+      openAnimalDetail,
       $,
       $$,
       esc,
@@ -3355,6 +3356,7 @@
     }
     taskRuntimeInstance = create({
       getState: () => state,
+      openAnimalDetail,
       getCurrentRoute: () => currentRoute,
       $,
       $$,

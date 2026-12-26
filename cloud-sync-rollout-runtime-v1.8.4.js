@@ -292,6 +292,7 @@
         });
         const worker = m.workerApi.create({
           assertCurrent: () => assertAccountCurrent(userId,epoch),
+          preserveReview: options.preserveReview,
           commitReview: next => {
             assertAccountCurrent(userId,epoch);
             return root?.HerdHarborApp?.workspaceCurrent?.() && root.HerdHarborApp.commitState(next) === true;
@@ -1547,9 +1548,10 @@
     });
   }
 
-  function createBrowserRuntime(root) {
+  function createBrowserRuntime(root, preserveReview) {
     return create({
       root,
+      preserveReview: async (ownerId,raw) => typeof preserveReview === "function" && await preserveReview(ownerId,raw) === true,
       cloud: root.HerdHarborCloud,
       stateStore: root.HerdHarborStateStore,
       indexedDB: root.indexedDB,

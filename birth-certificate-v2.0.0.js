@@ -229,7 +229,7 @@
       stylesheets: ["birth-certificate-v2.0.0.css?v=1"],
       bodyHtml,
       generatedLabel: clean(input.generatedLabel),
-      footerLeft: "Created with HerdHarbor",
+      footerLeft: "HerdHarbor · Breeder-maintained record; not an official registry document.",
       footerRight: clean(input.branding?.rabbitryName) || "HerdHarbor"
     });
   }

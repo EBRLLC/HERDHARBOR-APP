@@ -149,6 +149,7 @@
     if (!uncertain && animal?.sireId) {
       if (status === "dna-confirmed") return "DNA-confirmed sire (breeder record)";
       if (status === "breeder-attributed" || animal.canineParentage?.status === "breeder_confirmed") return "Breeder-attributed sire";
+      if (speciesKey(animal) === "rabbit" && !status) return "Recorded sire (breeder record)";
     }
     if (status === "unresolved-multiple-sires" || new Set(Array.isArray(animal?.potentialSireIds) ? animal.potentialSireIds : []).size > 1) return "Multiple potential sires";
     if (status === "unresolved" || (uncertain && ["dna-confirmed","breeder-attributed"].includes(status))) return "Unresolved parentage";

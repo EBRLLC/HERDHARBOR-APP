@@ -301,3 +301,16 @@ test("manual task completion clears a prior automatic closure marker",()=>{
   assert.equal(task.completed,true);
   assert.equal(task.completionReason,undefined);
 });
+
+
+test("task animal links open existing profiles and ignore missing or stale records",()=>{
+  let state={animals:[{id:"a1",name:"Daisy"}],tasks:[{id:"t1",title:"Feed",animalId:"a1",dueDate:"2026-09-21"},{id:"t2",title:"Review",animalId:"gone",dueDate:"2026-09-21"}]};
+  const view={},opened=[];let handler,editHandler;const button={dataset:{taskAnimal:"a1"},addEventListener(type,fn){handler=fn;}};
+  const editButton={dataset:{editTask:"t1"},addEventListener(type,fn){editHandler=fn;}};
+  const api=createApi(state,"2026-09-21",{getState:()=>state,$:s=>s==="#task-results"?view:null,$$:s=>s==="[data-task-animal]"?[button]:s==="[data-edit-task]"?[editButton]:[],openAnimalDetail:id=>opened.push(id)});
+  api.renderTaskResults();assert.match(view.innerHTML,/data-task-animal="a1"/);assert.doesNotMatch(view.innerHTML,/data-task-animal="gone"/);
+  assert.equal(typeof editHandler,"function","existing edit action remains bound");
+  handler();assert.deepEqual(opened,["a1"]);
+  state.animals=[];handler();assert.equal(opened.length,1);
+  state={...state,animals:[{id:"a1",name:"Other"}]};handler();assert.equal(opened.length,1);
+});
