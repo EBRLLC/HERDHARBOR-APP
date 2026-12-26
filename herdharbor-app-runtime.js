@@ -4096,7 +4096,7 @@
     commitState: (next, message = "") => {
       if (!next || typeof next !== "object") return false;
       if (next === state) return saveState(message);
-      if (Array.isArray(next.animals) && !allowsAnimalTransition(state.animals, next.animals, next)) return false;
+      if (Array.isArray(next.animals) && window.HerdHarborMembership?.enforceAnimalTransition?.(state.animals, next.animals, state, next) === false) return false;
       try {
         const assessment = window.HerdHarborBreedingIntegrity203?.validateMutation?.(state,next);
         if (!assessment?.ok) {

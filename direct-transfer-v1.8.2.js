@@ -309,7 +309,7 @@
       <div class="hh-direct-summary">
         <strong>${esc(sale.saleNumber || sale.transferNumber)}</strong>
         <span>${esc(subjects.join(", ") || "Animal sale")}</span>
-        <small>Identity and pedigree, including parentage evidence notes and references, are required. Choose whether transferable genetics and ownership provenance are included. Private notes, financial records, health notes, customer records, and Marketplace messages are never transferred.</small>
+        <small>Identity and pedigree are required. Parentage evidence notes and references travel with the pedigree. Choose whether transferable genetics and ownership provenance are included. Private notes, financial records, health notes, customer records, and Marketplace messages are never transferred.</small>
       </div>
       <div class="hh-direct-review-grid">
         <div><span>Required</span><strong>Identity + pedigree</strong><small>Animal identity and available ancestors, up to 3 generations.</small></div>
@@ -467,17 +467,17 @@
       const transfer = prepared?.transfer;
       if (!transfer?.payload) throw new Error("The transfer payload could not be loaded.");
 
-      const apply = () => Core.applyIncomingTransfer(readState(), transfer.payload, {
+      const options = {
         serverTransferId: transfer.id,
         senderDisplayName: transfer.senderDisplayName,
         recipientDisplayName: identity?.displayName || ""
-      });
-      preflight(apply().state, start);
+      };
+      preflight(Core.previewIncomingTransfer(readState(), transfer.payload, options).state, start);
       await api("complete_accept", { transferId: transfer.id });
       serverAccepted = true;
       assertCurrent(start);
       // Reapply against the latest herd, including intervening local edits.
-      const applied = apply();
+      const applied = Core.applyIncomingTransfer(readState(), transfer.payload, options);
       const message = applied.alreadyImported ? "Already imported on this device." : persistState(applied.state, start);
       closeModal();
       toast(message, "info");

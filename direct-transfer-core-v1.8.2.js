@@ -422,6 +422,7 @@
     buildTransferPayload,
     validatePayload,
     transferMatch,
+    previewIncomingTransfer: applyIncomingTransfer,
     applyIncomingTransfer,
     activeAnimalCount,
     stableKey
