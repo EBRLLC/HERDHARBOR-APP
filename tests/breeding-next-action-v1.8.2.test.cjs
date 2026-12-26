@@ -516,3 +516,25 @@ test('sold offspring without a wean date cannot block the remaining retained off
   assert.equal(Core.weaningComplete(state,state.litters[0],'2026-12-23'),true);
   assert.equal(Core.litterNextAction(state,state.litters[0],'2026-12-23').kind,'lifecycle-complete');
 });
+
+
+test('historical completed sales do not suppress currently managed dam or sire breeding actions',()=>{
+  const state=rabbitFixture();
+  state.sales=[{id:'old-sale',status:'Completed',items:[{animalId:'doe'},{animalId:'buck'}]}];
+  for(const id of ['doe','buck']){
+    const animal=state.animals.find(a=>a.id===id);
+    for(const status of ['Active','Breeding','Growing','Retired']){
+      animal.status=status;
+      assert.equal(Core.animalNextAction(state,id,'2026-09-13').kind,'pregnancy-check');
+      assert.equal(Core.animalNextAction(state,id,'2026-09-13').breedingId,'b1');
+    }
+    for(const status of ['Sold','Deceased','Archived','Ancestor only']){
+      animal.status=status;
+      assert.equal(Core.animalNextAction(state,id,'2026-09-13'),null);
+    }
+    animal.status='Active';
+  }
+  state.breedings=[];
+  assert.equal(Core.animalNextAction(state,'doe','2026-09-13').kind,'start-breeding');
+  assert.equal(Core.animalNextAction(state,'buck','2026-09-13').kind,'start-breeding');
+});
