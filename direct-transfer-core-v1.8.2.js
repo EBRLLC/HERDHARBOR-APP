@@ -112,12 +112,12 @@
 
   function transferableAnimal(animal, categories = DEFAULT_TRANSFER_CATEGORIES) {
     if (!animal || typeof animal !== "object") return null;
-      const parent = animal.canineParentage || {};
+    const parent = animal.canineParentage || {};
     const evidence = animal.paternityEvidence || {};
     const candidates = Array.isArray(animal.potentialSireIds) ? animal.potentialSireIds : [];
     const reference = clean(evidence.reference, 500);
     const ref = parent.sireRef || {};
-  return {
+    return {
       id: clean(animal.id, 160),
       name: clean(animal.name, 160),
       tag: clean(animal.tag, 120),
@@ -221,13 +221,13 @@
     };
   }
 
-  function validatePayload(payload) {
+  function validatePayload(payload, fileImport = false) {
     if (!payload || typeof payload !== "object") return { valid: false, error: "Transfer payload is missing." };
     if (payload.type !== PAYLOAD_TYPE || Number(payload.payloadVersion) !== PAYLOAD_VERSION) {
       return { valid: false, error: "This is not a supported HerdHarbor direct animal transfer." };
     }
     if (!clean(payload.transferId, 120)) return { valid: false, error: "Transfer ID is missing." };
-    if (!Array.isArray(payload.subjectIds) || !payload.subjectIds.length || payload.subjectIds.length > MAX_SUBJECTS) {
+    if (!Array.isArray(payload.subjectIds) || !payload.subjectIds.length || payload.subjectIds.length > (fileImport ? MAX_ANIMAL_RECORDS : MAX_SUBJECTS)) {
       return { valid: false, error: "The transfer has an invalid subject-animal list." };
     }
     if (!Array.isArray(payload.animals) || !payload.animals.length || payload.animals.length > MAX_ANIMAL_RECORDS) {
@@ -235,6 +235,8 @@
     }
     const ids = payload.animals.map((animal) => clean(animal?.id, 160));
     if (ids.some((id) => !id) || new Set(ids).size !== ids.length) return { valid: false, error: "The transfer contains invalid or duplicate animal IDs." };
+    if (new Set(payload.subjectIds.map(id => clean(id,160))).size !== payload.subjectIds.length)
+      return { valid: false, error: "Duplicate subject animal." };
     const idSet = new Set(ids);
     if (payload.subjectIds.some((id) => !idSet.has(clean(id, 160)))) return { valid: false, error: "A transferred animal is missing from the pedigree payload." };
     return { valid: true };
@@ -266,7 +268,7 @@
   }
 
   function applyIncomingTransfer(inputState, payload, options = {}) {
-    const checked = validatePayload(payload);
+    const checked = validatePayload(payload, options.fileImport === true);
     if (!checked.valid) throw new Error(checked.error);
     const state = clone(inputState && typeof inputState === "object" ? inputState : {});
     state.animals = Array.isArray(state.animals) ? state.animals : [];
@@ -284,7 +286,7 @@
       };
     }
 
-    const transferKey = serverId ? stableKey(serverId) : stableKey(transferId);
+    const transferKey = options.fileImport ? options.fileKey : serverId ? stableKey(serverId) : stableKey(transferId);
     const subjectIds = payload.subjectIds.map((id) => clean(id, 160));
     const subjectSet = new Set(subjectIds);
     const idMap = new Map();
@@ -314,7 +316,8 @@
       const mappedDam = idMap.get(clean(source.damId, 160)) || "";
       const safe = transferableAnimal(source, normalizeTransferCategories(payload.categories));
       const map = id => idMap.get(clean(id, 160)) || "";
-      const candidates = safe.potentialSireIds.map(map).filter(Boolean);
+      const candidates = safe.potentialSireIds.map(id =>
+        id === "unknown" || id.startsWith("external:") ? id : map(id)).filter(Boolean);
       const parent = safe.canineParentage;
       if (parent) {
         parent.damId = map(parent.damId);
@@ -389,7 +392,7 @@
     state.transfers.push({
       id: `transfer_received_${transferKey}`,
       direction: "Received",
-      channel: "HerdHarbor Direct",
+      channel: options.fileImport ? "File" : "HerdHarbor Direct",
       sourceTransferId: transferId,
       sourceSaleNumber,
       serverTransferId: clean(options.serverTransferId, 160),

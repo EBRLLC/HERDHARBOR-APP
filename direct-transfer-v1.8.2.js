@@ -10,6 +10,7 @@
     inbox = []; outbox = [];
     closeModal();
     document.querySelector("#hh-direct-transfer-panel")?.remove();
+    document.querySelector(".hh-direct-nav-badge")?.remove();
     chip?.remove();
     chip = null;
   });
@@ -132,10 +133,23 @@
   async function refreshTransfers(force = false) {
     if (refreshInFlight) return refreshInFlight;
     if (!force && Date.now() - lastRefreshAt < POLL_MS) return { identity, inbox, outbox };
+    const start = epoch;
+    const transferPages = async action => {
+      const transfers = [];
+      let page = 0, result;
+      do {
+        result = await api(action,{page});
+        if (start !== epoch) throw new Error("Transfer session changed.");
+        if (Array.isArray(result?.transfers)) transfers.push(...result.transfers);
+        page++;
+      } while (result?.more === true);
+      return {transfers};
+    };
     refreshInFlight = (async () => {
       const [identityResult, inboxResult, outboxResult] = await Promise.all([
-        api("identity"), api("inbox"), api("outbox")
+        api("identity"), transferPages("inbox"), api("outbox")
       ]);
+      if (start !== epoch) throw new Error("Transfer session changed.");
       identity = identityResult?.identity || identityResult || null;
       inbox = Array.isArray(inboxResult?.transfers) ? inboxResult.transfers : [];
       outbox = Array.isArray(outboxResult?.transfers) ? outboxResult.transfers : [];
@@ -147,7 +161,7 @@
     try {
       return await refreshInFlight;
     } finally {
-      refreshInFlight = null;
+      if (start === epoch) refreshInFlight = null;
     }
   }
 
@@ -182,8 +196,8 @@
   }
 
   function localHasTransferReceipt(serverTransferId) {
-    const state = readState();
-    return state.transfers.some((record) =>
+    const state = window.HerdHarborApp?.getState?.();
+    return (state?.transfers || []).some((record) =>
       String(record?.serverTransferId || "") === String(serverTransferId || "") &&
       String(record?.direction || "").toLowerCase() === "received"
     );

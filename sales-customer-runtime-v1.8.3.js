@@ -735,13 +735,12 @@
     }
   
     function transferableAnimal(animal) {
-      return {
-        id: animal.id, name: animal.name || "", tag: animal.tag || "", earTagNumber: animal.earTagNumber || "", earTagColor: animal.earTagColor || "", tattoo: animal.tattoo || "", registrationNumber: animal.registrationNumber || "",
-        breeder: animal.breeder || "", species: animal.species || "", breed: animal.breed || "", sex: animal.sex || "Unknown", dob: animal.dob || "",
-        color: animal.color || "", sireId: animal.sireId || "", damId: animal.damId || ""
-      };
+      const core = root.HerdHarborDirectTransferCore;
+      if (!core) throw new Error("Reload HerdHarbor before exporting pedigrees.");
+      const {genetics,ownershipHistory,...identity} = core.transferableAnimal(animal,{genetics:false,ownershipHistory:false});
+      return identity;
     }
-  
+
     function transferRecordKey(value) {
       const source = String(value || "");
       let hash = 2166136261;
@@ -761,7 +760,7 @@
         const next = [];
         frontier.forEach((id) => {
           const animal = stateNow().animals.find((record) => record.id === id);
-          [animal?.sireId, animal?.damId].filter(Boolean).forEach((parentId) => {
+          [animal?.sireId, animal?.damId, ...(Array.isArray(animal?.potentialSireIds) ? animal.potentialSireIds : [])].filter(Boolean).forEach((parentId) => {
             if (included.has(parentId)) return;
             included.add(parentId);
             next.push(parentId);
@@ -803,24 +802,16 @@
       toast("Animal transfer file downloaded.", "success");
     }
   
-    function transferMatch(animal) {
-      const fields = ["registrationNumber", "tattoo", "tag"];
-      for (const fieldName of fields) {
-        const value = String(animal[fieldName] || "").trim().toLowerCase();
-        if (!value) continue;
-        const matches = stateNow().animals.filter((record) => String(record[fieldName] || "").trim().toLowerCase() === value);
-        if (matches.length === 1) return matches[0];
-      }
-      return null;
-    }
-  
     async function handleTransferImport(event) {
       const file = event.target.files?.[0];
       if (!file) return;
       let previousState = null;
       try {
         if (file.size > 2 * 1024 * 1024) throw new Error("Animal transfer files must be 2 MB or smaller.");
+        const owner = root.HerdHarborStateStore?.activeOwnerId?.(), original = stateNow();
         const payload = JSON.parse(await file.text());
+        if (owner !== root.HerdHarborStateStore?.activeOwnerId?.() || original !== stateNow())
+          throw new Error("Account or records changed while reading the file. Retry import.");
         if (payload?.type !== "animal-transfer" || typeof payload.transferId !== "string" || !payload.transferId.trim() || !Array.isArray(payload.animals) || !Array.isArray(payload.subjectIds)) {
           throw new Error("This is not a valid HerdHarbor animal transfer file.");
         }
@@ -847,50 +838,25 @@
         if (!confirm(`Import ${subjectNames.join(", ") || subjectIds.length + " animal(s)"} from ${payload.sender?.operationName || payload.sender?.ownerName || "another HerdHarbor farm"}? Pedigree ancestors will be added as Ancestor Only when they are not already present.`)) return;
         previousState = structuredClone(stateNow());
         const transferKey = transferRecordKey(payload.transferId);
-        const idMap = new Map();
-        payload.animals.forEach((animal, index) => {
-          const existing = transferMatch(animal);
-          idMap.set(animal.id, existing?.id || `animal_received_${transferKey}_${String(index + 1).padStart(3, "0")}`);
-        });
-        const now = new Date().toISOString();
-        const added = [];
-        payload.animals.forEach((source) => {
-          const mappedId = idMap.get(source.id);
-          if (stateNow().animals.some((animal) => animal.id === mappedId)) return;
-          const subject = subjectIds.includes(source.id);
-          const animal = {
-            ...transferableAnimal(source),
-            id: mappedId,
-            sireId: idMap.get(source.sireId) || "",
-            damId: idMap.get(source.damId) || "",
-            status: subject ? "Active" : "Ancestor Only",
-            location: "",
-            saleRecordId: "",
-            sourceBirthId: "",
-            notes: subject ? `Received through HerdHarbor transfer ${payload.transferId}.` : "",
-            createdAt: now,
-            updatedAt: now
-          };
-          added.push(animal);
-        });
+        const core = root.HerdHarborDirectTransferCore;
+        if (!core) throw new Error("Reload HerdHarbor before importing pedigrees.");
+        const result = core.applyIncomingTransfer(previousState, {
+          ...payload, type:core.PAYLOAD_TYPE, payloadVersion:1,
+          categories:{genetics:false,ownershipHistory:false}
+        }, {fileImport:true, fileKey:transferKey});
+        if (result.alreadyImported) throw new Error("Already imported.");
+        const added = result.state.animals.slice(previousState.animals.length);
         if (!allowsAnimalTransition(stateNow().animals, [...stateNow().animals, ...added])) {
           replaceState(previousState);
           previousState = null;
           return;
         }
-        stateNow().animals.push(...added);
+        const subjectAnimalIds = result.subjectAnimalIds;
+        const receipt = result.state.transfers.at(-1);
+        receipt.senderContact = [payload.sender?.ownerName, payload.sender?.email, payload.sender?.phone].filter(Boolean).join(" · ");
+        stateNow().animals = result.state.animals;
+        stateNow().transfers = result.state.transfers;
         added.forEach((animal) => rememberBreed(animal.species, animal.breed));
-        const subjectAnimalIds = subjectIds.map((id) => idMap.get(id)).filter(Boolean);
-        stateNow().transfers.push({
-          id: `transfer_received_${transferKey}`,
-          direction: "Received",
-          sourceTransferId: payload.transferId,
-          sourceSaleNumber: payload.sale?.saleNumber || "",
-          senderName: payload.sender?.operationName || payload.sender?.ownerName || "",
-          senderContact: [payload.sender?.ownerName, payload.sender?.email, payload.sender?.phone].filter(Boolean).join(" · "),
-          animalIds: subjectAnimalIds,
-          createdAt: now
-        });
         recordActivity(`Imported transfer ${payload.transferId}: ${subjectNames.join(", ") || subjectAnimalIds.length + " animal(s)"}.`, "sales");
         if (!saveState()) {
           replaceState(previousState);
@@ -936,7 +902,7 @@
       transferRecordKey,
       transferAnimalsForSale,
       exportAnimalTransfer,
-      transferMatch,
+      transferMatch: animal => root.HerdHarborDirectTransferCore.transferMatch(stateNow().animals, animal),
       handleTransferImport,
       getFilterState: () => ({ ...salesView })
     });

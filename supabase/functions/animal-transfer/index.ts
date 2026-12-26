@@ -396,14 +396,17 @@ Deno.serve(async (req) => {
     }
 
     if (action === "inbox") {
+      const page = Number(body.page || 0);
+      if (!Number.isSafeInteger(page) || page < 0) return json({error:"Invalid page."},400);
       await expireDueTransfersForUser(admin, user.id, "recipient_id");
       const { data, error } = await admin.from("herdharbor_direct_animal_transfers")
         .select(META_COLUMNS)
         .eq("recipient_id", user.id)
         .order("created_at", { ascending: false })
-        .limit(50);
+        .order("id", { ascending: false })
+        .range(page*50, page*50+50);
       if (error) throw error;
-      return json({ transfers: (data || []).map((row) => metadata(row as TransferRow)) });
+      return json({ more:(data || []).length>50, transfers: (data || []).slice(0,50).map((row) => metadata(row as TransferRow)) });
     }
 
     if (action === "outbox") {
