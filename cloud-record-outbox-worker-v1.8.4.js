@@ -783,6 +783,18 @@
       const plan = normalizer.planLogicalMutation(planningState, baselineRows, planningMutation);
 
       if (Array.isArray(plan.conflictFields) && plan.conflictFields.length) {
+        // A later order-only edit can become eligible while its earlier
+        // membership write is in retry/backoff. Retain the order mutation
+        // and retry it once its dependencies can commit; never publish
+        // references to missing records or acknowledge the edit early.
+        if (plan.conflictFields.includes("$order.pending_members") &&
+            stateStore.getOutbox(mutation.ownerId).some(entry =>
+              entry.domain === mutation.domain && entry.recordId !== "$order" &&
+              entry.retryState !== "conflict")) {
+          throw Object.assign(new Error("Normalized order is waiting for membership writes."), {
+            code: "HH_SYNC_CONFLICT_RETRY"
+          });
+        }
         stateStore.markMutationRetry(mutation.mutationId, {
           retryState: "conflict",
           lastErrorClass: "cas_conflict",
