@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const release = window.HerdHarborRelease || {};
+  const release = globalThis.HerdHarborRelease || {};
   const VALID_ROLES = new Set(["owner", "admin", "user"]);
   const VALID_TIERS = new Set(["junior", "founder", "member", "business"]);
   const FREE_TIER = "free";
@@ -171,21 +171,23 @@
     const rows = Array.isArray(animals) ? animals : [];
     const byId = new Map(rows.map(a => [a?.id, a]));
     const dependents = new Set(), born = new Set(), independent = new Set();
+    const acquired = new Set((state.transfers || []).filter(t => normalize(t.direction) === "received").flatMap(t=>t.animalIds || []));
     const breeding = new Set((state.breedings || []).flatMap(b => [b.femaleId,b.maleId]).filter(Boolean));
-    const species = value => window.HerdHarborBreedingSchedule203?.canonicalSpecies?.(value) || normalize(value);
+    const species = value => globalThis.HerdHarborBreedingSchedule203?.canonicalSpecies?.(value) || normalize(value);
     for (const litter of state.litters || []) {
       const dam = byId.get(litter.damId);
       const alive = Number(litter.bornAlive);
-      if (!litter.id || !dam || !dam.species || normalize(dam.sex) !== "female" ||
+      if (!litter.id || !dam || !dam.species || (dam.dob && dam.dob >= litter.birthDate) || normalize(dam.sex) !== "female" ||
           !Number.isSafeInteger(alive) || alive <= 0 || !Array.isArray(litter.offspringIds) ||
           !/^\d{4}-\d\d-\d\d$/.test(litter.birthDate) ||
           !Number.isFinite(Date.parse(litter.birthDate)) ||
           new Date(litter.birthDate).toISOString().slice(0,10) !== litter.birthDate) continue;
       const children = [...new Set(litter.offspringIds)].map(id => byId.get(id)).filter(a =>
-        a && a.id !== dam.id && a.damId === dam.id && a.dob === litter.birthDate &&
+        a && a.id && !acquired.has(a.id) && a.id !== dam.id &&
+        (!a.ownerId || !dam.ownerId || a.ownerId === dam.ownerId) && a.damId === dam.id && a.dob === litter.birthDate &&
         (a.sourceBirthId === litter.id || (litter.canineWhelpingId && a.sourceBirthId === litter.canineWhelpingId)) &&
         species(a.species) === species(dam.species) && !a.birthProvenance && !a.acquiredDate &&
-        !a.ownershipHistory?.some(h => normalize(h.type) === "transfer"));
+        !(Array.isArray(a.ownershipHistory) && a.ownershipHistory.some(h => normalize(h?.type) === "transfer")));
       if (children.length > alive) continue;
       const eligible = children.filter(a => {
         born.add(a.id);
@@ -193,7 +195,9 @@
           !breeding.has(a.id) && !["retained","breeding","weaned"].includes(normalize(a.status));
       });
       // Partial aggregate counts reduce slots without claiming which young weaned.
-      const slots = Math.max(0, alive - Number(litter.lostBeforeWeaning || 0) - Number(litter.weaned || 0));
+      const loss = Number(litter.lostBeforeWeaning || 0), weaned = Number(litter.weaned || 0);
+      if (![loss,weaned].every(n => Number.isSafeInteger(n) && n >= 0)) continue;
+      const slots = Math.max(0, alive - loss - weaned);
       eligible.slice(0,slots).forEach(a => dependents.add(a.id));
     }
     let count = 0;
@@ -213,7 +217,9 @@
     const to = capacity(afterAnimals, afterState);
     const before = from.count, after = to.count;
     const existing = new Set(beforeAnimals.filter(isActiveAnimal).map(a => a.id));
-    const acquisition = afterAnimals.some(a => isActiveAnimal(a) && !existing.has(a.id) && !to.born.has(a.id));
+    const previouslyKnown = new Set(beforeAnimals.map(a => a.id));
+    const acquisition = afterAnimals.some(a => isActiveAnimal(a) && !existing.has(a.id) &&
+      (previouslyKnown.has(a.id) || !to.born.has(a.id)));
     const lifecycleOnly = !acquisition && afterAnimals.every(a => !isActiveAnimal(a) ||
       from.independent.has(a.id) || from.dependents.has(a.id) || to.born.has(a.id));
     return { allowed: limit === null || after <= limit || (after <= before && !acquisition) || lifecycleOnly,
@@ -267,6 +273,11 @@
     return window.HerdHarborCloud?.refreshAccess?.() || Promise.resolve(getAccount());
   }
 
+  // The transfer Edge Function imports this policy without loading any UI.
+  if (typeof document === "undefined") {
+    globalThis.HerdHarborAnimalCapacity = Object.freeze({capacity, capacityTransition});
+    return;
+  }
   document.addEventListener("herdharbor:access-profile", (event) => applyAccessProfile(event.detail || {}));
   document.addEventListener("herdharbor:billing-state", (event) => applySubscriptionState(event.detail || {}));
   document.addEventListener("keydown", (event) => { if (event.key === "Escape") closeLimitDialog(); });

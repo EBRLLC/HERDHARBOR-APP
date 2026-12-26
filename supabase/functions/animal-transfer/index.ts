@@ -1,3 +1,5 @@
+import "../../../breeding-scheduling-v2.0.3.js";
+import "../../../herdharbor-membership-v1.6.1.js";
 import { createClient } from "npm:@supabase/supabase-js@2.111.0";
 
 const CORS = {
@@ -197,6 +199,45 @@ function sanitizePayload(value: unknown) {
     subjectIds,
     animals
   };
+}
+
+// The buyer cannot supply the plan, subject count, herd or birth links.
+// This is a preflight, not a replacement for the device transaction check.
+async function checkCapacity(admin: Admin, userId: string, token: string, url: string, count: number) {
+  const response = await fetch(url + "/functions/v1/subscription-billing", {
+    method:"POST", headers:{"Content-Type":"application/json",Authorization:"Bearer " + token,
+      apikey:Deno.env.get("SUPABASE_ANON_KEY") || ""}, body:JSON.stringify({action:"snapshot"})
+  });
+  if (!response.ok) throw new Error("Unable to verify membership. Retry before accepting.");
+  const plan = await response.json();
+  if (plan.maxActiveAnimals === null) return true;
+  if (!Number.isSafeInteger(plan.maxActiveAnimals) || !Number.isSafeInteger(count) || count < 1)
+    throw new Error("Unable to verify the active animal allowance.");
+  const [herd, manifest] = await Promise.all([
+    admin.rpc("herdharbor_direct_transfer_owned_animals", {owner_user_id:userId}),
+    admin.from("herdharbor_sync_manifest").select("cutover_stage").eq("user_id",userId).maybeSingle()
+  ]);
+  if (herd.error || manifest.error || !Array.isArray(herd.data)) throw new Error("Cannot verify the recipient herd.");
+  const state:Record<string,unknown[]> = {litters:[],breedings:[],transfers:[]};
+  if (manifest.data?.cutover_stage === "normalized") {
+    for (let offset=0; ; offset+=250) {
+      const rows = await admin.from("herdharbor_sync_records").select("payload")
+        .eq("user_id",userId).eq("namespace","legacy-state").is("deleted_at",null)
+        .eq("payload->>kind","array_item").in("payload->>key",Object.keys(state))
+        .order("record_id").range(offset,offset+249);
+      if (rows.error || !rows.data) throw new Error("Cannot verify birth records.");
+      for (const {payload} of rows.data) state[payload.key].push(payload.value);
+      if (rows.data.length < 250) break;
+    }
+  } else {
+    const legacy = await admin.from("herdharbor_user_data").select("app_state").eq("user_id",userId).maybeSingle();
+    if (legacy.error) throw new Error("Cannot verify legacy birth records.");
+    for (const key of Object.keys(state)) state[key] = legacy.data?.app_state?.[key] || [];
+  }
+  const {capacity} = (globalThis as unknown as {HerdHarborAnimalCapacity:{
+    capacity:(animals:unknown[], state:Record<string,unknown[]>)=>{count:number}
+  }}).HerdHarborAnimalCapacity;
+  return capacity(herd.data,state).count + count <= plan.maxActiveAnimals;
 }
 
 async function authoritativeTransferAnimals(admin: Admin, userId: string, subjectIds: string[], categories: Record<string, boolean>) {
@@ -519,6 +560,8 @@ Deno.serve(async (req) => {
       const currentRow = await expireTransferIfDue(admin, current as TransferRow, user.id);
       if (currentRow.status === "accepted") return json({ transfer: metadata(currentRow), existing: true });
       if (currentRow.status !== "pending") return json({ error: `This transfer is ${currentRow.status}.` }, 409);
+      if (!await checkCapacity(admin,user.id,token,supabaseUrl,currentRow.subject_count))
+        return json({error:"This transfer would exceed your independent animal allowance. Sync recent changes before retrying."},409);
       const now = new Date().toISOString();
       const { data, error } = await admin.from("herdharbor_direct_animal_transfers")
         .update({ status: "accepted", accepted_at: now, updated_at: now })
