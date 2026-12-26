@@ -472,11 +472,11 @@
         }
         renderTasks();
       }));
-      $("[data-task-animal]", root).forEach(button => button.addEventListener("click", () => {
+      $$("[data-task-animal]", root).forEach(button => button.addEventListener("click", () => {
         if (stateNow() !== renderedState || !(stateNow().animals || []).some(a => String(a.id) === button.dataset.taskAnimal)) return;
         deps.openAnimalDetail?.(button.dataset.taskAnimal);
       }));
-      $("[data-edit-task]", root).forEach((button) =>
+      $$("[data-edit-task]", root).forEach((button) =>
         button.addEventListener("click", () => openTaskForm(button.dataset.editTask)));
     }
   

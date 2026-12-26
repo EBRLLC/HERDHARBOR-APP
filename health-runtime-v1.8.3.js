@@ -81,11 +81,11 @@
         deps.setSymptomSearch($("#health-symptom-query")?.value?.trim?.() || "");
         deps.navigate("symptoms");
       });
-      $("[data-health-animal]", view).forEach(button => button.addEventListener("click", () => {
+      $$("[data-health-animal]", view).forEach(button => button.addEventListener("click", () => {
         if (stateNow() !== renderedState || !(stateNow().animals || []).some(a => String(a.id) === button.dataset.healthAnimal)) return;
         deps.openAnimalDetail?.(button.dataset.healthAnimal);
       }));
-      $("[data-edit-health]", view).forEach((button) =>
+      $$("[data-edit-health]", view).forEach((button) =>
         button.addEventListener("click", () => openHealthForm(button.dataset.editHealth)));
       return true;
     }

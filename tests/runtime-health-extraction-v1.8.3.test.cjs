@@ -201,9 +201,11 @@ test("health form keeps edits open and restores the prior record and activity on
 
 test("health animal links open existing profiles and ignore deleted or stale records",()=>{
   let state=fixture();state.health.push({id:"missing",animalId:"gone",date:"2026-09-21",type:"Weight"});
-  const view={},opened=[];let handler;const button={dataset:{healthAnimal:"a1"},addEventListener(type,fn){handler=fn;}};
-  const api=HealthRuntime.create({...deps(state),getState:()=>state,$:s=>s==="#view-health"?view:null,$$:s=>s==="[data-health-animal]"?[button]:[],openAnimalDetail:id=>opened.push(id)});
+  const view={},opened=[];let handler,editHandler;const button={dataset:{healthAnimal:"a1"},addEventListener(type,fn){handler=fn;}};
+  const editButton={dataset:{editHealth:"h1"},addEventListener(type,fn){editHandler=fn;}};
+  const api=HealthRuntime.create({...deps(state),getState:()=>state,$:s=>s==="#view-health"?view:null,$$:s=>s==="[data-health-animal]"?[button]:s==="[data-edit-health]"?[editButton]:[],openAnimalDetail:id=>opened.push(id)});
   api.renderHealth();assert.match(view.innerHTML,/data-health-animal="a1"/);assert.doesNotMatch(view.innerHTML,/data-health-animal="gone"/);
+  assert.equal(typeof editHandler,"function","existing edit action remains bound");
   handler();assert.deepEqual(opened,["a1"]);
   state.animals=state.animals.filter(a=>a.id!=="a1");handler();assert.equal(opened.length,1);
   state=fixture();handler();assert.equal(opened.length,1);
