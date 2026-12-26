@@ -737,7 +737,9 @@
     function transferableAnimal(animal) {
       const core = root.HerdHarborDirectTransferCore;
       if (!core) throw new Error("Reload HerdHarbor before exporting pedigrees.");
-      const {genetics,ownershipHistory,...identity} = core.transferableAnimal(animal,{genetics:false,ownershipHistory:false});
+      const {genetics,ownershipHistory,...identity} = core.transferableAnimal({
+        ...animal, earTagNumber: animal.earTagNumber || "", earTagColor: animal.earTagColor || ""
+      },{genetics:false,ownershipHistory:false});
       return identity;
     }
 
