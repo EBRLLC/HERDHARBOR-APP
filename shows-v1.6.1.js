@@ -48,7 +48,7 @@
   }
   function writeState(state,message='Saved.'){
     const next=normalizeState(state);
-    localStorage.setItem(STORAGE_KEY,JSON.stringify(next));
+    if (window.HerdHarborApp?.commitState?.(next) !== true) throw new Error("Unable to save records.");
     try{sessionStorage.setItem(RETURN_KEY,JSON.stringify({tab:ui.tab,year:ui.year,message}));}catch{}
     location.reload();
   }

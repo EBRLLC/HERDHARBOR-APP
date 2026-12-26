@@ -18,7 +18,7 @@ function addDays(dateString, days) {
   return date.toISOString().slice(0, 10);
 }
 
-function createApi(state, today = "2026-09-21") {
+function createApi(state, today = "2026-09-21", overrides = {}) {
   const noop = () => {};
   const html = () => "";
   return TaskRuntime.create({
@@ -45,7 +45,8 @@ function createApi(state, today = "2026-09-21") {
     uid: (prefix) => prefix + "-test",
     recordActivity: noop,
     saveState: () => true,
-    renderCurrentView: noop
+    renderCurrentView: noop,
+    ...overrides
   });
 }
 
@@ -244,4 +245,59 @@ test("dashboard summarizes tasks and breedings in single passes", () => {
   assert.match(body, /daysUntilDue >= 0 && daysUntilDue <= 14/);
   assert.match(body, /todaysWorkCandidates\.sort\(taskSort\)\.slice\(0, 6\)/);
   assert.match(body, /upcomingCandidates[\s\S]*\.slice\(0, 6\)/);
+});
+
+
+test("failed recurring task form save restores tasks and activity, keeps form open, and retries once", () => {
+  const state={tasks:[{id:"t1",title:"Feed",category:"Feeding",dueDate:"2026-09-21",recurrence:"Daily",completed:false}],animals:[],activity:[]};
+  const before=structuredClone(state);
+  const handlers={};
+  const node={addEventListener(){}};
+  const form={addEventListener(type,fn){handlers[type]=fn;}};
+  const recurrence={value:"Daily",addEventListener(){}};
+  const interval={classList:{toggle(){}}};
+  let durable=false,closed=0,rendered=0;
+  const api=createApi(state,"2026-09-21",{
+    $: selector => ({"#task-form":form,"#cancel-modal":node,"#task-custom-interval":interval,'[name="recurrence"]':recurrence,'[name="recurrenceDays"]':node})[selector] || null,
+    saveState:()=>durable,
+    recordActivity:text=>state.activity.push({text}),
+    closeModal:()=>closed++,
+    renderCurrentView:()=>rendered++
+  });
+  const fields={title:"Feed updated",category:"Feeding",dueDate:"2026-09-21",recurrence:"Daily",completed:"true"};
+  const originalFormData=global.FormData;
+  try{
+    global.FormData=class{
+      *[Symbol.iterator](){yield* Object.entries(fields);}
+      get(key){return fields[key];}
+    };
+    api.openTaskForm("t1");
+    const event={preventDefault(){},currentTarget:form};
+    handlers.submit(event);
+    assert.deepEqual(state,before);
+    assert.equal(closed,0);
+    assert.equal(rendered,0);
+    durable=true;
+    handlers.submit(event);
+    assert.equal(state.tasks[0].title,"Feed updated");
+    assert.equal(state.tasks[0].completed,true);
+    assert.equal(state.tasks.length,2);
+    const completedDate=state.tasks[0].completedAt.slice(0,10);
+    const anchor=completedDate>state.tasks[0].dueDate?completedDate:state.tasks[0].dueDate;
+    assert.equal(state.tasks[1].dueDate,addDays(anchor,1));
+    assert.equal(state.activity.length,1);
+    assert.equal(closed,1);
+    assert.equal(rendered,1);
+  }finally{global.FormData=originalFormData;}
+});
+
+
+test("manual task completion clears a prior automatic closure marker",()=>{
+  const task={id:"review",title:"Review litter",dueDate:"2026-09-21",completed:true,completionReason:"workflow_reminder_removed"};
+  const api=createApi({tasks:[task],animals:[]});
+  api.setTaskCompleted(task,false,"2026-09-21T12:00:00Z");
+  assert.equal(task.completionReason,undefined);
+  api.setTaskCompleted(task,true,"2026-09-21T12:00:01Z");
+  assert.equal(task.completed,true);
+  assert.equal(task.completionReason,undefined);
 });

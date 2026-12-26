@@ -170,6 +170,8 @@
         }
         const data = normalized.data;
         const liveState = stateNow();
+        const previousHealth = structuredClone(liveState.health);
+        const previousActivity = structuredClone(liveState.activity);
         if (!Array.isArray(liveState.health)) liveState.health = [];
         const now = new Date().toISOString();
         if (id) {
@@ -180,7 +182,13 @@
           liveState.health.push({ id: deps.uid("health"), ...data, createdAt: now });
         }
         deps.recordActivity(`${id ? "Updated" : "Added"} ${String(data.type || "health").toLowerCase()} record for ${deps.animalName(data.animalId)}.`, "health");
-        deps.saveState(id ? "Health record updated." : "Health record added.");
+        if (!deps.saveState(id ? "Health record updated." : "Health record added.")) {
+          if (stateNow() === liveState) {
+            liveState.health = previousHealth;
+            liveState.activity = previousActivity;
+          }
+          return;
+        }
         deps.closeModal();
         deps.renderCurrentView();
       });
@@ -188,8 +196,12 @@
       $("#delete-health")?.addEventListener("click", () => {
         if (!confirm("Delete this health record?")) return;
         const liveState = stateNow();
+        const previousHealth = liveState.health;
         liveState.health = (Array.isArray(liveState.health) ? liveState.health : []).filter((record) => record.id !== id);
-        deps.saveState("Health record deleted.");
+        if (!deps.saveState("Health record deleted.")) {
+          if (stateNow() === liveState) liveState.health = previousHealth;
+          return;
+        }
         deps.closeModal();
         deps.renderCurrentView();
       });

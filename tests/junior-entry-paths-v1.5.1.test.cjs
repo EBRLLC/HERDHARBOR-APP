@@ -19,8 +19,8 @@ assert.match(animalProfileRuntime, /const nextAnimals = \[\.\.\.\(liveState\.ani
 assert.match(animalProfileRuntime, /deps\.allowsAnimalTransition\(liveState\.animals, nextAnimals\)/, "animal edit/reactivation path is gated");
 assert.match(breedingLitterRuntime, /openOffspringCreator[\s\S]*?allowsAnimalTransition\(stateNow\(\)\.animals, \[\.\.\.stateNow\(\)\.animals, \.\.\.created\]\)/, "offspring creation is gated");
 assert.match(salesCustomerRuntime, /handleTransferImport[\s\S]*?allowsAnimalTransition\(stateNow\(\)\.animals, \[\.\.\.stateNow\(\)\.animals, \.\.\.added\]\)/, "transfer import is gated");
-assert.match(appRuntime, /handleSpreadsheetImport[\s\S]*?allowsAnimalTransition\(state\.animals, \[\.\.\.state\.animals, \.\.\.records\.animals\]\)/, "spreadsheet import is gated");
-assert.match(appRuntime, /async function importData[\s\S]*?allowsAnimalTransition\(state\.animals, imported\.animals\)/, "backup restore is gated");
+assert.match(appRuntime, /handleSpreadsheetImport[\s\S]*?allowsAnimalTransition\(state\.animals, \[\.\.\.state\.animals, \.\.\.records\.animals\], candidateHerd\)/, "spreadsheet import is gated");
+assert.match(appRuntime, /async function importData[\s\S]*?allowsAnimalTransition\(state\.animals, imported\.animals, imported\)/, "backup restore is gated");
 assert.match(appRuntime, /loadDemoData[\s\S]*?allowsAnimalTransition\(state\.animals, \[\.\.\.state\.animals, \.\.\.demoAnimals\]\)/, "demo records cannot bypass the limit");
 assert.match(cloud, /function allowAnimalStateTransition/, "cloud state transitions use the centralized Junior gate");
 assert.match(cloud, /syncValueToCloud[\s\S]*?allowAnimalStateTransition\(/, "cloud uploads and merges are gated");

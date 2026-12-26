@@ -112,6 +112,11 @@
 
   function transferableAnimal(animal, categories = DEFAULT_TRANSFER_CATEGORIES) {
     if (!animal || typeof animal !== "object") return null;
+    const parent = animal.canineParentage || {};
+    const evidence = animal.paternityEvidence || {};
+    const candidates = Array.isArray(animal.potentialSireIds) ? animal.potentialSireIds : [];
+    const reference = clean(evidence.reference || evidence.evidenceRef, 500);
+    const ref = parent.sireRef || {};
     return {
       id: clean(animal.id, 160),
       name: clean(animal.name, 160),
@@ -129,6 +134,17 @@
       variety: clean(animal.variety, 160),
       sireId: clean(animal.sireId, 160),
       damId: clean(animal.damId, 160),
+      paternityStatus: clean(animal.paternityStatus, 80),
+      potentialSireIds: [...new Set(candidates.map(id => clean(id, 160)).filter(Boolean))],
+      parentageEvidenceRef: clean(animal.parentageEvidenceRef, 500),
+      paternityEvidence: reference ? { reference, basis: clean(evidence.basis, 80), recordedAt: clean(evidence.recordedAt, 40) } : null,
+      birthRecorded: Boolean(animal.sourceBirthId || animal.birthRecorded || animal.birthProvenance),
+      externalStudId: clean(animal.externalStudId, 160),
+      canineParentage: animal.canineParentage ? {
+        status: clean(parent.status, 80), damId: clean(parent.damId, 160),
+        sireRef: { type: clean(ref.type, 40), id: clean(ref.id, 160) },
+        evidenceNote: clean(parent.evidenceNote, 2000)
+      } : null,
       genetics: categories.genetics ? sanitizeGenetics(animal.genetics) : null,
       ownershipHistory: categories.ownershipHistory ? sanitizeOwnershipHistory(animal.ownershipHistory) : []
     };
@@ -144,7 +160,7 @@
       const next = [];
       frontier.forEach((animalId) => {
         const animal = animals.find((record) => String(record?.id) === String(animalId));
-        [animal?.sireId, animal?.damId].forEach((parentIdRaw) => {
+        [animal?.sireId, animal?.damId, ...(Array.isArray(animal?.potentialSireIds) ? animal.potentialSireIds : [])].forEach((parentIdRaw) => {
           const parentId = clean(parentIdRaw, 160);
           if (!parentId || included.has(parentId)) return;
           if (!animals.some((record) => String(record?.id) === String(parentId))) return;
@@ -205,13 +221,13 @@
     };
   }
 
-  function validatePayload(payload) {
+  function validatePayload(payload, fileImport = false) {
     if (!payload || typeof payload !== "object") return { valid: false, error: "Transfer payload is missing." };
     if (payload.type !== PAYLOAD_TYPE || Number(payload.payloadVersion) !== PAYLOAD_VERSION) {
       return { valid: false, error: "This is not a supported HerdHarbor direct animal transfer." };
     }
     if (!clean(payload.transferId, 120)) return { valid: false, error: "Transfer ID is missing." };
-    if (!Array.isArray(payload.subjectIds) || !payload.subjectIds.length || payload.subjectIds.length > MAX_SUBJECTS) {
+    if (!Array.isArray(payload.subjectIds) || !payload.subjectIds.length || payload.subjectIds.length > (fileImport ? MAX_ANIMAL_RECORDS : MAX_SUBJECTS)) {
       return { valid: false, error: "The transfer has an invalid subject-animal list." };
     }
     if (!Array.isArray(payload.animals) || !payload.animals.length || payload.animals.length > MAX_ANIMAL_RECORDS) {
@@ -219,6 +235,8 @@
     }
     const ids = payload.animals.map((animal) => clean(animal?.id, 160));
     if (ids.some((id) => !id) || new Set(ids).size !== ids.length) return { valid: false, error: "The transfer contains invalid or duplicate animal IDs." };
+    if (new Set(payload.subjectIds.map(id => clean(id,160))).size !== payload.subjectIds.length)
+      return { valid: false, error: "Duplicate subject animal." };
     const idSet = new Set(ids);
     if (payload.subjectIds.some((id) => !idSet.has(clean(id, 160)))) return { valid: false, error: "A transferred animal is missing from the pedigree payload." };
     return { valid: true };
@@ -227,14 +245,14 @@
   function transferMatch(animals, incoming) {
     const records = Array.isArray(animals) ? animals : [];
     const sourceSpecies = norm(incoming?.species);
-    const identifierFields = ["registrationNumber", "tattoo", "tag", "earTagNumber"];
+    const identifierFields = ["registrationNumber"];
     for (const field of identifierFields) {
       const value = norm(incoming?.[field]);
       if (!value) continue;
       let matches = records.filter((record) => norm(record?.[field]) === value);
       if (sourceSpecies) {
         const sameSpecies = matches.filter((record) => !norm(record?.species) || norm(record?.species) === sourceSpecies);
-        if (sameSpecies.length) matches = sameSpecies;
+        matches = sameSpecies;
       }
       if (matches.length === 1) return matches[0];
     }
@@ -250,13 +268,16 @@
   }
 
   function applyIncomingTransfer(inputState, payload, options = {}) {
-    const checked = validatePayload(payload);
+    const checked = validatePayload(payload, options.fileImport === true);
     if (!checked.valid) throw new Error(checked.error);
     const state = clone(inputState && typeof inputState === "object" ? inputState : {});
     state.animals = Array.isArray(state.animals) ? state.animals : [];
     state.transfers = Array.isArray(state.transfers) ? state.transfers : [];
     const transferId = clean(payload.transferId, 120);
-    const existingTransfer = state.transfers.find((record) => String(record?.sourceTransferId || record?.transferId) === transferId && norm(record?.direction) === "received");
+    const serverId = clean(options.serverTransferId, 160);
+    const existingTransfer = state.transfers.find(record => norm(record?.direction) === "received" &&
+      (serverId && record.serverTransferId ? record.serverTransferId === serverId :
+        String(record.sourceTransferId || record.transferId) === transferId));
     if (existingTransfer) {
       return {
         state,
@@ -265,15 +286,21 @@
       };
     }
 
-    const transferKey = stableKey(transferId);
+    const transferKey = options.fileImport ? options.fileKey : serverId ? stableKey(serverId) : stableKey(transferId);
     const subjectIds = payload.subjectIds.map((id) => clean(id, 160));
     const subjectSet = new Set(subjectIds);
     const idMap = new Map();
     payload.animals.forEach((source, index) => {
       const existing = transferMatch(state.animals, source);
+      if (existing && (subjectSet.has(source.id) && norm(existing.status) !== "ancestor only" ||
+          existing.dob && source.dob && existing.dob !== source.dob ||
+          existing.sex && source.sex && ![norm(source.sex), "unknown"].includes(norm(existing.sex)) && norm(source.sex) !== "unknown")) {
+        throw new Error("A registration matches an existing animal. Review the identity before accepting.");
+      }
       idMap.set(clean(source.id, 160), existing?.id || `animal_received_${transferKey}_${String(index + 1).padStart(3, "0")}`);
     });
 
+    if (new Set(idMap.values()).size !== idMap.size) throw new Error("Conflicting pedigree identities.");
     const now = new Date().toISOString();
     const senderName = clean(payload.sender?.operationName || payload.sender?.ownerName || options.senderDisplayName, 160) || "HerdHarbor member";
     const recipientName = clean(options.recipientDisplayName, 160);
@@ -287,15 +314,47 @@
       const isSubject = subjectSet.has(sourceId);
       const mappedSire = idMap.get(clean(source.sireId, 160)) || "";
       const mappedDam = idMap.get(clean(source.damId, 160)) || "";
+      const safe = transferableAnimal(source, normalizeTransferCategories(payload.categories));
+      const map = id => idMap.get(clean(id, 160)) || "";
+      const candidates = safe.potentialSireIds.map(id =>
+        id === "unknown" || id.startsWith("external:") ? id : map(id)).filter(Boolean);
+      const parent = safe.canineParentage;
+      if (parent) {
+        parent.damId = map(parent.damId);
+        const ref = parent.sireRef;
+        if (ref.type === "external_stud") {
+          const stud = payload.animals.find(row => row.id === source.sireId);
+          ref.id = ref.id && ref.id === stud?.externalStudId && mappedSire ? "external_" + mappedSire : "";
+        } else ref.id = ref.type === "owned_dog" ? map(ref.id) : "";
+      }
+      const supported = ["unknown","unresolved","unresolved-multiple-sires","disputed","recorded-unverified","breeder-attributed","dna-confirmed"];
+      let status = safe.paternityStatus;
+      if (!supported.includes(status)) status = !status && parent ? "" : mappedSire ? "recorded-unverified" : "unknown";
+      if ((["dna-confirmed","breeder-attributed"].includes(status) &&
+          (!mappedSire || !(safe.paternityEvidence?.reference || safe.parentageEvidenceRef))) ||
+          (safe.potentialSireIds.length !== candidates.length && status !== "disputed")) status = "unresolved";
+      const lineage = {
+        paternityStatus: status, potentialSireIds: candidates, canineParentage: parent,
+        parentageEvidenceRef: safe.parentageEvidenceRef, paternityEvidence: safe.paternityEvidence,
+        ...(safe.birthRecorded ? {birthProvenance: {transferId: serverId || transferId, birthDate: safe.dob}} : {})
+      };
       let animal = state.animals.find((record) => String(record?.id) === String(mappedId));
       if (animal) {
-        mergeMissingIdentity(animal, source);
+        if (!safe.registrationNumber || norm(animal.registrationNumber) !== norm(safe.registrationNumber))
+          throw new Error("Transfer identifier collision. No records changed.");
+        if (isSubject && ((animal.sireId && animal.sireId !== mappedSire) ||
+            (animal.damId && animal.damId !== mappedDam) || animal.paternityStatus || animal.canineParentage))
+          throw new Error("Review conflicting parentage on the existing animal before accepting.");
+        if (isSubject || (!animal.sireId && !animal.paternityStatus && !animal.canineParentage))
+          Object.assign(animal, lineage);
+        mergeMissingIdentity(animal, safe);
         if (!animal.sireId && mappedSire) animal.sireId = mappedSire;
         if (!animal.damId && mappedDam) animal.damId = mappedDam;
         if (isSubject) animal.status = "Active";
       } else {
         animal = {
-          ...transferableAnimal(source),
+          ...safe, ...lineage,
+          externalStudId: safe.externalStudId ? "external_" + mappedId : "",
           id: mappedId,
           sireId: mappedSire,
           damId: mappedDam,
@@ -312,7 +371,7 @@
       }
 
       if (isSubject) {
-        const history = sanitizeOwnershipHistory(animal.ownershipHistory);
+        const history = Array.isArray(animal.ownershipHistory) ? animal.ownershipHistory : [];
         const duplicateHistory = history.some((row) => row.transferId === transferId);
         if (!duplicateHistory) {
           history.push({
@@ -333,7 +392,7 @@
     state.transfers.push({
       id: `transfer_received_${transferKey}`,
       direction: "Received",
-      channel: "HerdHarbor Direct",
+      channel: options.fileImport ? "File" : "HerdHarbor Direct",
       sourceTransferId: transferId,
       sourceSaleNumber,
       serverTransferId: clean(options.serverTransferId, 160),
@@ -366,6 +425,7 @@
     buildTransferPayload,
     validatePayload,
     transferMatch,
+    previewIncomingTransfer: applyIncomingTransfer,
     applyIncomingTransfer,
     activeAnimalCount,
     stableKey

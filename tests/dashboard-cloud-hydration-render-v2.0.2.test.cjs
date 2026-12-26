@@ -15,7 +15,7 @@ assert.ok(begin >= 0 && end > begin, "dashboard renderer is available");
 // catches querySelector/querySelectorAll mistakes which static checks miss.
 const renderer = source.slice(begin, end);
 
-function renderFixture(tasks, ownerName) {
+function renderFixture(tasks, ownerName, durable = true) {
   const state = {
     profile: { operationName: "Test farm", ownerName },
     animals: [],
@@ -32,6 +32,7 @@ function renderFixture(tasks, ownerName) {
   const node = () => ({ addEventListener() {} });
   const context = {
     state,
+    structuredClone,
     $: (selector) => selector === "#view-dashboard" ? dashboard
       : selector === "#dashboard-view-tasks" || selector === "#dashboard-budget-snapshot" ? node()
       : null,
@@ -72,9 +73,9 @@ function renderFixture(tasks, ownerName) {
     listItemHtml: () => "",
     formatMoney: () => "$0.00",
     esc: (x) => String(x ?? ""),
-    recordActivity() {},
+    recordActivity(message) { state.activity.push({message}); },
     setTaskCompleted(task, checked) { task.completed = checked; return null; },
-    saveState(message) { saved.push(message); },
+    saveState(message) { saved.push(message); return durable; },
     openAnimalForm() {},
     openTaskForm() {},
     navigate() {}
@@ -111,4 +112,17 @@ test("dashboard registers handlers for multiple due tasks and persists completio
   assert.equal(tasks[0].completed, true);
   assert.equal(fixture.saved.length, 1);
   assert.match(fixture.saved[0], /Task completed/);
+});
+
+
+test("dashboard failed task completion restores records, activity and checkbox", () => {
+  const tasks = [{id:"t1",title:"Feed",dueDate:"2026-10-30",completed:false}];
+  const fixture=renderFixture(tasks,"Owner Example",false);
+  const before=structuredClone(fixture.state);
+  const box=fixture.checkboxNodes.get("t1");
+  box.checked=true;
+  box.triggerChange();
+  assert.equal(fixture.saved.length,1);
+  assert.deepEqual(fixture.state,before);
+  assert.equal(box.checked,false);
 });

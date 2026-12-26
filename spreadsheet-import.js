@@ -1863,7 +1863,9 @@
     const duplicateKeys = new Set((context.litters || []).map((record) =>
       [record.damId, record.sireId, record.birthDate].join("|")
     ));
-    const weanDays = { Rabbit: 42, Cattle: 205, Goat: 60, Sheep: 60, Pig: 56, Horse: 180, Dog: 56 };
+    const planner = globalThis.HerdHarborBreedingSchedule203 ||
+      (typeof require === "function" ? require("./breeding-scheduling-v2.0.3.js") : null);
+    const weanDays = Object.fromEntries(Object.entries(planner?.RULES || {}).map(([key, rule]) => [key, rule.weanDays]));
 
     sheets.forEach(({ worksheet, header, map }) => {
       worksheetRows(worksheet, header).forEach((row) => {
@@ -1954,7 +1956,7 @@
           fosteredOut: String(counts.fosteredOut),
           lostBeforeWeaning: String(counts.lostBeforeWeaning),
           weaned: String(counts.weaned),
-          expectedWeanDate,
+          expectedWeanDate, weanDateSource: cleanText(weanRaw) ? "manual" : "default",
           offspringPrefix: cleanText(fieldValue(row, map, "offspringPrefix")),
           offspringIds: [],
           notes: cleanText(fieldValue(row, map, "notes")),

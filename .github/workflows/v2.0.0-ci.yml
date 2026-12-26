@@ -52,6 +52,8 @@ jobs:
           npx esbuild supabase/functions/animal-transfer/index.ts --format=esm --platform=neutral --log-level=error --outfile=/tmp/animal-transfer.mjs
           npx esbuild supabase/functions/paper-pedigree-extract/index.ts --bundle --format=esm --platform=neutral --external:npm:* --log-level=error --outfile=/tmp/hh-ai-paper-2.0.1.mjs
           npx esbuild supabase/functions/record-photo-extract/index.ts --bundle --format=esm --platform=neutral --external:npm:* --log-level=error --outfile=/tmp/hh-ai-photo-2.0.1.mjs
+      - name: Transpile transfer Edge Function source
+        run: npx esbuild supabase/functions/animal-transfer/index.ts --format=esm --platform=neutral --log-level=error --outfile=/tmp/animal-transfer.mjs
       - name: Syntax-check real staging HTTP/JWT acceptance without contacting staging
         run: node --check scripts/v2.0.2-staging-auth-http-acceptance.mjs
       - name: Verify repository governance and current 2.0.5 release-candidate contract
@@ -81,6 +83,7 @@ jobs:
            node --test tests/v2.0.2-auth-only-recovery-sql.test.cjs
            node --test tests/normalized-signup-provisioning-v2.0.4.test.cjs
            node --test tests/v2.0.2-release-snapshot-escrow.test.cjs
+          node --test tests/transfer-capacity-acceptance-v2.0.5.test.cjs
       - name: Run complete HerdHarbor regression suite in UTC
         env:
           TZ: UTC
@@ -260,18 +263,21 @@ jobs:
 
   staging-authenticated-http:
     name: Real GoTrue staging Auth/REST/RPC (manual isolated gate)
-    # Run against synthetic users in the isolated staging environment for an
-    # explicitly dispatched release validation or the repository-owned B14 PR.
+    # Owner-approved tester-only 2.0.5 release: hosted staging acceptance
+    # is opt-in on the stabilization branch, not an automatic PR gate.
+    # Keep existing unrelated integration-branch policies and all local CI.
     # External/fork PRs never receive staging credentials.
     if: >-
       (github.event_name == 'workflow_dispatch' &&
        inputs.run_staging_auth &&
        (github.ref == 'refs/heads/release/2.0.2-normalized-cloud' ||
         github.ref == 'refs/heads/feature/2.0.3-b14-integration-hardening' ||
-        github.ref == 'refs/heads/feature/2.0.4-shared-pedigree-integrity')) ||
+        github.ref == 'refs/heads/feature/2.0.4-shared-pedigree-integrity' ||
+        (github.repository == 'EBRLLC/HERDHARBOR-APP' &&
+         github.ref == 'refs/heads/stabilize/2.0.5-audit-dec26'))) ||
       (github.event_name == 'pull_request' &&
-       github.head_ref == 'feature/2.0.3-b14-integration-hardening' &&
-       github.event.pull_request.head.repo.full_name == github.repository)
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       github.head_ref == 'feature/2.0.3-b14-integration-hardening')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -293,6 +299,7 @@ jobs:
           HH_STAGE_USER_B_PASSWORD: ${{ secrets.HH_STAGE_USER_B_PASSWORD }}
           HH_STAGE_USER_C_EMAIL: ${{ secrets.HH_STAGE_USER_C_EMAIL }}
           HH_STAGE_USER_C_PASSWORD: ${{ secrets.HH_STAGE_USER_C_PASSWORD }}
+          HH_STAGE_STABILIZATION: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'EBRLLC/HERDHARBOR-APP' && github.ref == 'refs/heads/stabilize/2.0.5-audit-dec26' }}
         run: |
           npm ci --no-audit --no-fund
           node scripts/v2.0.2-staging-auth-http-acceptance.mjs

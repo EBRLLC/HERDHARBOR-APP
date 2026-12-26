@@ -58,9 +58,7 @@
       if (app.commitState(state) !== true) throw new Error("The canonical genetics save failed.");
       return;
     }
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    try { if (window.HerdHarborCloud?.syncNow) await window.HerdHarborCloud.syncNow(); }
-    catch (error) { console.warn("Breeding Intelligence saved locally; cloud sync can retry normally.", error); }
+    throw new Error("Genetics save unavailable.");
   }
 
   const esc = (value) => String(value == null ? "" : value).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#039;");

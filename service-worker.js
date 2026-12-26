@@ -1,7 +1,7 @@
 "use strict";
 
 const CACHE_PREFIX = "herdharbor-shell-";
-const CACHE_NAME = "herdharbor-shell-v2.0.5-release-1-auth-hotfix-1";
+const CACHE_NAME = "herdharbor-shell-v2.0.5-release-1-auth-hotfix-1-stabilization-1";
 const REQUIRED_SHELL = [
   "./",
   "./index.html",

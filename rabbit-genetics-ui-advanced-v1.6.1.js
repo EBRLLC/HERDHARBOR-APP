@@ -14,7 +14,7 @@ const STATUS_OPTIONS=Object.freeze([["unknown","Unknown"],["possible","Possible"
 const SOURCE_OPTIONS=Object.freeze([["","Not recorded"],["breeder","Breeder confirmed"],["phenotype","Phenotype"],["pedigree","Pedigree"],["offspring","Offspring"],["family-inferred","Auto-inferred from family"],["genetic-test","DNA / genetic test"]]);
 
 function read(){try{const live=window.HerdHarborApp?.getState?.();const state=live?clone(live):JSON.parse(localStorage.getItem(KEY)||"{}");state.animals=Array.isArray(state.animals)?state.animals:[];state.births=Array.isArray(state.births)?state.births:[];state.litters=Array.isArray(state.litters)?state.litters:[];return state;}catch{return{animals:[],births:[],litters:[]};}}
-async function persist(state){const app=window.HerdHarborApp;if(typeof app?.commitState==="function"){if(app.commitState(state)!==true)throw new Error("The canonical animal save failed.");return;}localStorage.setItem(KEY,JSON.stringify(state));try{await window.HerdHarborCloud?.syncNow?.();}catch(error){console.warn("Genetics saved locally; cloud sync can retry.",error);}}
+async function persist(state){const app=window.HerdHarborApp;if(typeof app?.commitState==="function"){if(app.commitState(state)!==true)throw new Error("The canonical animal save failed.");return;}throw new Error("Animal save unavailable.");}
 const isRabbit=a=>String(Core.canonicalSpecies?.(a?.species)||a?.species||"").toLowerCase()==="rabbit";
 const rabbits=state=>state.animals.filter(isRabbit);
 const active=a=>!a?.status||["active","breeding"].includes(String(a.status).toLowerCase());

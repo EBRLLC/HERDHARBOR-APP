@@ -120,3 +120,60 @@ test("Phase 6H preserves lazy optional tools under the formal v2.0.0 identity", 
   assert.match(read("herdharbor-build.js"), /version:\s*"2\.0\.5"/);
   assert.doesNotMatch(html, /cloud-sync-rollout-control-v1\.8\.3\.js/);
 });
+
+
+test("settings profile rollback, shared capacity display and stale async workspace protection", async () => {
+  const original={profile:{operationName:"A",ownerName:"Owner"},settings:{preferredWeightDisplay:"lb"},animals:[{id:"dam"},{id:"kit"}],activity:[]};
+  const other={profile:{operationName:"B"},settings:{preferredWeightDisplay:"g"},animals:[],activity:[]};
+  let state=original,owner="a",durable=false,saves=0,closes=0,exports=0,resolveLogo,resolveTools,deletions=0;
+  const nodes=new Map();
+  function node(selector){
+    if(!nodes.has(selector))nodes.set(selector,{value:"",innerHTML:"",handlers:{},addEventListener(event,fn){this.handlers[event]=fn;},reportValidity(){return true;}});
+    return nodes.get(selector);
+  }
+  const oldCloud=global.HerdHarborCloud,oldMembership=global.HerdHarborMembership,oldFormData=global.FormData;
+  try{
+    global.HerdHarborCloud={getSession:()=>({user:{id:owner}}),getSyncDetails:()=>({email:owner+"@example.invalid"}),requestAccountDeletion:async()=>{deletions++;return {ok:true};}};
+    global.HerdHarborMembership={getAccount:()=>({effectiveMembershipTier:"free",maxActiveAnimals:5}),activeAnimalCount:(animals,full)=>{assert.equal(full,original);return 1;}};
+    global.FormData=class{*[Symbol.iterator](){yield* Object.entries({operationName:"Edited"});}};
+    const api=Runtime.create({...deps(),getState:()=>state,$:node,
+      detailField:(label,value)=>label+":"+value,saveState:()=>{saves++;return durable;},closeModal:()=>closes++,
+      recordActivity:text=>state.activity.push({text}),
+      prepareProfileImage:()=>new Promise(resolve=>{resolveLogo=resolve;}),
+      ensureSpreadsheetToolsReady:()=>new Promise(resolve=>{resolveTools=resolve;})
+    });
+    api.renderSettings();
+    assert.match(node("#view-settings").innerHTML,/Independent active-animal allowance:1 \/ 5/);
+    node("#edit-profile").handlers.click();
+    const submit=()=>node("#profile-form").handlers.submit({preventDefault(){},currentTarget:node("#profile-form")});
+    submit();
+    assert.equal(original.profile.operationName,"A");
+    assert.equal(closes,0);
+    durable=true;
+    submit();
+    assert.equal(original.profile.operationName,"Edited");
+    assert.equal(closes,1);
+    durable=false;
+    const weight=node("#preferred-weight-display");weight.value="kg";weight.handlers.change({currentTarget:weight});
+    assert.equal(original.settings.preferredWeightDisplay,"lb");
+    assert.equal(weight.value,"lb");
+    durable=true;
+    node("#edit-profile").handlers.click();
+    node("#request-account-deletion").handlers.click();
+    const logo=node("#rabbitry-logo-file").handlers.change({target:{files:[{}]}});
+    const exporting=node("#export-excel").handlers.click({currentTarget:node("#export-excel")});
+    const before=saves;
+    state=other;owner="b";
+    resolveLogo({dataUrl:"private-a",fileName:"a.webp"});
+    resolveTools({downloadExport:async()=>{exports++;}});
+    await Promise.all([logo,exporting]);
+    submit();
+    await node("#account-deletion-form").handlers.submit({preventDefault(){},currentTarget:node("#account-deletion-form")});
+    assert.equal(saves,before);
+    assert.equal(exports,0);
+    assert.equal(deletions,0);
+    assert.equal(other.profile.operationName,"B");
+    assert.deepEqual(other.activity,[]);
+    assert.equal(original.profile.logoData,undefined);
+  }finally{global.HerdHarborCloud=oldCloud;global.HerdHarborMembership=oldMembership;global.FormData=oldFormData;}
+});

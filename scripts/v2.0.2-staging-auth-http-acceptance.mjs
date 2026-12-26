@@ -165,6 +165,74 @@ const cCohort=await rpc(C,"herdharbor_sync_cohort_status");
 assert.equal(cCohort?.eligible,true,
   "Recovered Auth-only account was not admitted to guarded normalized migration");
 
+
+// Only the explicitly authorized 2.0.5 stabilization PR runs this additional
+// gate. Use the exact existing synthetic recovery animal, never a customer
+// herd. Keep a single deterministic accepted receipt for repeatable retries.
+if (process.env.HH_STAGE_STABILIZATION === "true") {
+  const transferCore = require("../direct-transfer-core-v1.8.2.js");
+  const transferPath = "/functions/v1/animal-transfer";
+  const call = (subject,action,body={}) => request(transferPath,{
+    method:"POST",accessToken:subject?.access_token || "",body:{action,...body}
+  });
+  const unauth = await call(null,"inbox");
+  assert.ok([401,403].includes(unauth.status),"Transfer endpoint accepted an unauthenticated caller");
+  for (const user of [A,B,C]) {
+    const identity = requireOk(await call(user,"identity"),"signed-in transfer identity");
+    assert.ok(identity.identity?.memberCode,"Transfer identity missing");
+    const denied = await request("/rest/v1/rpc/herdharbor_direct_transfer_owned_animals",{
+      method:"POST",accessToken:user.access_token,body:{owner_user_id:C.userId}
+    });
+    assert.ok(!denied.ok,"Authenticated user can invoke the service-role transfer ownership RPC");
+    const direct = await request("/rest/v1/herdharbor_direct_animal_transfers?select=id&limit=1",{
+      accessToken:user.access_token
+    });
+    assert.ok(!direct.ok,"Authenticated user can directly read transfer table");
+  }
+  const fixtureId = "hh205-stabilization-synthetic-recovery-transfer-v1";
+  let receipt;
+  for (let page=0;;page++) {
+    const result=requireOk(await call(A,"inbox",{page}),"synthetic buyer inbox");
+    receipt=result.transfers.find(t=>t.transferId===fixtureId);
+    if(receipt || !result.more)break;
+  }
+  const sourceId = "synthetic-http-recovery-rabbit";
+  const payload={type:"herdharbor-direct-animal-transfer",payloadVersion:1,
+    transferId:fixtureId,subjectIds:[sourceId],
+    animals:[{id:sourceId,species:"rabbit"}],
+    sale:{saleNumber:fixtureId,saleDate:"2026-12-26"},
+    categories:{identity:true,pedigree:true,genetics:false,ownershipHistory:true}};
+  if (!receipt || !["pending","accepted"].includes(receipt.status)) {
+    const created=requireOk(await call(C,"create",{recipient:accounts[0][0],payload}),"synthetic transfer creation");
+    receipt=created.transfer;
+  }
+  assert.ok(receipt?.id,"Synthetic transfer receipt missing");
+  assert.equal(receipt.subjectCount,1);
+  for (const other of [B,C]) {
+    for (const action of ["prepare_accept","complete_accept"]) {
+      const denied=await call(other,action,{transferId:receipt.id});
+      assert.equal(denied.status,404,"Nonrecipient accessed or accepted a transfer");
+    }
+  }
+  const prepared=requireOk(await call(A,"prepare_accept",{transferId:receipt.id}),"buyer preparation");
+  assert.deepEqual(prepared.transfer.payload.subjectIds,[sourceId],"Authoritative subject changed");
+  assert.equal(prepared.transfer.payload.animals[0].species,"rabbit");
+  assert.equal(prepared.transfer.payload.animals[0].genetics,null);
+  const first=requireOk(await call(A,"complete_accept",{transferId:receipt.id}),"buyer acceptance with membership preflight");
+  assert.equal(first.transfer.status,"accepted");
+  const recovered=requireOk(await call(A,"prepare_accept",{transferId:receipt.id}),"accepted transfer recovery");
+  const replay=requireOk(await call(A,"complete_accept",{transferId:receipt.id}),"acceptance replay");
+  assert.equal(replay.transfer.id,receipt.id);
+  assert.equal(replay.transfer.status,"accepted");
+  const imported=transferCore.applyIncomingTransfer({animals:[],transfers:[]},recovered.transfer.payload,{serverTransferId:receipt.id});
+  const repeated=transferCore.applyIncomingTransfer(imported.state,recovered.transfer.payload,{serverTransferId:receipt.id});
+  assert.equal(imported.state.animals.length,1);
+  assert.equal(imported.state.transfers.length,1);
+  assert.equal(repeated.alreadyImported,true);
+  assert.deepEqual(repeated.state,imported.state);
+  console.log("2.0.5 hosted synthetic transfer: authenticated create, recipient-only prepare/accept, recovery, replay and local import PASS");
+}
+
 const writable = [[A,aManifest[0]],[B,bManifest[0]]].find(([,m])=>
   m.cutover_stage==="normalized" &&
   m.metadata?.normalized_authority_ready===true &&

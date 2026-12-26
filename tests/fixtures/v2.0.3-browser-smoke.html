@@ -3,6 +3,8 @@
 <body>
 <label>Species <select id="species"><option>Rabbit</option><option>Dog</option><option>Cat</option><option>Cavy</option></select></label>
 <p id="context"></p><div aria-hidden="true"><img id="portrait-birth" class="hh-birth-photo" src="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2280%22 height=%22160%22/%3E"><img id="landscape-birth" class="hh-birth-photo" src="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22160%22 height=%2280%22/%3E"><img id="portrait-pedigree" class="hh-pedigree-thumb" src="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2280%22 height=%22160%22/%3E"></div><div id="view-litters"></div><div class="modal" id="fixture-modal"></div><output id="hh203-result" data-status="pending">Running</output>
+<script src="../../breeding-scheduling-v2.0.3.js"></script>
+<script src="../../flow-phase2-lifecycle-v1.8.2.js"></script>
 <script src="../../breeding-integrity-v2.0.3.js"></script>
 <script src="../../feline-kittens-v2.0.3.js"></script>
 <script src="../../cavy-offspring-v2.0.3.js"></script>
@@ -106,6 +108,7 @@ window.addEventListener("load",()=>{
   matingForm.querySelector('[name="sireId"]').value="tom-ui";
   matingForm.querySelector('[name="evidenceRef"]').value="mating-log";
   matingForm.querySelector('[name="followUpDate"]').value="2026-11-21";
+  check(matingForm.querySelector('[name="sireId"]').value==="tom-ui","Owned tom missing from picker");
   matingForm.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));
   check(uiState.animals.find(a=>a.id==="queen-ui").felineReproduction?.events?.length===1,"Cat mating did not save in canonical state");
   check(uiState.tasks.some(t=>t.sourceType==="feline-reproduction"&&t.dueDate==="2026-11-21"),"Cat follow-up did not reach canonical tasks");
@@ -118,6 +121,7 @@ window.addEventListener("load",()=>{
   exposureForm.querySelector('[name="endDate"]').value="2026-09-07";
   exposureForm.querySelector('[name="boarId"]').value="boar-ui";
   exposureForm.querySelector('[name="followUpDate"]').value="2026-11-22";
+  check(exposureForm.querySelector('[name="boarId"]').value==="boar-ui","Owned boar missing from picker");
   exposureForm.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));
   check(uiState.animals.find(a=>a.id==="sow-ui").cavyReproduction?.records?.length===1,"Cavy exposure did not save in canonical state");
   check(uiState.tasks.some(t=>t.sourceType==="cavy-reproduction"&&t.dueDate==="2026-11-22"),"Cavy follow-up did not reach canonical tasks");
@@ -154,7 +158,7 @@ window.addEventListener("load",()=>{
     q('[name="offspringSireEvidence_0"]',form).value="breeder-record-1";
     submit(form);
     const child=uiState.animals.find(a=>a.sourceBirthId===litterId);
-    check(Boolean(child)&&child.sireId===sireId&&child.paternityStatus==="breeder-attributed",kind+" evidence-based sire was not saved");
+    check(Boolean(child)&&child.sireId===sireId&&child.paternityStatus==="breeder-attributed",kind+" evidence-based sire was not saved "+notices.join(", "));
     check(child.ownerId==="farm",kind+" owner association was lost");
     runtime.renderLitters();
     const selector=kind==="cat"?'[data-kitten-placement]':'[data-cavy-placement]';

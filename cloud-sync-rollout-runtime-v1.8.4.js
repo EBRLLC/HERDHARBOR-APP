@@ -291,6 +291,11 @@
           indexedDB
         });
         const worker = m.workerApi.create({
+          assertCurrent: () => assertAccountCurrent(userId,epoch),
+          commitReview: next => {
+            assertAccountCurrent(userId,epoch);
+            return root?.HerdHarborApp?.workspaceCurrent?.() && root.HerdHarborApp.commitState(next) === true;
+          },
           stateStore,
           recordStore,
           normalizer: m.normalizer,
@@ -1019,6 +1024,16 @@
       });
     }
 
+    async function reviewRecord(mutationId, decision = null) {
+      const ctx = await ensureContext();
+      assertContextCurrent(ctx);
+      if (ctx.stage !== "normalized") throw new Error("Verify normalized cloud access before reviewing.");
+      const result = decision ? await ctx.worker.resolveConflict(decision.review,decision.choice)
+        : await ctx.worker.reviewConflict(ctx.userId,mutationId);
+      assertContextCurrent(ctx);
+      return result;
+    }
+
     async function syncNormalizedNow() {
       const ctx = await ensureContext();
       if (!ctx) return Object.freeze({ ok: true, skipped: true, reason: "not-eligible" });
@@ -1519,6 +1534,7 @@
       prepareHydration,
       refreshDualWriteBaseline,
       syncNormalizedNow,
+      reviewRecord,
       refreshAuthoritative,
       isNormalizedAuthority,
       validateNow,

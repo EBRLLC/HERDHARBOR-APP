@@ -21,7 +21,7 @@
   const showType = (sh) => sh?.showType === "Other" ? (sh.customShowType || "Other") : (sh?.showType || "Other");
 
   function write(state, message) {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    if (window.HerdHarborApp?.commitState?.(state) !== true) throw new Error("Unable to save records.");
     try { sessionStorage.setItem(RETURN_KEY, JSON.stringify({ tab: "shows", year: String(new Date().getFullYear()), message })); } catch {}
     location.reload();
   }

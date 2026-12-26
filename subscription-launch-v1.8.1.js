@@ -301,7 +301,7 @@
     };
   }
 
-  function validateAnimalTransition(beforeAnimals = [], afterAnimals = []) {
+  function validateAnimalTransition(beforeAnimals = [], afterAnimals = [], beforeState = {}, afterState = beforeState) {
     const before = original.activeAnimalCount(beforeAnimals);
     const after = original.activeAnimalCount(afterAnimals);
     const current = resolveAccount();
@@ -309,6 +309,7 @@
     const limit = current.maxActiveAnimals == null || !Number.isFinite(configuredLimit)
       ? null
       : Math.max(0, configuredLimit);
+    if (original.capacityTransition) return original.capacityTransition(beforeAnimals, afterAnimals, beforeState, afterState, limit);
     return {
       allowed: limit === null || after <= limit || after <= before,
       before,
@@ -332,7 +333,7 @@
       <section class="hh-membership-dialog" role="dialog" aria-modal="true" aria-labelledby="hh-free-adult-limit-title">
         <span class="hh-membership-kicker">HerdHarbor Free</span>
         <h2 id="hh-free-adult-limit-title">Your free herd is full</h2>
-        <p>Free includes up to ${FREE_ADULT_MAX_ACTIVE_ANIMALS} active animals. Your existing records stay available. Archive or mark an animal as sold when it leaves your herd, or upgrade to Member for unlimited active animals.</p>
+        <p>Free includes up to ${FREE_ADULT_MAX_ACTIVE_ANIMALS} active animals living independently. Dependent, unweaned young are excluded. Your existing records stay available. Archive or mark an animal as sold when it leaves your herd, or upgrade to Member for unlimited active animals.</p>
         ${Number.isFinite(details.before) ? `<p class="hh-membership-usage"><strong>${details.before} active animal${details.before === 1 ? "" : "s"}</strong> · ${FREE_ADULT_MAX_ACTIVE_ANIMALS} included</p>` : ""}
         <div class="hh-membership-actions">
           <button type="button" class="button button-primary" data-hh-free-upgrade-member>Upgrade to Member</button>
@@ -351,8 +352,8 @@
     freeAdultLimitDialog.querySelector?.("[data-hh-free-limit-close]")?.focus?.();
   }
 
-  function enforceAnimalTransition(beforeAnimals, afterAnimals) {
-    const result = validateAnimalTransition(beforeAnimals, afterAnimals);
+  function enforceAnimalTransition(beforeAnimals, afterAnimals, ...contexts) {
+    const result = validateAnimalTransition(beforeAnimals, afterAnimals, ...contexts);
     if (!result.allowed) {
       const current = resolveAccount();
       if (normalize(current.membershipSource) === "free_adult") showFreeAdultLimit(result);

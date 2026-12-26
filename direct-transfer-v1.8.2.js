@@ -1,7 +1,21 @@
 (() => {
   "use strict";
 
-  const STORAGE_KEY = "herdharbor_pre_alpha_v1";
+  let epoch = 0;
+  const owner = () => window.HerdHarborCloud?.getSession?.()?.user?.id;
+  document.addEventListener("herdharbor:auth-boundary", () => {
+    epoch++;
+    identity = refreshInFlight = null;
+    lastRefreshAt = 0;
+    inbox = []; outbox = [];
+    closeModal();
+    document.querySelector("#hh-direct-transfer-panel")?.remove();
+    document.querySelector(".hh-direct-nav-badge")?.remove();
+    chip?.remove();
+    chip = null;
+    const current = epoch;
+    setTimeout(() => { if (epoch === current && owner()) initialize(); }, 0);
+  });
   const FUNCTION_NAME = "animal-transfer";
   const POLL_MS = 60_000;
   const Core = window.HerdHarborDirectTransferCore;
@@ -12,6 +26,7 @@
   let outbox = [];
   let lastRefreshAt = 0;
   let refreshInFlight = null;
+  let initialized = false;
   let observer = null;
   let renderQueued = false;
   let chip = null;
@@ -27,36 +42,41 @@
   };
 
   function readState() {
-    try {
-      const state = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
-      state.animals = Array.isArray(state.animals) ? state.animals : [];
-      state.sales = Array.isArray(state.sales) ? state.sales : [];
-      state.customers = Array.isArray(state.customers) ? state.customers : [];
-      state.transfers = Array.isArray(state.transfers) ? state.transfers : [];
-      return state;
-    } catch {
-      return { animals: [], sales: [], customers: [], transfers: [] };
-    }
+    const live = window.HerdHarborApp?.getState?.();
+    if (!live || !Array.isArray(live.animals)) throw new Error("Wait for your herd to load.");
+    return JSON.parse(JSON.stringify({ transfers: [], sales: [], customers: [], ...live }));
   }
 
-  async function persistState(nextState) {
-    const before = readState();
-    const validator = window.HerdHarborMembership?.validateAnimalTransition;
-    if (typeof validator === "function") {
-      const result = validator(before.animals || [], nextState.animals || []);
-      if (!result?.allowed) {
-        window.HerdHarborMembership?.showJuniorLimit?.(result);
-        throw new Error(result?.message || "This transfer would exceed the active-animal limit for the current membership.");
-      }
-    }
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(nextState));
-    const saved = await window.HerdHarborCloud?.syncNow?.();
-    return saved !== false;
+  function assertCurrent(start) {
+    if (start !== epoch || !owner() || owner() !== window.HerdHarborStateStore?.activeOwnerId?.() ||
+        !window.HerdHarborApp?.workspaceCurrent?.()) throw new Error("Account or herd changed. Reopen transfers to retry.");
+  }
+
+  function preflight(nextState, start) {
+    assertCurrent(start);
+    const before = window.HerdHarborApp.getState();
+    if (!window.HerdHarborMembership?.enforceAnimalTransition?.(before.animals, nextState.animals, before, nextState))
+      throw new Error("Check your membership allowance before accepting this transfer.");
+    const check = window.HerdHarborBreedingIntegrity203?.validateMutation?.(before, nextState);
+    if (!check?.ok) throw new Error(check?.errors?.[0]?.detail || "Transfer validation unavailable.");
+  }
+
+  function persistState(nextState, start) {
+    preflight(nextState, start);
+    if (window.HerdHarborApp.commitState(nextState) !== true)
+      throw new Error("Local save failed. Reopen transfers and retry.");
+    window.HerdHarborApp.refresh?.();
+    // Only the cloud bridge can confirm a server receipt.
+    return window.HerdHarborCloud.getSyncDetails?.()?.unsynced
+      ? "Saved on this device. Cloud sync pending." : "Saved on this device. Check sync status for cloud confirmation.";
   }
 
   async function api(action, body = {}) {
     if (!window.HerdHarborCloud?.invokeFunction) throw new Error("The secure HerdHarbor transfer service is not ready yet.");
-    return window.HerdHarborCloud.invokeFunction(FUNCTION_NAME, { action, ...body });
+    const start = epoch, user = owner();
+    const result = await window.HerdHarborCloud.invokeFunction(FUNCTION_NAME, { action, ...body });
+    if (!user || start !== epoch || owner() !== user) throw new Error("Transfer session changed.");
+    return result;
   }
 
   function toast(message, type = "info") {
@@ -116,10 +136,23 @@
   async function refreshTransfers(force = false) {
     if (refreshInFlight) return refreshInFlight;
     if (!force && Date.now() - lastRefreshAt < POLL_MS) return { identity, inbox, outbox };
+    const start = epoch;
+    const transferPages = async action => {
+      const transfers = [];
+      let page = 0, result;
+      do {
+        result = await api(action,{page});
+        if (start !== epoch) throw new Error("Transfer session changed.");
+        if (Array.isArray(result?.transfers)) transfers.push(...result.transfers);
+        page++;
+      } while (result?.more === true);
+      return {transfers};
+    };
     refreshInFlight = (async () => {
       const [identityResult, inboxResult, outboxResult] = await Promise.all([
-        api("identity"), api("inbox"), api("outbox")
+        api("identity"), transferPages("inbox"), api("outbox")
       ]);
+      if (start !== epoch) throw new Error("Transfer session changed.");
       identity = identityResult?.identity || identityResult || null;
       inbox = Array.isArray(inboxResult?.transfers) ? inboxResult.transfers : [];
       outbox = Array.isArray(outboxResult?.transfers) ? outboxResult.transfers : [];
@@ -131,12 +164,12 @@
     try {
       return await refreshInFlight;
     } finally {
-      refreshInFlight = null;
+      if (start === epoch) refreshInFlight = null;
     }
   }
 
   function updateNavBadge() {
-    const pendingCount = inbox.filter((row) => row.status === "pending").length;
+    const pendingCount = inbox.filter((row) => row.status === "pending" || (row.status === "accepted" && !localHasTransferReceipt(row.id))).length;
     const nav = document.querySelector('[data-route="sales"]');
     if (nav) {
       let badge = nav.querySelector(".hh-direct-nav-badge");
@@ -150,6 +183,7 @@
         badge.hidden = !pendingCount;
       }
     }
+    if (!chip && !pendingCount) return;
     if (!chip) {
       chip = document.createElement("button");
       chip.type = "button";
@@ -166,8 +200,8 @@
   }
 
   function localHasTransferReceipt(serverTransferId) {
-    const state = readState();
-    return state.transfers.some((record) =>
+    const state = window.HerdHarborApp?.getState?.();
+    return (state?.transfers || []).some((record) =>
       String(record?.serverTransferId || "") === String(serverTransferId || "") &&
       String(record?.direction || "").toLowerCase() === "received"
     );
@@ -193,7 +227,7 @@
   }
 
   function panelHtml() {
-    const pending = inbox.filter((row) => row.status === "pending");
+    const pending = inbox.filter((row) => row.status === "pending" || (row.status === "accepted" && !localHasTransferReceipt(row.id)));
     const recentOut = outbox.slice(0, 5);
     return `<section class="panel hh-direct-transfer-panel" id="hh-direct-transfer-panel">
       <div class="panel-header hh-direct-panel-header">
@@ -214,7 +248,8 @@
   }
 
   function injectSaleButtons() {
-    const state = readState();
+    const state = window.HerdHarborApp?.getState?.();
+    if (!state?.sales) return;
     document.querySelectorAll("#view-sales .data-table tbody tr").forEach((row) => {
       if (row.querySelector("[data-hh-direct-send]")) return;
       const saleNumber = clean(row.querySelector("td:first-child strong")?.textContent);
@@ -293,7 +328,7 @@
       <div class="hh-direct-summary">
         <strong>${esc(sale.saleNumber || sale.transferNumber)}</strong>
         <span>${esc(subjects.join(", ") || "Animal sale")}</span>
-        <small>Identity and pedigree are required. Choose whether transferable genetics and ownership provenance are included. Private notes, financial records, health notes, customer records, and Marketplace messages are never transferred.</small>
+        <small>Identity and pedigree are required. Parentage evidence notes and references travel with the pedigree. Choose whether transferable genetics and ownership provenance are included. Private notes, financial records, health notes, customer records, and Marketplace messages are never transferred.</small>
       </div>
       <div class="hh-direct-review-grid">
         <div><span>Required</span><strong>Identity + pedigree</strong><small>Animal identity and available ancestors, up to 3 generations.</small></div>
@@ -350,7 +385,9 @@
     const button = document.querySelector("#hh-direct-send-confirmed");
     if (button) { button.disabled = true; button.textContent = "Sending…"; }
     try {
-      const state = readState();
+      const start = epoch;
+      assertCurrent(start);
+      let state = readState();
       const me = await ensureIdentity();
       const payload = Core.buildTransferPayload(state, saleId, {
         operationName: me?.displayName || state.profile?.operationName || "",
@@ -361,14 +398,17 @@
           ownershipHistory: transferCategories.ownershipHistory !== false
         }
       });
+      assertCurrent(start);
       const response = await api("create", { recipient: recipientLookup, payload });
       const transfer = response?.transfer;
       if (!transfer?.id) throw new Error("The secure transfer service did not return a transfer record.");
 
+      assertCurrent(start);
+      state = readState();
       const sale = state.sales.find((record) => String(record.id) === String(saleId));
       const now = new Date().toISOString();
       if (!state.transfers.some((record) => record.serverTransferId === transfer.id)) {
-        const subjectIds = Array.isArray(sale?.items) ? sale.items.map((item) => item.animalId).filter(Boolean) : [];
+        const subjectIds = payload.subjectIds;
         state.transfers.push({
           id: `transfer_sent_${transfer.id}`,
           direction: "Sent",
@@ -393,10 +433,10 @@
               to: recipient?.displayName || transfer.recipientDisplayName || "HerdHarbor member"
             });
           }
-          animal.ownershipHistory = history.slice(-25);
+          animal.ownershipHistory = history;
           animal.updatedAt = now;
         });
-        try { await persistState(state); } catch (error) { console.warn("Direct transfer sent; local history will retry cloud sync.", error); }
+        try { persistState(state, start); } catch (error) { throw new Error("Transfer sent. Local history was not saved. " + error.message); }
       }
       closeModal();
       toast(`Transfer sent to ${recipient?.displayName || "the buyer"}. They can accept it from Sales & Customers.`, "success");
@@ -441,27 +481,29 @@
     if (button) { button.disabled = true; button.textContent = recovery ? "Finishing import…" : "Accepting…"; }
     let serverAccepted = false;
     try {
+      const start = epoch;
       const prepared = await api("prepare_accept", { transferId });
       const transfer = prepared?.transfer;
       if (!transfer?.payload) throw new Error("The transfer payload could not be loaded.");
 
-      // The canonical server lifecycle wins first. This compare-and-set is the
-      // ownership event; local import is deterministic and recoverable afterward.
-      await api("complete_accept", { transferId: transfer.id });
-      serverAccepted = true;
-
-      const applied = Core.applyIncomingTransfer(readState(), transfer.payload, {
+      const options = {
         serverTransferId: transfer.id,
         senderDisplayName: transfer.senderDisplayName,
         recipientDisplayName: identity?.displayName || ""
-      });
-      const synced = await persistState(applied.state);
-      if (!synced) {
-        throw new Error("Transfer accepted securely, but this device has not finished importing it. Reconnect and use Finish import.");
-      }
+      };
+      preflight(Core.previewIncomingTransfer(readState(), transfer.payload, options).state, start);
+      if (transfer.id !== transferId) throw new Error("Transfer identity changed. Reopen the inbox.");
+      const receipt = await api("complete_accept", { transferId: transfer.id });
+      if (receipt?.transfer?.status !== "accepted" || receipt.transfer.id !== transfer.id)
+        throw new Error("Acceptance could not be confirmed. Refresh the inbox to check before retrying.");
+      serverAccepted = true;
+      assertCurrent(start);
+      // Reapply against the latest herd, including intervening local edits.
+      const applied = Core.applyIncomingTransfer(readState(), transfer.payload, options);
+      const message = applied.alreadyImported ? "Already imported on this device." : persistState(applied.state, start);
       closeModal();
-      toast(applied.alreadyImported ? "Transfer confirmed." : "Animal and pedigree added to your HerdHarbor account.", "success");
-      setTimeout(() => window.location.reload(), 500);
+      toast(message, "info");
+      await refreshTransfers(true);
     } catch (error) {
       const message = serverAccepted
         ? (error.message || "Transfer accepted securely, but this device has not finished importing it. Use Finish import to retry.")
@@ -471,7 +513,7 @@
         button.disabled = false;
         button.textContent = serverAccepted || recovery ? "Finish import" : "Accept & add to my animals";
       }
-      if (serverAccepted) refreshTransfers(true).catch(() => {});
+      refreshTransfers(true).catch(() => {});
     }
   }
 
@@ -510,6 +552,11 @@
   }
 
   async function initialize() {
+    if (initialized) {
+      try { await refreshTransfers(true); } catch (error) { console.warn("Unable to refresh transfers",error.message); }
+      return;
+    }
+    initialized = true;
     bindGlobalClicks();
     observeApp();
     try {
@@ -537,6 +584,7 @@
     refresh: () => refreshTransfers(true),
     sendSale: openSendTransfer,
     review: openIncomingReview,
+    accept: acceptIncoming,
     getIdentity: () => identity,
     getInbox: () => inbox.slice(),
     getOutbox: () => outbox.slice()

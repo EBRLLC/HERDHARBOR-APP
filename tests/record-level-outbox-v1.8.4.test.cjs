@@ -1112,3 +1112,41 @@ test("two coalesced new litters keep each intermediate cloud snapshot valid", as
   assert.equal(verified, 2);
   assert.deepEqual(Normalizer.reassembleAuthoritativeSnapshotWithMetadata(await h.recordStore.list(Normalizer.namespace)).snapshot, edited);
 });
+
+
+test("order waits for a failed creation and retries without publishing a missing member", async () => {
+  const initial = animalState({ litters: [{ id: "l1" }, { id: "l0" }] });
+  const h = await createHarness(initial, { online: false });
+  const added = clone(initial);
+  added.litters.push({ id: "l2", bornAlive: 3 });
+  h.save(added);
+  const reordered = clone(added);
+  reordered.litters = [reordered.litters[1], reordered.litters[2], reordered.litters[0]];
+  h.save(reordered);
+  const item = Normalizer.mapLegacySnapshot(reordered).records.find(row => row.payload?.value?.id === "l2");
+  h.recordStore.failBeforeCommit.set(item.record_id, Object.assign(new Error("Failed to fetch"), { code: "network_error" }));
+  h.setOnline(true);
+  const first = await h.worker.drain();
+  assert.equal(first.failed, 2);
+  assert.equal(first.conflicts, 0);
+  assert.equal(h.outbox().length, 2);
+  assert.ok(h.outbox().every(m => m.retryState === "retry"));
+  assert.deepEqual(Normalizer.reassembleAuthoritativeSnapshotWithMetadata(await h.recordStore.list(Normalizer.namespace)).snapshot, initial);
+  h.clock.advance(1000);
+  const second = await h.worker.drain();
+  assert.equal(second.failed, 0);
+  assert.equal(h.outbox().length, 0);
+  assert.deepEqual(Normalizer.reassembleAuthoritativeSnapshotWithMetadata(await h.recordStore.list(Normalizer.namespace)).snapshot, reordered);
+});
+
+test("order-only plan cannot reference an orphan, tombstone, or not-yet-uploaded item", () => {
+  const initial = { litters: [{ id: "l1" }] };
+  const local = { litters: [{ id: "l2" }, { id: "l1" }] };
+  const original = Normalizer.mapLegacySnapshot(initial).records;
+  const item = Normalizer.mapLegacySnapshot(local).records.find(row => row.payload?.value?.id === "l2");
+  for (const extra of [[], [item], [{ ...item, deleted_at: "2026-12-26T00:00:00Z" }]]) {
+    const plan = Normalizer.planLogicalMutation(local, [...original, ...extra], { domain: "litters", recordId: "$order", operation: "update" });
+    assert.equal(plan.operations.length, 0);
+    assert.deepEqual(plan.conflictFields, ["$order.pending_members"]);
+  }
+});

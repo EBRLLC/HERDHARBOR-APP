@@ -15,7 +15,7 @@
   else if(ref?.type==="external_stud"){if(!clean(ref.id)||clean(ref.id)!==clean(sire.externalStudId))return false;}
   else return false;
  }
- if(clean(child.sourceBirthId)&&!canine)return false;
+ if((clean(child.sourceBirthId)||child.birthProvenance)&&!canine)return false;
  const choices=[...new Set((Array.isArray(child.potentialSireIds)?child.potentialSireIds:[]).map(clean).filter(Boolean))];
  if(choices.length&&(!choices.includes(clean(sire.id))||(choices.length>1&&!["breeder-attributed","dna-confirmed"].includes(status))))return false;
  return true;
