@@ -242,21 +242,29 @@
     return { valid: true };
   }
 
-  function transferMatch(animals, incoming) {
+  function transferMatch(animals, incoming, isSubject = false) {
     const records = Array.isArray(animals) ? animals : [];
     const sourceSpecies = norm(incoming?.species);
-    const identifierFields = ["registrationNumber"];
-    for (const field of identifierFields) {
-      const value = norm(incoming?.[field]);
-      if (!value) continue;
-      let matches = records.filter((record) => norm(record?.[field]) === value);
-      if (sourceSpecies) {
-        const sameSpecies = matches.filter((record) => !norm(record?.species) || norm(record?.species) === sourceSpecies);
-        matches = sameSpecies;
-      }
+    const sameSpecies = record => sourceSpecies && norm(record?.species) === sourceSpecies;
+    const registration = norm(incoming?.registrationNumber);
+    if (registration) {
+      const matches = records.filter(record => norm(record?.registrationNumber) === registration &&
+        (!norm(record.species) || sameSpecies(record)));
+      if (matches.length > 1) throw new Error("Ambiguous registration. Review the pedigree before accepting.");
       if (matches.length === 1) return matches[0];
     }
-    return null;
+    // Local tags are not globally unique. Only reuse a unique compatible
+    // ancestor identity, never promote or overwrite an unrelated owned animal.
+    if (isSubject || !sourceSpecies) return null;
+    const identifiers = ["tattoo", "tag", "earTagNumber"];
+    const matches = records.filter(record => sameSpecies(record) &&
+      norm(record.status) === "ancestor only" &&
+      identifiers.some(field => norm(incoming[field]) && norm(record[field]) === norm(incoming[field])) &&
+      !["registrationNumber","tattoo","tag","earTagNumber","dob","breed","breeder"].some(field =>
+        norm(incoming[field]) && norm(record[field]) && norm(incoming[field]) !== norm(record[field])) &&
+      (!norm(incoming.sex) || !norm(record.sex) || [norm(incoming.sex),norm(record.sex)].includes("unknown") ||
+        norm(incoming.sex) === norm(record.sex)));
+    return matches.length === 1 ? matches[0] : null;
   }
 
   function mergeMissingIdentity(target, source) {
@@ -290,8 +298,10 @@
     const subjectIds = payload.subjectIds.map((id) => clean(id, 160));
     const subjectSet = new Set(subjectIds);
     const idMap = new Map();
+    const matchedIds = new Map();
     payload.animals.forEach((source, index) => {
-      const existing = transferMatch(state.animals, source);
+      const existing = transferMatch(state.animals, source, subjectSet.has(clean(source.id,160)));
+      if (existing) matchedIds.set(clean(source.id,160), existing.id);
       if (existing && (subjectSet.has(source.id) && norm(existing.status) !== "ancestor only" ||
           existing.dob && source.dob && existing.dob !== source.dob ||
           existing.sex && source.sex && ![norm(source.sex), "unknown"].includes(norm(existing.sex)) && norm(source.sex) !== "unknown")) {
@@ -329,7 +339,14 @@
       }
       const supported = ["unknown","unresolved","unresolved-multiple-sires","disputed","recorded-unverified","breeder-attributed","dna-confirmed"];
       let status = safe.paternityStatus;
-      if (!supported.includes(status)) status = !status && parent ? "" : mappedSire ? "recorded-unverified" : "unknown";
+      if (!supported.includes(status)) {
+        // Rabbits historically record a biological sire with a normal sireId,
+        // not an explicit DNA/attribution status. Preserve that convention
+        // without upgrading ambiguous or explicitly uncertain evidence.
+        const knownRabbit = norm(safe.species) === "rabbit" && !status && !parent &&
+          mappedSire && (!candidates.length || (candidates.length === 1 && candidates[0] === mappedSire));
+        status = knownRabbit || (!status && parent) ? "" : mappedSire ? "recorded-unverified" : "unknown";
+      }
       if ((["dna-confirmed","breeder-attributed"].includes(status) &&
           (!mappedSire || !(safe.paternityEvidence?.reference || safe.parentageEvidenceRef))) ||
           (safe.potentialSireIds.length !== candidates.length && status !== "disputed")) status = "unresolved";
@@ -340,7 +357,7 @@
       };
       let animal = state.animals.find((record) => String(record?.id) === String(mappedId));
       if (animal) {
-        if (!safe.registrationNumber || norm(animal.registrationNumber) !== norm(safe.registrationNumber))
+        if (matchedIds.get(sourceId) !== animal.id)
           throw new Error("Transfer identifier collision. No records changed.");
         if (isSubject && ((animal.sireId && animal.sireId !== mappedSire) ||
             (animal.damId && animal.damId !== mappedDam) || animal.paternityStatus || animal.canineParentage))

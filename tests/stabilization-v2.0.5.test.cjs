@@ -253,3 +253,41 @@ for(const species of ["Cat","Cavy"])test(species+" weaning review can be disable
   assert.equal(state.animals.length,3);
   assert.equal(state.litters[0].weaned,0);
 });
+
+
+for(const dependent of [true,false])test("rabbit "+(dependent?"kit":"adult")+" transfer preserves recorded sire, ancestry and explicit uncertainty",()=>{
+  const source=herd("Rabbit");
+  source.animals[1].tattoo="SIRE-42";
+  source.animals.push({id:"young",name:"Young",species:"Rabbit",sex:"Female",sireId:"s",damId:"dam",...(dependent?{sourceBirthId:"birth"}:{})});
+  source.sales=[{id:"sale",saleNumber:"R42",status:"Completed",items:[{animalId:"young"}]}];
+  const buyer={animals:[{id:"existing",name:"Blue",species:"Rabbit",sex:"Male",tattoo:"SIRE-42",status:"Ancestor Only"}],transfers:[]};
+  const payload=transfer.buildTransferPayload(source,"sale",{});
+  const result=transfer.applyIncomingTransfer(buyer,payload,{serverTransferId:"rabbit-receipt"});
+  const child=result.state.animals.find(a=>a.id===result.subjectAnimalIds[0]);
+  const sire=result.state.animals.find(a=>a.id===child.sireId);
+  assert.equal(sire.id,"existing");
+  assert.equal(result.state.animals.filter(a=>a.tattoo==="SIRE-42").length,1);
+  assert.equal(pedigree.uncertainSire(child,sire),false);
+  assert.equal(pedigree.sireLabel(child,sire),"Recorded sire (breeder record)");
+  assert.equal(child.paternityStatus,"");
+  assert.equal(transfer.applyIncomingTransfer(result.state,payload,{serverTransferId:"rabbit-receipt"}).alreadyImported,true);
+  payload.animals.find(a=>a.id==="young").paternityStatus="disputed";
+  const disputed=transfer.applyIncomingTransfer(buyer,payload,{serverTransferId:"rabbit-disputed"});
+  const uncertain=disputed.state.animals.find(a=>a.id===disputed.subjectAnimalIds[0]);
+  assert.equal(pedigree.uncertainSire(uncertain),true);
+  assert.equal(pedigree.sireLabel(uncertain),"Disputed parentage");
+  assert.equal(buyer.animals.length,1);
+});
+test("local tags deduplicate compatible ancestors but never conflate owned or conflicting animals",()=>{
+  const source=herd("Rabbit");
+  source.animals[1].tag="T42";source.animals[1].dob="2025-01-01";
+  source.animals.push({id:"young",name:"Young",species:"Rabbit",sireId:"s",damId:"dam"});
+  source.sales=[{id:"sale",saleNumber:"TAG42",status:"Completed",items:[{animalId:"young"}]}];
+  const payload=transfer.buildTransferPayload(source,"sale",{});
+  const candidate={id:"existing",species:"Rabbit",sex:"Male",tag:"T42",dob:"2025-01-01",status:"Ancestor Only"};
+  for(const [records,expected] of [[[candidate],true],[[{...candidate,status:"Active"}],false],[[{...candidate,dob:"2025-02-01"}],false],[[candidate,{...candidate,id:"another"}],false]]){
+    const result=transfer.applyIncomingTransfer({animals:records,transfers:[]},payload,{serverTransferId:"tag"});
+    const child=result.state.animals.find(a=>a.id===result.subjectAnimalIds[0]);
+    assert.equal(child.sireId==="existing",expected);
+  }
+});
