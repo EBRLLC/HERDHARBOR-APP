@@ -543,3 +543,30 @@ for (const choice of ["local","cloud"]) test("2.0.5 deliberate delete versus mod
   assert.equal(next.animals.some(a=>a.name==="Retain this edit"),choice==="local");
   assert.ok(next.animals.some(a=>a.name==="Jack"));
 });
+
+for (const choice of ["local","cloud"]) test("2.0.5 order review preserves a remote addition and edits on both devices: "+choice,async()=>{
+  const cloud = new SharedRecordCloud(initialState());
+  cloud.manifest.cutover_stage="normalized";
+  const a=await makeDevice("phone",cloud), b=await makeDevice("web",cloud);
+  const next=a.state;
+  next.animals.push({id:"a3",name:"Clover"});
+  next.animals[0].color="red";
+  a.save(next);
+  await a.push();
+  const edited=b.state;
+  edited.animals.reverse();
+  edited.animals[0].weight=6;
+  b.save(edited);
+  const mutation=b.stateStore.getOutbox(USER_ID).find(m=>m.recordId==="$order");
+  assert.ok(mutation);
+  b.stateStore.markMutationRetry(mutation.mutationId,{retryState:"conflict"},USER_ID);
+  const review=await b.worker.reviewConflict(USER_ID,mutation.mutationId);
+  assert.equal(review.cloud.length,3);
+  await b.worker.resolveConflict(review,choice);
+  await b.push();
+  assert.equal(b.stateStore.getOutbox(USER_ID).length,0);
+  const {animals}=await a.pull();
+  assert.deepEqual(animals.map(r=>r.id), choice==="local"?["a2","a1","a3"]:["a1","a2","a3"]);
+  assert.equal(animals.find(r=>r.id==="a1").color,"red");
+  assert.equal(animals.find(r=>r.id==="a2").weight,6);
+});

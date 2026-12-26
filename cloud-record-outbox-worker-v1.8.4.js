@@ -874,6 +874,38 @@
       if (!ownerId || stateStore.activeOwnerId() !== ownerId) throw new Error("Account changed. Reopen sync review.");
     }
 
+    // Reconstruct only the affected collection. A manifest is an ordering
+    // index, never the value of a customer record.
+    function collection(rows,domain,verify) {
+      const index = rows.find(r=>!rowDeleted(r) && r.payload?.key===domain && r.payload?.kind==="array_manifest");
+      const ids = index?.payload.item_record_ids;
+      if (!Array.isArray(ids) || new Set(ids).size !== ids.length)
+        throw new Error("Incomplete collection index. Refresh before reviewing.");
+      const byKey = new Map(rows.map(r=>[rowId(r),r]));
+      const items = ids.map(id=>byKey.get(id));
+      if (items.some(r=>!r || rowDeleted(r) || r.payload?.key!==domain || r.payload.kind!=="array_item"))
+        throw new Error("Incomplete collection. Refresh before reviewing.");
+      const records = [...items,index];
+      if (verify && records.some(r=>!rowVersion(r) || rowChecksum(r)!==normalizer.checksumValue(r.payload)))
+        throw new Error("Cloud collection could not be verified.");
+      return {ids, records, values:items.map(r=>r.payload.value),
+        version:JSON.stringify(records.map(r=>[rowId(r),rowVersion(r)]))};
+    }
+
+    function mergeCollection(review, choice) {
+      const {device,server,original} = review.collection;
+      const keyed = side=>Object.fromEntries(side.ids.map((id,i)=>["item:"+id,side.values[i]]));
+      const local = keyed(device), cloud = keyed(server), base = keyed(original);
+      // A reorder alone is never permission to remove another device's additions.
+      if (review.recordId==="$order") {
+        for (const key of Object.keys(cloud)) if (!(key in local)) local[key]=cloud[key];
+      }
+      const merged = normalizer.threeWayMergeJson(base,local,cloud,"$",choice).value;
+      const preferred = choice==="cloud" ? server : device;
+      const keys = new Set([...preferred.ids,...server.ids,...device.ids]);
+      return [...keys].filter(k=>Object.hasOwn(merged,"item:"+k)).map(k=>merged["item:"+k]);
+    }
+
     async function reviewConflict(ownerId, mutationId) {
       checkReviewOwner(ownerId);
       const mutation = stateStore.getOutbox(ownerId).find(m=>m.mutationId===mutationId && m.retryState==="conflict");
@@ -888,9 +920,21 @@
         return id?.domain === domain && id.recordId === recordId;
       };
       const base = baseline.find(matches);
-      const local = normalizer.mapLegacySnapshot(current).records.find(matches);
+      const mapped = normalizer.mapLegacySnapshot(current).records;
+      if ((recordId==="$order" || recordId==="$section") && Array.isArray(current[domain])) {
+        const remoteRows = await recordStore.list(namespace,{includeDeleted:true});
+        checkReviewOwner(ownerId);
+        if (revision!==stateStore.getRevision(ownerId)) throw new Error("Local changes detected. Reopen review.");
+        const device = collection(mapped,domain,false);
+        const server = collection(remoteRows,domain,true);
+        const original = collection(baseline,domain,false);
+        return {ownerId,mutationId,domain,recordId,revision,version:server.version,
+          key:rowId(server.records.at(-1)), collection:{device,server,original},
+          local:device.values,cloud:server.values,base:original.values,name:domain+" records and order"};
+      }
+      const local = mapped.find(matches);
       const key = rowId(local || base);
-      if (!key || recordId === "$order") throw new Error("This collection needs order reconciliation. Your edits are protected.");
+      if (!key) throw new Error("Record identity unavailable. Your edits are protected.");
       const remote = await recordStore.get(namespace,key,{includeDeleted:true});
       checkReviewOwner(ownerId);
       if (!remote || !rowVersion(remote) || (!rowDeleted(remote) && (!matches(remote) ||
@@ -928,7 +972,9 @@
       let value = fresh[choice];
       if (fresh.base !== undefined && fresh.local !== undefined && fresh.cloud !== undefined)
         value = normalizer.threeWayMergeJson(fresh.base,fresh.local,fresh.cloud,"$",choice).value;
-      if (recordId === "$section") {
+      if (fresh.collection) {
+        next[domain] = mergeCollection(fresh,choice);
+      } else if (recordId === "$section") {
         if (value === undefined) delete next[domain]; else next[domain] = value;
       } else {
         const rows = next[domain];
@@ -947,10 +993,12 @@
         throw new Error("Could not save your choice. The conflict is still protected.");
       const revision = stateStore.getRevision(ownerId);
       if (fresh.membership) await baselineStore.put(fresh.membership);
-      await baselineStore.put(fresh.remote);
+      if (fresh.collection) {
+        for (const row of fresh.collection.server.records) await baselineStore.put(row);
+      } else await baselineStore.put(fresh.remote);
       checkReviewOwner(ownerId);
       if (stateStore.getRevision(ownerId)!==revision || !stateStore.resumeConflict(mutationId,ownerId,
-          rowDeleted(fresh.remote) && value !== undefined ? fresh.version : null))
+          !fresh.collection && rowDeleted(fresh.remote) && value !== undefined ? fresh.version : null))
         throw new Error("Review interrupted. Reopen the conflict to continue.");
       return true;
     }
