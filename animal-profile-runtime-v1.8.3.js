@@ -538,6 +538,7 @@
         </div>
         <div class="detail-grid">
           ${deps.detailField("Species", animal.species)}
+          ${deps.detailField("Sire evidence", root.HerdHarborPedigreeEngine?.sireLabel?.(animal, deps.getState().animals.find(a=>a.id===animal.sireId) || null) || "Unresolved parentage")}
           ${deps.detailField("Breed", animal.breed)}
           ${deps.detailField("Sex", animal.sex)}
           ${deps.detailField("Tag", animal.tag)}

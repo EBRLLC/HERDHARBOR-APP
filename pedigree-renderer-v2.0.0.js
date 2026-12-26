@@ -170,6 +170,7 @@
   }
 
   function statusLabel(node) {
+    if (node?.parentageLabel) return node.parentageLabel;
     switch (node?.status) {
       case "repeat": return "Repeated ancestor";
       case "cycle": return "Circular reference";
@@ -198,12 +199,12 @@
     const subject = Number(node?.generation || 0) === 0;
     const fields = subject ? options.rootFields : options.ancestorFields;
     const photo = fields.includes("photo") && isKnown ? fieldValue(animal, "photo") : "";
-    const blankUnknown = !isKnown && node?.status === "unknown" && options.unknownDisplay === "blank";
-    const name = isKnown && fields.includes("name")
+    const blankUnknown = !isKnown && (!node?.parentageLabel || node.parentageLabel === "Unknown sire") && node?.status === "unknown" && options.unknownDisplay === "blank";
+    const name = !isKnown && node?.parentageLabel && !blankUnknown ? node.parentageLabel : isKnown && fields.includes("name")
       ? fieldValue(animal, "name")
       : (isKnown ? "Recorded ancestor" : (blankUnknown ? "—" : "Unknown"));
     const relation = clean(node?.relation) || "Ancestor";
-    const status = blankUnknown ? "" : statusLabel(node);
+    const status = blankUnknown || name === node?.parentageLabel ? "" : statusLabel(node);
     const expanded = !options.interactive || subject || options.expandedKeys.has(clean(node?.key));
     const detailRows = isKnown ? renderFieldRows(animal, fields, options.formatDate) : "";
     const canExpand = options.interactive && Boolean(detailRows || node?.issue);
@@ -217,7 +218,7 @@
     const closestMarker = relationship.closest
       ? `<span class="hh-pedigree-closest-marker"><span aria-hidden="true">◎</span> Closest path</span>`
       : "";
-    const issue = node?.issue ? `<p class="hh-pedigree-issue">${escapeHtml(node.issue)}</p>` : "";
+    const issue = node?.issue && node.issue !== "uncertain-sire" ? `<p class="hh-pedigree-issue">${escapeHtml(node.issue)}</p>` : "";
 
     return `<article class="hh-pedigree-card${subject ? " is-subject" : ""}${isKnown ? "" : " is-unknown"}${expanded ? " is-expanded" : ""}${relationship.shared ? " is-shared-ancestor" : ""}${relationship.closest ? " is-closest-path" : ""}" data-hh-pedigree-card data-pedigree-key="${escapeHtml(node?.key)}" data-pedigree-identity="${escapeHtml(relationship.identity)}" data-pedigree-status="${escapeHtml(node?.status)}">
       <div class="hh-pedigree-card-summary">

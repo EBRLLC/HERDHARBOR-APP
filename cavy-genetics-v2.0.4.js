@@ -78,11 +78,11 @@ function parentageSupported(animal){
  if(["unresolved","unresolved-multiple-sires","unknown","recorded-unverified","disputed"].includes(status))return false;
  const potential=[...new Set((Array.isArray(animal?.potentialSireIds)?animal.potentialSireIds:[]).map(clean).filter(Boolean))];
  const sireId=clean(animal?.sireId);
- const attributed=status==="breeder-attributed"&&!!clean(animal?.paternityEvidence?.reference||animal?.parentageEvidenceRef);
+ const attributed=["breeder-attributed","dna-confirmed"].includes(status)&&!!clean(animal?.paternityEvidence?.reference||animal?.parentageEvidenceRef);
  if(potential.length&&(!potential.includes(sireId)||(potential.length>1&&!attributed)))return false;
  // A birth-linked pup must have explicit, traceable paternity to inherit
  // a specific model genotype; old records without evidence remain unverified.
- if(clean(animal?.sourceBirthId))return attributed;
+ if(clean(animal?.sourceBirthId)||animal.birthProvenance)return attributed;
  return true;
 }
 function familyLocus(locus,sire,dam){
