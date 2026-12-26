@@ -15,7 +15,7 @@
   const PREGNANCY_CHECK_OPTIONS = ["Not checked", "Positive", "Negative", "Inconclusive"];
   const BREEDING_METHOD_OPTIONS = ["Natural service", "Artificial insemination", "Embryo transfer", "Other"];
   const BIRTH_TYPE_OPTIONS = ["Unassisted", "Assisted", "Cesarean", "Induced", "Unknown"];
-  const schedule = root?.HerdHarborBreedingSchedule203 || (typeof require === "function" ? require("./breeding-scheduling-v2.0.3.js") : null);
+  const schedule = root?.HerdHarborBreedingSchedule203;
   const GESTATION_RULES = {
     Rabbit: { gestationDays: 31, checkDays: 14, prepareDaysBefore: 3, weanDays: 42, birthLabel: "kindling", prepareLabel: "Place nest box" },
     Cattle: { gestationDays: 283, checkDays: 30, prepareDaysBefore: 14, weanDays: 205, birthLabel: "calving", prepareLabel: "Prepare calving area" },
@@ -96,6 +96,10 @@
     function breedingSchedule(femaleId, breedingDate) {
       const female = stateNow().animals.find((animal) => animal.id === femaleId);
       const planner = root?.HerdHarborBreedingSchedule203;
+      // Canine mating dates alone cannot establish an exact due date.
+      // The dedicated canine reproductive workspace owns evidence-based windows.
+      if (String(female?.species || "").trim().toLowerCase() === "dog")
+        return { species: female.species, rule: null, pregnancyCheckDate: "", preparationDate: "", dueDate: "" };
       if (planner?.schedule) return planner.schedule(female, breedingDate);
       const rule = GESTATION_RULES[female?.species];
       if (!rule || !/^\d{4}-\d{2}-\d{2}$/.test(String(breedingDate || ""))) {
@@ -154,7 +158,10 @@
         return true;
       }
       let changed = false;
-      if (!completed && (schedule?.reminderShouldReopen?.(existing, definition.dueDate) || (existing.completed && existing.dueDate !== definition.dueDate))) {
+      const reopen = schedule?.reminderShouldReopen?.(existing, definition.dueDate) ??
+        (existing.completed && (existing.dueDate !== definition.dueDate ||
+          ["workflow_reminder_removed","workflow_lifecycle_complete","canine_reminder_removed"].includes(existing.completionReason)));
+      if (!completed && reopen) {
         existing.completed = false;
         existing.completedAt = "";
         delete existing.completionReason;
