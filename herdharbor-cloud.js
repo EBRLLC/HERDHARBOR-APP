@@ -2466,6 +2466,25 @@
           return false;
         }
         if (result?.ok) {
+          if (result.skipped) { setSyncState("Cloud confirmation pending.", "error"); return false; }
+          // An explicit sync can run after another drain or on a new device.
+          // Zero delivered records cannot advance the verified save timestamp.
+          if (!legacyDirtyWithoutOutbox && result.drain && !Number(result.drain.succeeded)) {
+            const local = activeStateRaw();
+            const verified = await normalizedRollout.refreshAuthoritative();
+            if (!syncAccountCurrent()) return false;
+            if (!local || !verified?.ok || verified.skipped || verified.source !== "normalized" ||
+                !verified.snapshot || local !== activeStateRaw() || pendingSync ||
+                canonicalStateStore.getOutbox(syncUserIdAtStart).length ||
+                !sameState(local,JSON.stringify(verified.snapshot))) {
+              setSyncState("No cloud write confirmed. Refresh to check the current cloud records.", "error");
+              return false;
+            }
+          }
+          if (normalizedOutboxPending(syncUserIdAtStart) || pendingSync) {
+            setSyncState("New changes pending sync.", "working");
+            return false;
+          }
           // CAS/outbox has confirmed this account's normalized cloud write.
           safeStorageRemove(dirtyKey(syncUserIdAtStart));
           recordVerifiedNormalizedSync(syncUserIdAtStart);

@@ -134,7 +134,7 @@ function sanitizeAnimal(value: unknown, categories = DEFAULT_TRANSFER_CATEGORIES
   const parent = (animal.canineParentage || {}) as Record<string, unknown>;
   const evidence = (animal.paternityEvidence || {}) as Record<string, unknown>;
   const candidates = Array.isArray(animal.potentialSireIds) ? animal.potentialSireIds : [];
-  const reference = clean(evidence.reference, 500);
+  const reference = clean(evidence.reference || evidence.evidenceRef, 500);
   const ref = (parent.sireRef || {}) as Record<string, unknown>;
   return {
     id: clean(animal.id, 160),

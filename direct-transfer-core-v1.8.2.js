@@ -115,7 +115,7 @@
     const parent = animal.canineParentage || {};
     const evidence = animal.paternityEvidence || {};
     const candidates = Array.isArray(animal.potentialSireIds) ? animal.potentialSireIds : [];
-    const reference = clean(evidence.reference, 500);
+    const reference = clean(evidence.reference || evidence.evidenceRef, 500);
     const ref = parent.sireRef || {};
     return {
       id: clean(animal.id, 160),

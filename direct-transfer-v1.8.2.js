@@ -13,6 +13,8 @@
     document.querySelector(".hh-direct-nav-badge")?.remove();
     chip?.remove();
     chip = null;
+    const current = epoch;
+    setTimeout(() => { if (epoch === current && owner()) initialize(); }, 0);
   });
   const FUNCTION_NAME = "animal-transfer";
   const POLL_MS = 60_000;
@@ -24,6 +26,7 @@
   let outbox = [];
   let lastRefreshAt = 0;
   let refreshInFlight = null;
+  let initialized = false;
   let observer = null;
   let renderQueued = false;
   let chip = null;
@@ -180,6 +183,7 @@
         badge.hidden = !pendingCount;
       }
     }
+    if (!chip && !pendingCount) return;
     if (!chip) {
       chip = document.createElement("button");
       chip.type = "button";
@@ -244,7 +248,8 @@
   }
 
   function injectSaleButtons() {
-    const state = readState();
+    const state = window.HerdHarborApp?.getState?.();
+    if (!state?.sales) return;
     document.querySelectorAll("#view-sales .data-table tbody tr").forEach((row) => {
       if (row.querySelector("[data-hh-direct-send]")) return;
       const saleNumber = clean(row.querySelector("td:first-child strong")?.textContent);
@@ -487,7 +492,10 @@
         recipientDisplayName: identity?.displayName || ""
       };
       preflight(Core.previewIncomingTransfer(readState(), transfer.payload, options).state, start);
-      await api("complete_accept", { transferId: transfer.id });
+      if (transfer.id !== transferId) throw new Error("Transfer identity changed. Reopen the inbox.");
+      const receipt = await api("complete_accept", { transferId: transfer.id });
+      if (receipt?.transfer?.status !== "accepted" || receipt.transfer.id !== transfer.id)
+        throw new Error("Acceptance could not be confirmed. Refresh the inbox to check before retrying.");
       serverAccepted = true;
       assertCurrent(start);
       // Reapply against the latest herd, including intervening local edits.
@@ -505,7 +513,7 @@
         button.disabled = false;
         button.textContent = serverAccepted || recovery ? "Finish import" : "Accept & add to my animals";
       }
-      if (serverAccepted) refreshTransfers(true).catch(() => {});
+      refreshTransfers(true).catch(() => {});
     }
   }
 
@@ -544,6 +552,11 @@
   }
 
   async function initialize() {
+    if (initialized) {
+      try { await refreshTransfers(true); } catch (error) { console.warn("Unable to refresh transfers",error.message); }
+      return;
+    }
+    initialized = true;
     bindGlobalClicks();
     observeApp();
     try {
@@ -571,6 +584,7 @@
     refresh: () => refreshTransfers(true),
     sendSale: openSendTransfer,
     review: openIncomingReview,
+    accept: acceptIncoming,
     getIdentity: () => identity,
     getInbox: () => inbox.slice(),
     getOutbox: () => outbox.slice()

@@ -196,3 +196,11 @@ test("S20 a stranded legacy marker is cleared only after normalized readback mat
   assert.equal(h.stats.normalizedWrites,1);
   assert.match(h.states.at(-1).message,/Saved to cloud/);
 });
+
+test("an empty normalized drain alone never confirms an explicit cloud save",async()=>{
+  const h=harness({dirty:false,noOutbox:true,normalizedResult:{ok:true,drain:{succeeded:0}}});
+  assert.equal(await h.execute(),false);
+  assert.equal(h.stats.normalizedReadChecks,1);
+  assert.equal(h.stats.legacyMarkerCleared,0);
+  assert.doesNotMatch(h.states.at(-1).message,/Saved to cloud/);
+});
