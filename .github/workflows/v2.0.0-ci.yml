@@ -261,7 +261,7 @@ jobs:
   staging-authenticated-http:
     name: Real GoTrue staging Auth/REST/RPC (manual isolated gate)
     # Run against synthetic users in the isolated staging environment for an
-    # explicitly dispatched release validation or the repository-owned B14 PR.
+    # explicitly dispatched release validation or a named repository-owned integration PR.
     # External/fork PRs never receive staging credentials.
     if: >-
       (github.event_name == 'workflow_dispatch' &&
@@ -270,8 +270,12 @@ jobs:
         github.ref == 'refs/heads/feature/2.0.3-b14-integration-hardening' ||
         github.ref == 'refs/heads/feature/2.0.4-shared-pedigree-integrity')) ||
       (github.event_name == 'pull_request' &&
-       github.head_ref == 'feature/2.0.3-b14-integration-hardening' &&
-       github.event.pull_request.head.repo.full_name == github.repository)
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       (github.head_ref == 'feature/2.0.3-b14-integration-hardening' ||
+        (github.repository == 'EBRLLC/HERDHARBOR-APP' &&
+         github.head_ref == 'stabilize/2.0.5-audit-dec26' &&
+         github.base_ref == 'main' &&
+         github.event.pull_request.number == 571)))
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -293,6 +297,7 @@ jobs:
           HH_STAGE_USER_B_PASSWORD: ${{ secrets.HH_STAGE_USER_B_PASSWORD }}
           HH_STAGE_USER_C_EMAIL: ${{ secrets.HH_STAGE_USER_C_EMAIL }}
           HH_STAGE_USER_C_PASSWORD: ${{ secrets.HH_STAGE_USER_C_PASSWORD }}
+          HH_STAGE_STABILIZATION: ${{ github.event_name == 'pull_request' && github.event.pull_request.number == 571 && github.head_ref == 'stabilize/2.0.5-audit-dec26' }}
         run: |
           npm ci --no-audit --no-fund
           node scripts/v2.0.2-staging-auth-http-acceptance.mjs
