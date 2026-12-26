@@ -153,7 +153,7 @@ test('Keep on an already Active offspring writes its evaluation and never change
   assert.equal(Workspace.recordLoss(result.state,'l1','k4').changed,false);
 });
 
-test('actual Decisions click saves Keep once and displays sold offspring as historical; a failed save cannot complete evaluation',()=>{
+test('actual Decisions click before reminder engine loads saves Keep once and protects historical offspring; failed save stays pending',()=>{
   const vm=require('node:vm');
   const Core=require('../breeding-next-action-core-v1.8.2.js');
   const source=fs.readFileSync(path.join(__dirname,'..','breeding-litter-workspace-v1.8.2.js'),'utf8');
@@ -170,7 +170,7 @@ test('actual Decisions click saves Keep once and displays sold offspring as hist
     let overlay=null;
     const element={dataset:{},innerHTML:'',querySelectorAll:()=>[{value:'k1'}]};
     const context={
-      HerdHarborBreedingNextActionCore:Core,
+      // Workspace installs before the next-action script; no global or require.
       HerdHarborApp:{getState:()=>state,commitState(next){commits.push(next);if(success)state=next;return success;},refresh(){},toast(){}},
       document:{
         body:{appendChild(node){overlay=node;}},
@@ -200,6 +200,37 @@ test('actual Decisions click saves Keep once and displays sold offspring as hist
     }else{
       assert.equal(state.litters[0].nextActionEvaluatedIds,undefined);
       assert.equal(Core.evaluationComplete(state,state.litters[0]),false);
+    }
+  }
+});
+
+
+test('all dispositions work without the reminder engine, including a partially loaded global',()=>{
+  const vm=require('node:vm');
+  const Core=require('../breeding-next-action-core-v1.8.2.js');
+  const source=fs.readFileSync(path.join(__dirname,'..','breeding-litter-workspace-v1.8.2.js'),'utf8');
+  for(const stub of [undefined,{}]){
+    const context={HerdHarborBreedingNextActionCore:stub};
+    vm.runInNewContext(source,context);
+    const api=context.HerdHarborBreedingWorkspace;
+    for(const [decision,status] of [['retain','Active'],['for-sale','For Sale'],['reserved','Reserved']]){
+      const state=fixture();
+      state.animals.find(a=>a.id==='k5').status='Deceased';
+      state.sales=[{id:'sale1',status:'Completed',items:[{animalId:'k4'}]},
+        {id:'cancelled',status:'Cancelled',items:[{animalId:'k3'}]}];
+      const result=api.setDisposition(state,'l1',['k1','k3','k4','k5','other'],decision,'2026-12-25T22:00:00Z');
+      assert.equal(JSON.stringify(result.updated),JSON.stringify(['k1','k3']));
+      assert.equal(JSON.stringify(result.state.litters[0].nextActionEvaluatedIds),JSON.stringify(['k1','k3']));
+      assert.equal(result.state.animals.find(a=>a.id==='k1').status,status);
+      assert.equal(result.state.animals.find(a=>a.id==='k3').status,status);
+      assert.equal(result.state.animals.find(a=>a.id==='k4'),state.animals.find(a=>a.id==='k4'));
+      assert.equal(result.state.animals.find(a=>a.id==='k5'),state.animals.find(a=>a.id==='k5'));
+      assert.equal(result.state.litters[0].updatedAt,'2026-12-25T22:00:00Z');
+      assert.equal(api.setDisposition(result.state,'l1',['k1','k3'],decision).state,result.state);
+      assert.equal(api.summary(result.state,'l1').onFarm,Core.offspringForLitter(result.state,result.state.litters[0]).filter(a=>Core.isManagedOffspring(result.state,a)).length);
+      assert.equal(api.recordLoss(result.state,'l1','k4').changed,false);
+      assert.equal(api.weanSelected(result.state,'l1',['k4']).updated.length,0);
+      assert.equal(state.litters[0].nextActionEvaluatedIds,undefined);
     }
   }
 });
