@@ -38,6 +38,17 @@
       textareaField, todayISO, addDays, uid, recordActivity, saveState, renderCurrentView
     } = deps;
     const stateNow = () => deps.getState() || {};
+    // Snapshot only the collections that task operations can mutate.
+    function taskCheckpoint() {
+      const state = stateNow();
+      const tasks = structuredClone(state.tasks);
+      const activity = structuredClone(state.activity);
+      return () => {
+        if (stateNow() !== state) return;
+        state.tasks = tasks;
+        state.activity = activity;
+      };
+    }
     function taskAnimalLabel(animalId) {
       const animal=(stateNow().animals||[]).find(item=>String(item.id)===String(animalId));
       const name=animalName(animalId);
@@ -228,6 +239,7 @@
       const automation = root.HerdHarborTaskAutomation;
       if (typeof automation?.deriveTaskDefinitions !== "function") return { changed: false, created: 0, updated: 0, completed: 0, reopened: 0 };
       const state = stateNow();
+      const rollback = persist ? taskCheckpoint() : null;
       if (!Array.isArray(state.tasks)) state.tasks = [];
       const definitions = automation.deriveTaskDefinitions(state);
       const definitionIds = new Set(definitions.map((definition) => definition.id));
@@ -325,7 +337,10 @@
         changed = true;
       });
 
-      if (changed && persist) saveState();
+      if (changed && persist && !saveState()) {
+        rollback();
+        return { changed: false, created: 0, updated: 0, completed: 0, reopened: 0, saveFailed: true };
+      }
       return { changed, created, updated, completed, reopened };
     }
 
@@ -422,24 +437,35 @@
         const task = stateNow().tasks.find((item) => item.id === box.dataset.toggleTask);
         if (!task) return;
         const now = new Date().toISOString();
+        const rollback = taskCheckpoint();
+        const priorCompleted = Boolean(task.completed);
         const next = setTaskCompleted(task, box.checked, now);
         recordActivity(`${box.checked ? "Completed" : "Reopened"} task: ${task.title}.`, "task");
         syncDerivedAutomation(now, { persist: false });
         const message = next
           ? `Task completed. Next task scheduled for ${formatDate(next.dueDate)}.`
           : box.checked ? "Task completed." : "Task reopened.";
-        saveState(message);
+        const saved = saveState(message);
+        if (!saved) {
+          rollback();
+          box.checked = priorCompleted;
+          return;
+        }
         scheduleTaskToggleRender();
       }));
       $$("[data-task-tomorrow]", root).forEach((button) => button.addEventListener("click", () => {
         const task = stateNow().tasks.find((item) => item.id === button.dataset.taskTomorrow);
         if (!task) return;
         const now = new Date().toISOString();
+        const rollback = taskCheckpoint();
         task.dueDate = addDays(todayISO(), 1);
         task.updatedAt = now;
         recordActivity(`Moved task to tomorrow: ${task.title}.`, "task");
         syncDerivedAutomation(now, { persist: false });
-        saveState("Task moved to tomorrow.");
+        if (!saveState("Task moved to tomorrow.")) {
+          rollback();
+          return;
+        }
         renderTasks();
       }));
       $$("[data-edit-task]", root).forEach((button) =>
@@ -496,8 +522,10 @@
         delete data.completed;
   
         const now = new Date().toISOString();
-        let savedTask = task;
+        const rollback = taskCheckpoint();
+        let savedTask = id ? stateNow().tasks.find((item) => item.id === id) : null;
         if (id) {
+          if (!savedTask) return;
           Object.assign(savedTask, data, { updatedAt: now });
         } else {
           const taskId = uid("task");
@@ -517,16 +545,23 @@
         const next = setTaskCompleted(savedTask, completed, now);
         recordActivity(`${id ? "Updated" : "Added"} task: ${data.title}.`, "task");
         syncDerivedAutomation(now, { persist: false });
-        saveState(next ? `Task saved. Next task scheduled for ${formatDate(next.dueDate)}.` : id ? "Task updated." : "Task added.");
+        if (!saveState(next ? `Task saved. Next task scheduled for ${formatDate(next.dueDate)}.` : id ? "Task updated." : "Task added.")) {
+          rollback();
+          return;
+        }
         closeModal();
         renderCurrentView();
       });
       $("#delete-task")?.addEventListener("click", () => {
         if (!confirm("Delete this task? Future recurring tasks already created will remain available.")) return;
         const now = new Date().toISOString();
+        const rollback = taskCheckpoint();
         stateNow().tasks = stateNow().tasks.filter((item) => item.id !== id);
         syncDerivedAutomation(now, { persist: false });
-        saveState("Task deleted.");
+        if (!saveState("Task deleted.")) {
+          rollback();
+          return;
+        }
         closeModal();
         renderCurrentView();
       });

@@ -1426,9 +1426,17 @@
     $$("[data-dashboard-task]", $("#view-dashboard")).forEach((box) => box.addEventListener("change", () => {
       const task = state.tasks.find((item) => item.id === box.dataset.dashboardTask);
       if (!task) return;
+      const previousTasks = structuredClone(state.tasks);
+      const previousActivity = structuredClone(state.activity);
+      const priorCompleted = Boolean(task.completed);
       const next = setTaskCompleted(task, box.checked);
-      recordActivity(`Completed task: ${task.title}.`, "task");
-      saveState(next ? `Task completed. Next task scheduled for ${formatDate(next.dueDate)}.` : "Task completed.");
+      recordActivity(`${box.checked ? "Completed" : "Reopened"} task: ${task.title}.`, "task");
+      if (!saveState(next ? `Task completed. Next task scheduled for ${formatDate(next.dueDate)}.` : box.checked ? "Task completed." : "Task reopened.")) {
+        state.tasks = previousTasks;
+        state.activity = previousActivity;
+        box.checked = priorCompleted;
+        return;
+      }
       renderDashboard();
     }));
     $("#dashboard-budget-snapshot")?.addEventListener("click", () => navigate("budget"));

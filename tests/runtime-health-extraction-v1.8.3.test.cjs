@@ -162,3 +162,38 @@ test("Phase 6D extraction remains compatible with formal v1.8.4 and leaves norma
   ]) assert.doesNotMatch(read("index.html"), new RegExp(asset.replace(/[.]/g, "\\.")));
   assert.match(packageJson.scripts["test:v1.8.3"], /runtime-health-extraction-v1\.8\.3\.test\.cjs/);
 });
+
+
+test("health form keeps edits open and restores the prior record and activity on a failed canonical save", () => {
+  const state = fixture();
+  const before = structuredClone(state);
+  const handlers = {};
+  const form = { addEventListener(type, fn) { handlers[type] = fn; } };
+  let durable = false, closed = 0, rendered = 0;
+  const api = HealthRuntime.create({
+    ...deps(state),
+    $: selector => selector === "#health-form" ? form : null,
+    saveState: () => durable,
+    recordActivity: text => state.activity.push({text}),
+    closeModal: () => closed++,
+    renderCurrentView: () => rendered++
+  });
+  const originalFormData = global.FormData;
+  try {
+    global.FormData = class {
+      *[Symbol.iterator]() { yield* Object.entries({animalId:"a1",date:"2026-09-10",type:"Weight",weight:"4.2",weightUnit:"lb",details:"updated"}); }
+    };
+    api.openHealthForm("h1");
+    const event = {preventDefault(){},currentTarget:form};
+    handlers.submit(event);
+    assert.deepEqual(state,before);
+    assert.equal(closed,0);
+    assert.equal(rendered,0);
+    durable = true;
+    handlers.submit(event);
+    assert.equal(state.health[0].weight,"4.2");
+    assert.equal(state.activity.length,1);
+    assert.equal(closed,1);
+    assert.equal(rendered,1);
+  } finally { global.FormData = originalFormData; }
+});
