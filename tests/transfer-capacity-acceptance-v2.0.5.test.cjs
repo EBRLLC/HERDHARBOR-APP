@@ -33,7 +33,9 @@ function capacityHarness({stage="normalized",records=[],legacy=null,limit=5}={})
   vm.runInContext(read("herdharbor-membership-v1.6.1.js"),context);
   const start=edge.indexOf("async function readCapacity("),end=edge.indexOf("async function authoritativeTransferAnimals",start);
   assert.ok(start>=0&&end>start);
-  vm.runInContext(transformSync(edge.slice(start,end),{loader:"ts",format:"cjs"}).code+
+  const cleanDeclaration=edge.split("\n").find(line=>line.startsWith("const clean = "));
+  assert.ok(cleanDeclaration,"Edge sanitizer declaration missing");
+  vm.runInContext(transformSync(cleanDeclaration+"\n"+edge.slice(start,end),{loader:"ts",format:"cjs"}).code+
     "\nglobalThis.readCapacity=readCapacity;",context);
   const admin={from(table){
     const builder={select:()=>builder,eq:()=>builder,in:()=>builder,order:()=>builder,
@@ -97,7 +99,7 @@ test("disposable PostgreSQL serializes competing acceptance requests and preserv
       const p=spawn("psql",["-X","-v","ON_ERROR_STOP=1","-Atq"],{env:testEnv,stdio:["pipe","pipe","pipe"]});
       let out="",err="";
       p.stdout.on("data",c=>out+=c);p.stderr.on("data",c=>err+=c);
-      p.on("error",reject);p.on("exit",code=>code===0?resolve(out.trim()):reject(new Error(err)));
+      p.on("error",reject);p.on("close",code=>code===0?resolve(out.trim()):reject(new Error(err)));
       p.stdin.end(sql);
     });
   }
