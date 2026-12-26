@@ -170,7 +170,7 @@
   }
 
   function statusLabel(node) {
-    if (node?.parentageLabel) return node.parentageLabel;
+    if (node?.parentageLabel) return (node.status === "repeat" ? "Repeated ancestor · " : "") + node.parentageLabel;
     switch (node?.status) {
       case "repeat": return "Repeated ancestor";
       case "cycle": return "Circular reference";

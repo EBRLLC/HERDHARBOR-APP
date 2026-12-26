@@ -1330,7 +1330,7 @@
       });
     }
 
-    const todaysWork = todaysWorkCandidates.sort((a,b)=>a.dueDate.localeCompare(b.dueDate)||taskSort(a,b)).slice(0, 6);
+    const todaysWork = todaysWorkCandidates.sort(taskSort).slice(0, 6);
     const upcoming = upcomingCandidates
       .sort((a, b) => (a.date || "9999").localeCompare(b.date || "9999"))
       .slice(0, 6);
@@ -1418,7 +1418,7 @@
     $('[data-action="add-animal"]', $("#view-dashboard"))?.addEventListener("click", () => openAnimalForm());
     $('[data-action="add-task"]', $("#view-dashboard"))?.addEventListener("click", () => openTaskForm());
     $$("[data-record-kind]", $("#view-dashboard")).forEach(button => button.addEventListener("click", () =>
-      openDashboardRecord(button.dataset.recordKind, decodeURIComponent(button.dataset.recordKey))));
+      openDashboardRecord(button.dataset.recordKind, button.closest("[data-hh-breeder-dashboard]") ? button.dataset.recordKey : decodeURIComponent(button.dataset.recordKey))));
     $("#dashboard-view-tasks")?.addEventListener("click", () => {
       taskRuntime().setFilterStatus("Today");
       navigate("tasks");

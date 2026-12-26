@@ -129,7 +129,7 @@ function panelHtml(state,escapeHtml,formatDate,today=""){
   const id=kind==="task"?x.id.slice(5):kind==="breeding"?x.id.slice(9,x.id.lastIndexOf(":")):x.animalId;
   const name=names.get(x.animalId);
   const label=name?x.label+" · "+name:x.label;
-  return '<button type="button" class="button button-ghost button-small" data-record-kind="'+kind+'" data-record-key="'+esc(encodeURIComponent(id))+'">'+esc(label)+'</button>';
+  return '<button type="button" class="button button-ghost button-small" data-record-kind="'+kind+'" data-record-key="'+esc(id).replace(/"/g,"&quot;")+'">'+esc(label)+'</button>';
  };
  const rows=items=>items.map(x=>'<tr><td>'+esc(fmt(x.date))+'</td><td>'+esc(x.species)+'</td><td>'+action(x)+'</td><td>'+esc(x.evidence.replace(/-/g," "))+'</td><td>'+esc(x.status)+'</td></tr>').join("");
  const growth=growthReport(state),recentGrowth=growth.latestByAnimal.slice(0,6);

@@ -646,6 +646,26 @@
       return acknowledgeMutations([mutationId], ownerId);
     }
 
+    // Release every revision of the reviewed logical record together. Keep
+    // the mutations until the worker confirms a CAS write or matching read.
+    function resumeConflict(mutationId, ownerId, restoreVersion = null) {
+      if (activeOwnerId() !== ownerId) return false;
+      const rows = readOutbox(ownerId);
+      const target = rows.find(m => m.mutationId === mutationId && m.retryState === "conflict");
+      if (!target) return false;
+      const changed = [];
+      const next = rows.map(m => {
+        if (m.domain !== target.domain || m.recordId !== target.recordId) return m;
+        const item = {...m, retryState:"pending", lastConflictFields:[], nextRetryAt:null, lastErrorClass:null,
+          ...(restoreVersion ? {operation:"create",restoreVersion} : {})};
+        changed.push(item);
+        return item;
+      });
+      writeOutbox(ownerId,next);
+      void mirrorOutboxEntries(changed);
+      return true;
+    }
+
     function markMutationRetry(mutationId, retry = {}, ownerId = activeOwnerId()) {
       const current = readOutbox(ownerId);
       let changed = false;
@@ -695,6 +715,7 @@
       acknowledgeMutation,
       acknowledgeMutations,
       markMutationRetry,
+      resumeConflict,
       getRecordVersion,
       setRecordVersion,
       recoverPreparedTransaction

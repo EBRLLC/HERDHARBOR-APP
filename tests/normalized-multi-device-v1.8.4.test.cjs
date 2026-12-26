@@ -459,3 +459,87 @@ test("two independently created animals keep both array members after reconcilia
   assert.equal(snapshot.animals.some((animal) => animal.id === "p-new"), true);
   assert.equal(snapshot.animals.some((animal) => animal.id === "w-new"), true);
 });
+
+for (const choice of ["local","cloud"]) test("2.0.5 review survives restart, blocks stale choices and preserves separate edits: "+choice,async()=>{
+  const cloud = new SharedRecordCloud(initialState());
+  cloud.manifest.cutover_stage = "normalized";
+  const phone = await makeDevice("phone",cloud), web = await makeDevice("web",cloud);
+  const left=phone.state,right=web.state;
+  Object.assign(left.animals[0],{name:"Device Judy",weight:4});
+  Object.assign(right.animals[0],{name:"Cloud Judy",color:"Red"});
+  phone.save(left);web.save(right);
+  await web.push();await phone.push();
+  const mutation=phone.stateStore.getOutbox(USER_ID).find(m=>m.retryState==="conflict");
+  const stale=await phone.worker.reviewConflict(USER_ID,mutation.mutationId);
+  assert.equal(stale.name,"Device Judy");
+  const edited=phone.state;
+  edited.animals[0].tag="keep";
+  phone.save(edited);
+  assert.equal((await phone.push()).conflicts,1);
+  assert.equal((await phone.push()).processed,0);
+  await assert.rejects(phone.worker.resolveConflict(stale,choice),/changed/);
+  const resumed=await makeDevice("resumed",cloud,initialState(),phone.persisted());
+  const review=await resumed.worker.reviewConflict(USER_ID,mutation.mutationId);
+  assert.equal(review.cloud.name,"Cloud Judy");
+  resumed.storage.setItem(OWNER_KEY,"other");
+  await assert.rejects(resumed.worker.resolveConflict(review,choice),/Account changed/);
+  resumed.storage.setItem(OWNER_KEY,USER_ID);
+  await resumed.worker.resolveConflict(review,choice);
+  assert.ok(resumed.stateStore.getOutbox(USER_ID).length);
+  await resumed.push();
+  assert.equal(resumed.stateStore.getOutbox(USER_ID).length,0);
+  const animal=(await web.pull()).animals[0];
+  assert.equal(animal.name,choice==="local"?"Device Judy":"Cloud Judy");
+  assert.equal(animal.weight,4);assert.equal(animal.color,"Red");assert.equal(animal.tag,"keep");
+});
+
+test("2.0.5 normalized buyer import queues every record and survives offline restart, refresh and repeat",async()=>{
+  const core=require("../direct-transfer-core-v1.8.2.js");
+  const initial={...initialState(),transfers:[]};
+  const cloud=new SharedRecordCloud(initial);cloud.manifest.cutover_stage="normalized";
+  const buyer=await makeDevice("buyer",cloud,initial),other=await makeDevice("tablet",cloud,initial);
+  const payload=core.buildTransferPayload({
+    sales:[{id:"s",saleNumber:"S1",status:"Completed",items:[{animalId:"pup"}]}],
+    animals:[{id:"pup",name:"Pip",species:"Cavy",sireId:"boar",potentialSireIds:["boar","second"],paternityStatus:"disputed",sourceBirthId:"seller-only"},
+    {id:"boar",species:"Cavy",sex:"Male"},{id:"second",species:"Cavy",sex:"Male"}]
+  },"s",{transferCategories:{genetics:false}});
+  const options={serverTransferId:"server"};
+  const first=core.applyIncomingTransfer(buyer.state,payload,options);
+  buyer.setOnline(false);buyer.save(first.state);
+  assert.equal((await buyer.push()).reason,"offline");
+  const queue=buyer.stateStore.getOutbox(USER_ID);
+  assert.equal(queue.filter(m=>m.domain==="animals" && m.operation==="create").length,3);
+  assert.ok(queue.some(m=>m.domain==="transfers"));
+  const restarted=await makeDevice("buyer",cloud,initial,buyer.persisted());
+  restarted.setOnline(true);
+  await restarted.push();
+  assert.equal(restarted.stateStore.getOutbox(USER_ID).length,0);
+  const refreshed=await other.pull();
+  const pip=refreshed.animals.find(a=>a.name==="Pip");
+  assert.equal(pip.paternityStatus,"disputed");
+  assert.equal(pip.ownershipHistory.length,1);
+  assert.equal(pip.sourceBirthId,"");
+  assert.equal(pip.potentialSireIds.length,2);
+  assert.ok(pip.potentialSireIds.every(id=>refreshed.animals.some(a=>a.id===id)));
+  assert.equal(core.applyIncomingTransfer(refreshed,payload,options).alreadyImported,true);
+  assert.equal(refreshed.animals.length,5);
+});
+
+for (const choice of ["local","cloud"]) test("2.0.5 deliberate delete versus modify review: "+choice, async()=>{
+  const cloud=new SharedRecordCloud(initialState());
+  cloud.manifest.cutover_stage="normalized";
+  const a=await makeDevice("a",cloud),b=await makeDevice("b",cloud);
+  const remote=a.state,local=b.state;
+  remote.animals.shift(); local.animals[0].name="Retain this edit";
+  a.save(remote);b.save(local);
+  await a.push();assert.equal((await b.push()).conflicts,1);
+  const row=b.stateStore.getOutbox(USER_ID).find(m=>m.retryState==="conflict");
+  const review=await b.worker.reviewConflict(USER_ID,row.mutationId);
+  assert.equal(review.cloud,undefined);
+  await b.worker.resolveConflict(review,choice);
+  await b.push();
+  assert.equal(b.stateStore.getOutbox(USER_ID).length,0);
+  const next=await a.pull();
+  assert.equal(next.animals.some(a=>a.name==="Retain this edit"),choice==="local");
+  assert.ok(next.animals.some(a=>a.name==="Jack"));
+});

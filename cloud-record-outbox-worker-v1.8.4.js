@@ -46,9 +46,10 @@
 
   function groupPendingMutations(outbox, nowMs, maxGroups = DEFAULT_MAX_GROUPS) {
     const groups = new Map();
+    const blocked = new Map((Array.isArray(outbox) ? outbox : []).filter(m => m?.retryState === "conflict").map(m => [logicalKey(m),mutationRevision(m)]));
     for (const mutation of Array.isArray(outbox) ? outbox : []) {
       if (!mutation?.mutationId || !mutation?.domain || !mutation?.recordId) continue;
-      if (String(mutation.retryState || "") === "conflict") continue;
+      if (mutationRevision(mutation) <= (blocked.get(logicalKey(mutation)) ?? -1)) continue;
       const nextRetryAt = parseTime(mutation.nextRetryAt);
       if (nextRetryAt > nowMs) continue;
       const key = logicalKey(mutation);
@@ -390,7 +391,7 @@
     async function applyOperation(operation, mutation, processedRevision) {
       const recordId = rowId(operation.row);
       const baseline = await baselineStore.get(namespace, recordId);
-      if (operation.type === "put" && rowDeleted(baseline)) {
+      if (operation.type === "put" && rowDeleted(baseline) && !(operation.role === "primary" && mutation.restoreVersion && mutation.restoreVersion === rowVersion(baseline))) {
         return { ok: false, conflict: true, fields: ["$record_deleted"] };
       }
 
@@ -516,7 +517,7 @@
       const initialEntries = [];
       for (const operation of operations) {
         const baseline = await baselineStore.get(namespace, rowId(operation.row));
-        if (operation.type === "put" && rowDeleted(baseline)) {
+        if (operation.type === "put" && rowDeleted(baseline) && !(operation.role === "primary" && mutation.restoreVersion && mutation.restoreVersion === rowVersion(baseline))) {
           return { ok: false, conflict: true, fields: ["$record_deleted"] };
         }
         initialEntries.push({
@@ -868,6 +869,92 @@
       };
     }
 
+    function checkReviewOwner(ownerId) {
+      options.assertCurrent?.();
+      if (!ownerId || stateStore.activeOwnerId() !== ownerId) throw new Error("Account changed. Reopen sync review.");
+    }
+
+    async function reviewConflict(ownerId, mutationId) {
+      checkReviewOwner(ownerId);
+      const mutation = stateStore.getOutbox(ownerId).find(m=>m.mutationId===mutationId && m.retryState==="conflict");
+      if (!mutation) throw new Error("This conflict has changed. Reopen sync review.");
+      const {domain,recordId} = mutation;
+      const revision = stateStore.getRevision(ownerId);
+      const current = stateStore.getState();
+      const baseline = await baselineStore.list(namespace);
+      checkReviewOwner(ownerId);
+      const matches = row => {
+        const id = logicalIdentity(normalizer,row);
+        return id?.domain === domain && id.recordId === recordId;
+      };
+      const base = baseline.find(matches);
+      const local = normalizer.mapLegacySnapshot(current).records.find(matches);
+      const key = rowId(local || base);
+      if (!key || recordId === "$order") throw new Error("This collection needs order reconciliation. Your edits are protected.");
+      const remote = await recordStore.get(namespace,key,{includeDeleted:true});
+      checkReviewOwner(ownerId);
+      if (!remote || !rowVersion(remote) || (!rowDeleted(remote) && (!matches(remote) ||
+          normalizer.checksumValue(remote.payload) !== rowChecksum(remote))))
+        throw new Error("Cloud identity or version could not be verified. Reconnect before reviewing.");
+      if (revision !== stateStore.getRevision(ownerId)) throw new Error("Local changes detected. Reopen sync review.");
+      let membership = null;
+      if (recordId !== "$section" && (rowDeleted(remote) || !local || !base)) {
+        const index = baseline.find(row => row.payload?.kind === "array_manifest" && row.payload.key === domain) ||
+          normalizer.mapLegacySnapshot(current).records.find(row => row.payload?.kind === "array_manifest" && row.payload.key === domain);
+        if (index) membership = await recordStore.get(namespace,rowId(index),{includeDeleted:true});
+        checkReviewOwner(ownerId);
+        if (!membership || rowDeleted(membership) || !rowVersion(membership) ||
+            normalizer.checksumValue(membership.payload)!==rowChecksum(membership) ||
+            membership.payload.item_record_ids.includes(key) === rowDeleted(remote))
+          throw new Error("Record membership changed. Refresh and review again.");
+      }
+      const value = row => !row || rowDeleted(row) ? undefined : row.payload?.value;
+      const left = value(local), right = value(remote);
+      return {mutationId, ownerId, domain, recordId, revision, key, version:rowVersion(remote),
+        local:left, cloud:right, base:value(base), remote, membership, fields:mutation.lastConflictFields || [],
+        name:left?.name || right?.name || left?.title || right?.title || left?.litterName || right?.litterName || domain};
+    }
+
+    async function resolveConflict(review, choice) {
+      if (!["local","cloud"].includes(choice)) throw new Error("Select the device or cloud value.");
+      const {ownerId,mutationId,domain,recordId} = review;
+      const fresh = await reviewConflict(ownerId,mutationId);
+      checkReviewOwner(ownerId);
+      if (fresh.revision !== review.revision || fresh.version !== review.version ||
+          fresh.key !== review.key || fresh.domain !== domain || fresh.recordId !== recordId ||
+          JSON.stringify(fresh.local)!==JSON.stringify(review.local) || JSON.stringify(fresh.cloud)!==JSON.stringify(review.cloud))
+        throw new Error("The record changed. Review the new values first.");
+      const next = stateStore.getState();
+      let value = fresh[choice];
+      if (fresh.base !== undefined && fresh.local !== undefined && fresh.cloud !== undefined)
+        value = normalizer.threeWayMergeJson(fresh.base,fresh.local,fresh.cloud,"$",choice).value;
+      if (recordId === "$section") {
+        if (value === undefined) delete next[domain]; else next[domain] = value;
+      } else {
+        const rows = next[domain];
+        if (!Array.isArray(rows)) throw new Error("This collection is unavailable.");
+        const index = rows.findIndex(item=>normalizer.logicalIdentityValue(item)===recordId);
+        if (value === undefined) {
+          if (index>=0) rows.splice(index,1);
+        } else {
+          if (normalizer.logicalIdentityValue(value)!==recordId) throw new Error("The selected record identity differs.");
+          if (index<0) rows.push(value); else rows[index]=value;
+        }
+      }
+      // Order is intentional: an interruption leaves a blocked mutation until
+      // both the selected local value and reviewed CAS baseline are durable.
+      if (options.commitReview ? !options.commitReview(next) : !stateStore.commit(next,{source:"local",reason:"conflict-review"}).ok)
+        throw new Error("Could not save your choice. The conflict is still protected.");
+      const revision = stateStore.getRevision(ownerId);
+      if (fresh.membership) await baselineStore.put(fresh.membership);
+      await baselineStore.put(fresh.remote);
+      checkReviewOwner(ownerId);
+      if (stateStore.getRevision(ownerId)!==revision || !stateStore.resumeConflict(mutationId,ownerId,
+          rowDeleted(fresh.remote) && value !== undefined ? fresh.version : null))
+        throw new Error("Review interrupted. Reopen the conflict to continue.");
+      return true;
+    }
+
     async function drain(options = {}) {
       if (!online()) {
         return { ok: true, skipped: true, reason: "offline", processed: 0, succeeded: 0, failed: 0, conflicts: 0 };
@@ -1007,6 +1094,8 @@
       writerVersion,
       namespace,
       primeBaseline,
+      reviewConflict,
+      resolveConflict,
       drain,
       classifyFailure,
       retryDelayMs
