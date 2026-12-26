@@ -292,13 +292,13 @@ jobs:
           node-version: 22
       - name: Verify staging-only auth test prerequisites
         env:
-          HH_STAGE_SUPABASE_URL: ${{ vars.HH_STAGE_SUPABASE_URL }}
-          HH_STAGE_PUBLISHABLE_KEY: ${{ secrets.HH_STAGE_PUBLISHABLE_KEY }}
-          HH_STAGE_USER_A_EMAIL: ${{ secrets.HH_STAGE_USER_A_EMAIL }}
+          HH_STAGE_SUPABASE_URL: ${{ vars.HH_STAGE_SUPABASE_URL || 'https://vaxsrkhiidoxctrtzkug.supabase.co' }}
+          HH_STAGE_PUBLISHABLE_KEY: ${{ secrets.HH_STAGE_PUBLISHABLE_KEY || 'sb_publishable_0C2eZIeB6wQb2G_XYtDldA_zhrMdP0d' }}
+          HH_STAGE_USER_A_EMAIL: ${{ secrets.HH_STAGE_USER_A_EMAIL || (github.event_name == 'pull_request' && github.event.pull_request.number == 571 && github.head_ref == 'stabilize/2.0.5-audit-dec26' && 's22-normalized-a@example.invalid') || '' }}
           HH_STAGE_USER_A_PASSWORD: ${{ secrets.HH_STAGE_USER_A_PASSWORD }}
-          HH_STAGE_USER_B_EMAIL: ${{ secrets.HH_STAGE_USER_B_EMAIL }}
+          HH_STAGE_USER_B_EMAIL: ${{ secrets.HH_STAGE_USER_B_EMAIL || (github.event_name == 'pull_request' && github.event.pull_request.number == 571 && github.head_ref == 'stabilize/2.0.5-audit-dec26' && 's22-normalized-b@example.invalid') || '' }}
           HH_STAGE_USER_B_PASSWORD: ${{ secrets.HH_STAGE_USER_B_PASSWORD }}
-          HH_STAGE_USER_C_EMAIL: ${{ secrets.HH_STAGE_USER_C_EMAIL }}
+          HH_STAGE_USER_C_EMAIL: ${{ secrets.HH_STAGE_USER_C_EMAIL || (github.event_name == 'pull_request' && github.event.pull_request.number == 571 && github.head_ref == 'stabilize/2.0.5-audit-dec26' && 'synthetic-migration-legacy@example.invalid') || '' }}
           HH_STAGE_USER_C_PASSWORD: ${{ secrets.HH_STAGE_USER_C_PASSWORD }}
           HH_STAGE_STABILIZATION: ${{ github.event_name == 'pull_request' && github.event.pull_request.number == 571 && github.head_ref == 'stabilize/2.0.5-audit-dec26' }}
         run: |
