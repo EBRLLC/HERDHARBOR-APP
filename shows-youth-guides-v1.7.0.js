@@ -67,7 +67,7 @@ const clean=v=>String(v==null?'':v).trim();
 const esc=v=>clean(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const uid=()=>`youth_guide_${Date.now()}_${Math.random().toString(36).slice(2,8)}`;
 function readState(){try{const s=JSON.parse(root?.localStorage?.getItem?.(STORAGE_KEY)||'{}');return s&&typeof s==='object'?s:{}}catch{return{}}}
-function writeState(s){try{root.localStorage.setItem(STORAGE_KEY,JSON.stringify(s));root.document?.dispatchEvent?.(new CustomEvent('herdharbor:youth-guides-changed',{detail:{version:VERSION}}));return true}catch{return false}}
+function writeState(s){try{if(root.HerdHarborApp?.commitState?.(s)!==true)return false;root.document?.dispatchEvent?.(new CustomEvent('herdharbor:youth-guides-changed',{detail:{version:VERSION}}));return true}catch{return false}}
 function profiles(){const s=readState();return Array.isArray(s.youthShowGuideProfiles)?s.youthShowGuideProfiles.slice():[];}
 function saveProfile(input){
   const profile={id:clean(input?.id)||uid(),name:clean(input?.name)||'Youth Show Profile',organization:clean(input?.organization),state:clean(input?.state),officialRulesUrl:clean(input?.officialRulesUrl),eligibilityNotes:clean(input?.eligibilityNotes),classNotes:clean(input?.classNotes),showmanshipNotes:clean(input?.showmanshipNotes),verifiedDate:clean(input?.verifiedDate)||new Date().toISOString().slice(0,10),updatedAt:new Date().toISOString()};

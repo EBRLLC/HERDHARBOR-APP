@@ -610,7 +610,7 @@
         syncStateType === "working" &&
         unsynced
       ),
-      conflict: Boolean(syncConflict),
+      conflict: Boolean(syncConflict || recordConflicts(userId).length),
       lastSyncedAt: userId
         ? (normalizedAuthorityActive()
           ? originalGetItem.call(localStorage, NORMALIZED_SYNC_RECEIPT_PREFIX + userId) || ""
@@ -787,17 +787,19 @@
 
     return validator(
       Array.isArray(beforeState.animals) ? beforeState.animals : [],
-      Array.isArray(afterState.animals) ? afterState.animals : []
+      Array.isArray(afterState.animals) ? afterState.animals : [], beforeState, afterState
     );
   }
 
-  function allowAnimalStateTransition(beforeRaw, afterRaw, message) {
+  function allowAnimalStateTransition(beforeRaw, afterRaw, message, origin = "local") {
+    // Hydration is not acquisition. Existing server records remain accessible after downgrade.
+    if (origin === "cloud") return true;
     const result = animalStateTransitionResult(beforeRaw, afterRaw);
     if (result.allowed) return true;
 
     window.HerdHarborMembership?.showJuniorLimit?.(result);
     setSyncState(
-      message || "Cloud sync paused: the change would exceed HerdHarbor Junior's limit of 5 active animals.",
+      message || "Cloud sync paused: the change would exceed the current membership limit of 5 independent animals.",
       "error"
     );
     return false;
@@ -1396,6 +1398,7 @@
   }
 
   function resetAccountBoundaryRuntime() {
+    accountDialog?.querySelector?.("#hh-record-values")?.replaceChildren?.();
     clearTimeout(syncTimer);
     syncTimer = null;
     syncDebounceStartedAt = 0;
@@ -1656,6 +1659,11 @@
   }
 
   function setSyncState(message, type = "info") {
+    const unresolved = recordConflicts().length;
+    if (unresolved && type !== "working") {
+      message = unresolved + " cloud conflict(s). Open Account to review device and cloud records.";
+      type = "error";
+    }
     syncState = message;
     syncStateType = type;
     if (accountButton) {
@@ -1930,7 +1938,7 @@
       !allowAnimalStateTransition(
         localBaselineRaw,
         rawValue,
-        "Cloud save paused: this change would exceed HerdHarbor Junior's limit of 5 active animals."
+        "Cloud save paused: this change would exceed the current membership limit of 5 independent animals."
       )
     ) {
       return false;
@@ -1993,14 +2001,14 @@
         !allowAnimalStateTransition(
           localRawBeforeMerge,
           rawValue,
-          "Cloud merge paused: the incoming change would exceed HerdHarbor Junior's limit of 5 active animals."
+          "Cloud merge paused: the incoming change would exceed the current membership limit of 5 independent animals.", "cloud"
         )
       ) {
         return markConflict(
           userId,
           localRawBeforeMerge,
           remoteRecord,
-          "Cloud merge paused because the combined records would exceed HerdHarbor Junior's limit of 5 active animals."
+          "Cloud merge paused because the combined records would exceed the current membership limit of 5 independent animals."
         );
       }
       autoMerged = true;
@@ -2110,7 +2118,7 @@
           !allowAnimalStateTransition(
             rawValue,
             rebasedRaw,
-            "Cloud merge paused: the incoming change would exceed HerdHarbor Junior's limit of 5 active animals."
+            "Cloud merge paused: the incoming change would exceed the current membership limit of 5 independent animals.", "cloud"
           )
         ) {
           return markConflict(
@@ -2693,7 +2701,7 @@
           !allowAnimalStateTransition(
             activeRaw,
             deviceCloudRaw,
-            "Cloud update paused: the incoming records would exceed HerdHarbor Junior's limit of 5 active animals."
+            "Cloud update paused: the incoming records would exceed the current membership limit of 5 independent animals.", "cloud"
           )
         ) {
           setSyncState("Normalized cloud update paused by the current account animal limit.", "error");
@@ -2859,14 +2867,14 @@
         !allowAnimalStateTransition(
           activeRaw,
           deviceCloudRaw,
-          "Cloud update paused: the incoming records would exceed HerdHarbor Junior's limit of 5 active animals."
+          "Cloud update paused: the incoming records would exceed the current membership limit of 5 independent animals.", "cloud"
         )
       ) {
         return markConflict(
           userId,
           activeRaw,
           data,
-          "Cloud update paused because the incoming records would exceed HerdHarbor Junior's limit of 5 active animals."
+          "Cloud update paused because the incoming records would exceed the current membership limit of 5 independent animals."
         );
       }
       const baselineRefresh = await refreshDualWriteBaselineForRemoteState();
@@ -3562,10 +3570,68 @@
     );
   }
 
+  function recordConflicts(userId = session?.user?.id) {
+    if (!userId || !normalizedAuthorityActive() || canonicalStateStore?.activeOwnerId?.() !== userId) return [];
+    return canonicalStateStore.getOutbox(userId).filter(m=>m.retryState==="conflict");
+  }
+
+  async function reviewNextConflict() {
+    const target = recordConflicts()[0];
+    if (!target) return;
+    const token = captureAccountOperation(target.ownerId);
+    const panel = accountDialog.querySelector("#hh-record-values");
+    const current = () => isAccountOperationCurrent(token,target.ownerId) && !accountDialog.hidden &&
+      canonicalStateStore.activeOwnerId() === target.ownerId;
+    panel.textContent = "Loading current cloud record…";
+    try {
+      const review = await normalizedRollout.reviewRecord(target.mutationId);
+      if (!current()) return;
+      const title = document.createElement("strong");
+      title.textContent = review.name+" · "+review.domain;
+      panel.replaceChildren(title);
+      const help = document.createElement("p");
+      help.textContent = "Choose which changes to keep where values conflict. Separate edits are preserved when a common baseline is available.";
+      panel.appendChild(help);
+      for (const [choice,label] of [["local","This device"],["cloud","Cloud"]]) {
+        const pre = document.createElement("pre");
+        pre.style.cssText = "white-space:pre-wrap;overflow-wrap:anywhere;max-height:12rem;overflow:auto;text-align:left";
+        const deleted = review[choice] === undefined;
+        pre.textContent = label+"\n"+(deleted ? "Deleted" : JSON.stringify(review[choice],null,2));
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = deleted ? "Keep deletion" : "Use changes from "+label;
+        button.className = "hh-conflict-"+choice;
+        button.addEventListener("click", async () => {
+          if (!current()) return;
+          if ((deleted || review.local === undefined || review.cloud === undefined) &&
+              !window.confirm(deleted ? "Confirm deletion of this record?" : "Restore this record despite its deletion?")) return;
+          panel.querySelectorAll("button").forEach(b=>{b.disabled=true;});
+          try {
+            await normalizedRollout.reviewRecord(target.mutationId,{review,choice});
+            if (!current()) return;
+            panel.replaceChildren();
+            window.HerdHarborApp?.refresh?.();
+            await syncNow();
+          } catch (error) {
+            if (current()) panel.textContent = error.message || "Reopen sync review to retry.";
+          }
+        });
+        panel.append(pre,button);
+      }
+    } catch (error) {
+      if (current()) panel.textContent = error.message || "Could not load cloud record. Reconnect to retry.";
+    }
+  }
+
   function updateConflictControls() {
     if (!accountDialog) return;
     const controls = accountDialog.querySelector("#hh-conflict-actions");
     if (controls) controls.hidden = !syncConflict;
+    const review = accountDialog.querySelector("#hh-record-review");
+    if (review) {
+      review.hidden = !recordConflicts().length;
+      if (review.hidden) review.querySelector("#hh-record-values")?.replaceChildren();
+    }
   }
 
   async function downloadSafetyBackup() {
@@ -3843,7 +3909,7 @@
         !allowAnimalStateTransition(
           conflict.localRaw,
           deviceCloudRaw,
-          "Cloud copy was not selected: it would exceed HerdHarbor Junior's limit of 5 active animals."
+          "Cloud copy was not selected: it would exceed the current membership limit of 5 independent animals.", "cloud"
         )
       ) {
         return false;
@@ -3918,6 +3984,10 @@
             <p>No verified cloud copy exists. Use the original device and download a separate safety backup before importing. Other devices may contain different offline records.</p>
             <button id="hh-auth-only-claim" class="hh-conflict-local" type="button">Import this device's records to cloud</button>
           </div>
+          <div id="hh-record-review" class="hh-conflict-actions" hidden>
+            <button id="hh-review-record" class="hh-conflict-cloud" type="button">Review next cloud conflict</button>
+            <div id="hh-record-values" aria-live="polite"></div>
+          </div>
           <div id="hh-conflict-actions" class="hh-conflict-actions" hidden>
             <p>Both copies are protected. Choose which version should become the current record set.</p>
             <button id="hh-keep-local" class="hh-conflict-local" type="button">Keep this device's records</button>
@@ -3955,6 +4025,7 @@
         finally { button.disabled = false; }
       });
 
+      accountDialog.querySelector("#hh-review-record")?.addEventListener("click",reviewNextConflict);
       accountDialog.querySelector("#hh-keep-local").addEventListener("click", async () => {
         await resolveConflict("local");
       });
@@ -3965,16 +4036,27 @@
 
       accountDialog.querySelector("#hh-sign-out").addEventListener("click", async () => {
         const userId = session?.user?.id;
+        const signOutToken = captureAccountOperation(userId);
         const hasUnsyncedChanges = hasPendingCloudMutations(userId);
+        let retainConflicts = false;
         if (hasUnsyncedChanges && !(await syncNow())) {
-          setSyncState(
-            "Sign-out paused to protect unsynced records. Reconnect and try Save to cloud now.",
-            "error"
-          );
-          return;
+          if (!isAccountOperationCurrent(signOutToken,userId)) return;
+          retainConflicts = !syncConflict && recordConflicts(userId).length > 0 &&
+            window.confirm("Keep unresolved changes on this device and sign out? Sign back into this account here to finish. Clearing browser data will remove pending changes.");
+          if (!retainConflicts) {
+            setSyncState(
+              "Sign-out paused to protect unsynced records. Reconnect and try Save to cloud now.", "error");
+            return;
+          }
         }
+        if (!isAccountOperationCurrent(signOutToken,userId)) return;
+        const protectedRaw = activeStateRaw();
+        const pendingIds = retainConflicts ? JSON.stringify(canonicalStateStore.getOutbox(userId)) : "";
         const preserved = await preserveActiveForUser(userId, "Local copy retained at sign out");
-        if (!preserved) {
+        if (!isAccountOperationCurrent(signOutToken,userId)) return;
+        if (!preserved || protectedRaw !== activeStateRaw() || (retainConflicts && (
+            !protectedRaw || originalGetItem.call(localStorage, cacheKey(userId)) !== protectedRaw ||
+            JSON.stringify(canonicalStateStore.getOutbox(userId)) !== pendingIds))) {
           setSyncState(
             "Sign-out stopped because HerdHarbor could not verify a local recovery copy. Free storage space and try again; your current records remain open.",
             "error"
@@ -4158,7 +4240,7 @@
         !allowAnimalStateTransition(
           activeRaw,
           deviceCloudRaw,
-          "Cloud load paused: the incoming records would exceed HerdHarbor Junior's limit of 5 active animals."
+          "Cloud load paused: the incoming records would exceed the current membership limit of 5 independent animals.", "cloud"
         )
       ) {
         unlockApp();
@@ -4358,14 +4440,14 @@
           !allowAnimalStateTransition(
             activeRaw,
             deviceCloudRaw,
-            "Cloud load paused: the incoming records would exceed HerdHarbor Junior's limit of 5 active animals."
+            "Cloud load paused: the incoming records would exceed the current membership limit of 5 independent animals.", "cloud"
           )
         ) {
           await markConflict(
             userId,
             activeRaw,
             data,
-            "Cloud load paused because the incoming records would exceed HerdHarbor Junior's limit of 5 active animals."
+            "Cloud load paused because the incoming records would exceed the current membership limit of 5 independent animals."
           );
           if (!isCurrentHydration()) return staleHydration();
           unlockApp();
@@ -5030,7 +5112,7 @@
     getSyncState: () => syncState,
     getSyncDetails,
     hasUnsyncedChanges: () => hasPendingAuthoritativeCloudMutations(session?.user?.id),
-    hasConflict: () => Boolean(syncConflict),
+    hasConflict: () => Boolean(syncConflict || recordConflicts().length),
     downloadSafetyBackup,
     requestAccountDeletion,
     getAccessProfile: () => ({ ...(accessProfile || fallbackAccessProfile()) }),

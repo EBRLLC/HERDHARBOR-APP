@@ -130,12 +130,29 @@
     const species = speciesKey(animal);
     const attribution = ["breeder-attributed","dna-confirmed"].includes(status) &&
       !!clean(animal?.paternityEvidence?.reference || animal?.parentageEvidenceRef);
-    if (species === "cat" && clean(animal?.sourceBirthId) && !attribution) return true;
+    if (["breeder-attributed","dna-confirmed"].includes(status) && !attribution) return true;
+    if (["cat","cavy"].includes(species) && (clean(animal?.sourceBirthId) || animal.birthProvenance) && !attribution) return true;
     const candidates = [...new Set((Array.isArray(animal?.potentialSireIds) ? animal.potentialSireIds : []).map(clean).filter(Boolean))];
-    if (species === "cat" && candidates.length > 1 && !attribution) return true;
+    if (["cat","cavy"].includes(species) && candidates.length > 1 && !attribution) return true;
     // An explicitly attributed sire may coexist with other recorded candidates.
     return candidates.length > 0 && (!candidates.includes(clean(animal?.sireId)) ||
       (candidates.length > 1 && !["breeder-attributed", "dna-confirmed", "confirmed", "verified"].includes(status)));
+  }
+
+  function sireLabel(animal, sire) {
+    const status = clean(animal?.paternityStatus).toLowerCase();
+    if (status === "disputed") return "Disputed parentage";
+    if (animal?.sireId && sire === null) return "Missing linked record";
+    const uncertain = uncertainSire(animal, sire);
+    if (!uncertain && animal?.sireId) {
+      if (status === "dna-confirmed") return "DNA-confirmed sire (breeder record)";
+      if (status === "breeder-attributed" || animal.canineParentage?.status === "breeder_confirmed") return "Breeder-attributed sire";
+    }
+    if (status === "unresolved-multiple-sires" || new Set(Array.isArray(animal?.potentialSireIds) ? animal.potentialSireIds : []).size > 1) return "Multiple potential sires";
+    if (status === "unresolved" || (uncertain && ["dna-confirmed","breeder-attributed"].includes(status))) return "Unresolved parentage";
+    if (status === "unknown") return "Unknown sire";
+    if (animal?.sireId || animal?.potentialSireIds?.length || status === "recorded-unverified") return "Recorded — unverified";
+    return "Unknown sire";
   }
 
   function makeNode({ path, generation, relation, status, animal = null, referenceId = "", repeatOf = "", issue = "" }) {
@@ -313,6 +330,12 @@
           }
         }
 
+        if (relation.key === "sire" && current.animal && !overridePresent &&
+            (conflict === "uncertain-sire" || (!conflict && parsed.kind !== "malformed" && child.status !== "cycle"))) {
+          child.parentageLabel = sireLabel(current.animal, resolved);
+          if (parsed.kind === "empty" && child.parentageLabel !== "Unknown sire")
+            issues.push({type:"uncertain-sire",key,referenceId:"",message:child.parentageLabel});
+        }
         nodes.push(child);
         byKey[key] = child;
         const traversableAnimal = child.status === "known" || child.status === "repeat"
@@ -806,6 +829,8 @@
     DEFAULT_GENERATIONS,
     MAX_GENERATIONS,
     RELATIONS,
+    uncertainSire,
+    sireLabel,
     identityForAnimal,
     normalizeGenerations,
     slotKey,

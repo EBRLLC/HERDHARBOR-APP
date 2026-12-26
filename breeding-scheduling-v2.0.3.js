@@ -9,17 +9,17 @@
   // https://www.merckvetmanual.com/reproductive-system/reproductive-system-introduction/the-reproductive-system-in-animals
   // https://www.merckvetmanual.com/multimedia/table/physiological-data-for-guinea-pigs
   const RULES = Object.freeze({
-    Rabbit: {gestationDays:31,minDays:30,maxDays:33,checkDays:14,prepareDaysBefore:3,birthLabel:"kindling",prepareLabel:"Place nest box"},
-    Dog: {gestationDays:63,minDays:58,maxDays:72,checkDays:28,prepareDaysBefore:7,birthLabel:"whelping",prepareLabel:"Prepare whelping area"},
-    Cat: {gestationDays:65,minDays:63,maxDays:71,checkDays:25,prepareDaysBefore:7,birthLabel:"queening",prepareLabel:"Prepare kittening area"},
-    Cavy: {gestationDays:68,minDays:59,maxDays:72,checkDays:25,prepareDaysBefore:7,birthLabel:"farrowing",prepareLabel:"Prepare birthing area"},
-    Cattle: {gestationDays:283,minDays:271,maxDays:291,checkDays:30,prepareDaysBefore:14,birthLabel:"calving",prepareLabel:"Prepare calving area"},
-    Goat: {gestationDays:150,minDays:146,maxDays:155,checkDays:30,prepareDaysBefore:14,birthLabel:"kidding",prepareLabel:"Prepare kidding area"},
-    Sheep: {gestationDays:147,minDays:143,maxDays:151,checkDays:30,prepareDaysBefore:14,birthLabel:"lambing",prepareLabel:"Prepare lambing area"},
-    Pig: {gestationDays:114,minDays:110,maxDays:116,checkDays:28,prepareDaysBefore:7,birthLabel:"farrowing",prepareLabel:"Prepare farrowing area"},
-    Horse: {gestationDays:340,minDays:320,maxDays:360,checkDays:45,prepareDaysBefore:21,birthLabel:"foaling",prepareLabel:"Prepare foaling area"}
+    Rabbit: {weanDays:42,gestationDays:31,minDays:30,maxDays:33,checkDays:14,prepareDaysBefore:3,birthLabel:"kindling",prepareLabel:"Place nest box"},
+    Dog: {weanDays:56,gestationDays:63,minDays:58,maxDays:72,checkDays:28,prepareDaysBefore:7,birthLabel:"whelping",prepareLabel:"Prepare whelping area"},
+    Cat: {weanDays:56,gestationDays:65,minDays:63,maxDays:71,checkDays:25,prepareDaysBefore:7,birthLabel:"queening",prepareLabel:"Prepare kittening area"},
+    Cavy: {weanDays:21,gestationDays:68,minDays:59,maxDays:72,checkDays:25,prepareDaysBefore:7,birthLabel:"farrowing",prepareLabel:"Prepare birthing area"},
+    Cattle: {weanDays:205,gestationDays:283,minDays:271,maxDays:291,checkDays:30,prepareDaysBefore:14,birthLabel:"calving",prepareLabel:"Prepare calving area"},
+    Goat: {weanDays:60,gestationDays:150,minDays:146,maxDays:155,checkDays:30,prepareDaysBefore:14,birthLabel:"kidding",prepareLabel:"Prepare kidding area"},
+    Sheep: {weanDays:60,gestationDays:147,minDays:143,maxDays:151,checkDays:30,prepareDaysBefore:14,birthLabel:"lambing",prepareLabel:"Prepare lambing area"},
+    Pig: {weanDays:56,gestationDays:114,minDays:110,maxDays:116,checkDays:28,prepareDaysBefore:7,birthLabel:"farrowing",prepareLabel:"Prepare farrowing area"},
+    Horse: {weanDays:180,gestationDays:340,minDays:320,maxDays:360,checkDays:45,prepareDaysBefore:21,birthLabel:"foaling",prepareLabel:"Prepare foaling area"}
   });
-  const aliases = Object.freeze({"rabbit":"Rabbit","rabbits":"Rabbit","dog":"Dog","dogs":"Dog","cat":"Cat","cats":"Cat","feline":"Cat","cavy":"Cavy","cavies":"Cavy","guinea pig":"Cavy","guinea pigs":"Cavy","cattle":"Cattle","cow":"Cattle","goat":"Goat","goats":"Goat","sheep":"Sheep","pig":"Pig","pigs":"Pig","swine":"Pig","horse":"Horse","horses":"Horse"});
+  const aliases = Object.freeze({"rabbit":"Rabbit","rabbits":"Rabbit","dog":"Dog","dogs":"Dog","canine":"Dog","cat":"Cat","cats":"Cat","feline":"Cat","cavy":"Cavy","cavies":"Cavy","guinea-pig":"Cavy","guinea pig":"Cavy","guinea pigs":"Cavy","cattle":"Cattle","cow":"Cattle","goat":"Goat","goats":"Goat","sheep":"Sheep","pig":"Pig","pigs":"Pig","swine":"Pig","horse":"Horse","horses":"Horse"});
   const canonicalSpecies = value => aliases[String(value || "").trim().toLowerCase()] || String(value || "");
   function parsedDate(input) {
     const value = String(input || "");
@@ -32,6 +32,15 @@
     if (!date || !Number.isFinite(days)) return "";
     date.setUTCDate(date.getUTCDate() + days);
     return date.toISOString().slice(0,10);
+  }
+  // Planning only. Never derive an actual weaning outcome from a reminder.
+  function planWeaning(species, birthDate, previous = {}, selected) {
+    const days = RULES[canonicalSpecies(species)]?.weanDays;
+    if (selected !== undefined && selected !== previous.expectedWeanDate)
+      return {expectedWeanDate:selected, weanDateSource:selected ? "manual" : "disabled"};
+    if (previous.weanDateSource === "disabled" || (previous.expectedWeanDate && previous.weanDateSource !== "default"))
+      return {expectedWeanDate:previous.expectedWeanDate || "",weanDateSource:previous.weanDateSource || "manual"};
+    return {expectedWeanDate:plusDays(birthDate, days),weanDateSource:"default"};
   }
   function schedule(animal, breedingDate, overrides = {}) {
     const species = canonicalSpecies(animal?.species);
@@ -51,5 +60,5 @@
     if (statuses.some(x=>/\b(sold|transferred)\b/.test(x))) return {eligible:false,reason:"Animal is no longer recorded as part of the active breeding herd."};
     return {eligible:true,reason:"Eligibility still requires species-specific health and maturity review."};
   }
-  return Object.freeze({VERSION:"2.0.3",RULES,canonicalSpecies,plusDays,schedule,pairingEligibility});
+  return Object.freeze({VERSION:"2.0.3",RULES,canonicalSpecies,plusDays,planWeaning,schedule,pairingEligibility});
 });

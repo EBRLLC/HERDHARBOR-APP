@@ -129,6 +129,11 @@ function normalizeTransferCategories(value: unknown) {
 
 function sanitizeAnimal(value: unknown, categories = DEFAULT_TRANSFER_CATEGORIES) {
   const animal = value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+  const parent = (animal.canineParentage || {}) as Record<string, unknown>;
+  const evidence = (animal.paternityEvidence || {}) as Record<string, unknown>;
+  const candidates = Array.isArray(animal.potentialSireIds) ? animal.potentialSireIds : [];
+  const reference = clean(evidence.reference, 500);
+  const ref = (parent.sireRef || {}) as Record<string, unknown>;
   return {
     id: clean(animal.id, 160),
     name: clean(animal.name, 160),
@@ -146,6 +151,17 @@ function sanitizeAnimal(value: unknown, categories = DEFAULT_TRANSFER_CATEGORIES
     variety: clean(animal.variety, 160),
     sireId: clean(animal.sireId, 160),
     damId: clean(animal.damId, 160),
+    paternityStatus: clean(animal.paternityStatus, 80),
+    potentialSireIds: [...new Set(candidates.map(id => clean(id, 160)).filter(Boolean))],
+    parentageEvidenceRef: clean(animal.parentageEvidenceRef, 500),
+    paternityEvidence: reference ? { reference, basis: clean(evidence.basis, 80), recordedAt: clean(evidence.recordedAt, 40) } : null,
+    birthRecorded: Boolean(animal.sourceBirthId || animal.birthRecorded || animal.birthProvenance),
+    externalStudId: clean(animal.externalStudId, 160),
+    canineParentage: animal.canineParentage ? {
+      status: clean(parent.status, 80), damId: clean(parent.damId, 160),
+      sireRef: { type: clean(ref.type, 40), id: clean(ref.id, 160) },
+      evidenceNote: clean(parent.evidenceNote, 2000)
+    } : null,
     genetics: categories.genetics ? sanitizeGenetics(animal.genetics) : null,
     ownershipHistory: categories.ownershipHistory ? sanitizeOwnershipHistory(animal.ownershipHistory) : []
   };
@@ -206,7 +222,7 @@ async function authoritativeTransferAnimals(admin: Admin, userId: string, subjec
     const next: string[] = [];
     for (const id of frontier) {
       const animal = byId.get(id);
-      for (const rawParent of [animal?.sireId, animal?.damId]) {
+      for (const rawParent of [animal?.sireId, animal?.damId, ...(Array.isArray(animal?.potentialSireIds) ? animal.potentialSireIds : [])]) {
         const parentId = clean(rawParent, 160);
         if (!parentId || included.has(parentId) || !byId.has(parentId)) continue;
         included.add(parentId);

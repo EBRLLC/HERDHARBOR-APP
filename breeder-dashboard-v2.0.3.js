@@ -122,18 +122,27 @@ function panelHtml(state,escapeHtml,formatDate,today=""){
  const result=build(state,{today});
  const overdue=result.calendar.filter(x=>x.status==="overdue");
  const upcoming=result.calendar.filter(x=>x.status!=="overdue");
- const events=[...overdue.slice(-4),...upcoming.slice(0,8)];
+ const names=new Map(arr(state?.animals).map(a=>[a.id,a.name||a.tag||"Unnamed animal"]));
+ const events=[...overdue.slice(0,4),...upcoming.slice(0,8)];
+ const action=x=>{
+  const kind=x.source==="task"?"task":x.source==="breeding"?"breeding":"animal";
+  const id=kind==="task"?x.id.slice(5):kind==="breeding"?x.id.slice(9,x.id.lastIndexOf(":")):x.animalId;
+  const name=names.get(x.animalId);
+  const label=name?x.label+" · "+name:x.label;
+  return '<button type="button" class="button button-ghost button-small" data-record-kind="'+kind+'" data-record-key="'+esc(id).replace(/"/g,"&quot;")+'">'+esc(label)+'</button>';
+ };
+ const rows=items=>items.map(x=>'<tr><td>'+esc(fmt(x.date))+'</td><td>'+esc(x.species)+'</td><td>'+action(x)+'</td><td>'+esc(x.evidence.replace(/-/g," "))+'</td><td>'+esc(x.status)+'</td></tr>').join("");
  const growth=growthReport(state),recentGrowth=growth.latestByAnimal.slice(0,6);
  const litters=Object.entries(result.birthsBySpecies).sort((a,b)=>a[0].localeCompare(b[0]));
  return '<section class="panel" data-hh-breeder-dashboard aria-label="Unified breeding calendar" style="margin-bottom:20px">'+
  '<div class="panel-header"><div><h3>Unified breeding calendar</h3><small>Breeder-entered dates, follow-ups & estimates across species</small></div></div>'+
  (events.length?'<div class="data-table-wrap"><table class="data-table compact-table"><thead><tr><th>Date</th><th>Species</th><th>Next action</th><th>Basis</th><th>Status</th></tr></thead><tbody>'+
- events.map(x=>'<tr><td>'+esc(fmt(x.date))+'</td><td>'+esc(x.species)+'</td><td>'+esc(x.label)+'</td><td>'+esc(x.evidence.replace(/-/g," "))+'</td><td>'+esc(x.status)+'</td></tr>').join("")+
- '</tbody></table></div>':'<p class="muted">No upcoming breeder events recorded.</p>')+
+ rows(events)+'</tbody></table></div>':'<p class="muted">No upcoming breeder events recorded.</p>')+
+ (overdue.length>4?'<details><summary>Show '+(overdue.length-4)+' more overdue items</summary><div class="data-table-wrap"><table class="data-table compact-table"><tbody>'+rows(overdue.slice(4))+'</tbody></table></div></details>':'')+
  (litters.length?'<h4>Recorded litter outcomes</h4><div class="data-table-wrap"><table class="data-table compact-table"><thead><tr><th>Species</th><th>Litters</th><th>Born alive</th><th>Weaned</th></tr></thead><tbody>'+
  litters.map(([key,row])=>'<tr><td>'+esc(key)+'</td><td>'+row.litters+'</td><td>'+row.bornAlive+'</td><td>'+row.weaned+'</td></tr>').join("")+'</tbody></table></div>':'')+
- (recentGrowth.length?'<h4>Latest offspring weights</h4><div class="data-table-wrap"><table class="data-table compact-table"><thead><tr><th>Animal ID</th><th>Species</th><th>Date</th><th>Weight (g)</th></tr></thead><tbody>'+
- recentGrowth.map(row=>'<tr><td>'+esc(row.animalId)+'</td><td>'+esc(row.species)+'</td><td>'+esc(fmt(row.date))+'</td><td>'+row.grams+'</td></tr>').join("")+'</tbody></table></div>':'')+
+ (recentGrowth.length?'<h4>Latest offspring weights</h4><div class="data-table-wrap"><table class="data-table compact-table"><thead><tr><th>Animal</th><th>Species</th><th>Date</th><th>Weight (g)</th></tr></thead><tbody>'+
+ recentGrowth.map(row=>'<tr><td>'+action({source:"growth",label:"Weight",animalId:row.animalId})+'</td><td>'+esc(row.species)+'</td><td>'+esc(fmt(row.date))+'</td><td>'+row.grams+'</td></tr>').join("")+'</tbody></table></div>':'')+
  '<p class="muted">Dates are planning estimates. They do not establish pregnancy, paternity or veterinary diagnoses.</p>'+
  (result.review.length?'<p class="muted">Records needing identity review: '+result.review.length+'</p>':'')+
  '</section>';

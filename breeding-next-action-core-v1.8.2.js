@@ -70,7 +70,12 @@
   }
   function derivedWeanDate(state,litter){
     const explicit=dateOnly(litter?.expectedWeanDate);if(explicit)return explicit;
-    const defaults=speciesDefaults(speciesForLitter(state,litter));
+    if (litter?.weanDateSource === "disabled") return "";
+    const species = speciesForLitter(state,litter);
+    const planner = globalThis.HerdHarborBreedingSchedule203 ||
+      (typeof require === "function" ? require("./breeding-scheduling-v2.0.3.js") : null);
+    if (planner?.planWeaning) return planner.planWeaning(species,litter.birthDate,litter).expectedWeanDate;
+    const defaults=speciesDefaults(species);
     return defaults&&litter?.birthDate?addDays(litter.birthDate,defaults.weaningDay):"";
   }
   // Sales are linked by immutable animal IDs, never by a name or tag.

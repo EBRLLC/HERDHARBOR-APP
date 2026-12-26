@@ -97,12 +97,16 @@ test("browser/runtime contract opens, edits, saves, reopens, renders Pair Analys
   storage.set("herdharbor_pre_alpha_v1",JSON.stringify({animals:[ancestor,buck,doe,kit],births:[],litters:[]}));
   const localStorage={getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,String(v))};
   const sandbox={window:{HerdHarborBreedingIntelligenceCore:Engine,HerdHarborBuild:{version:"1.6.5"}},document,localStorage,MutationObserver:class{observe(){}},console,setTimeout,clearTimeout};sandbox.window.window=sandbox.window;
+  localStorage.removeItem = key => storage.delete(key);
+  const canonical = require("../herdharbor-state-store-v1.8.4.js").create({storage:localStorage});
+  sandbox.window.HerdHarborApp = {getState:canonical.getState, commitState:next=>canonical.commit(next).ok};
   vm.runInNewContext(uiSource,sandbox,{filename:"rabbit-genetics-ui-advanced-v1.6.1.js"});
   const api=sandbox.window.HerdHarborRabbitGeneticsV2;assert.ok(api?.openProfile);assert.ok(api?.openPrediction);
   let opened=api.openProfile("buck");assert.ok(opened);for(const locus of Engine.EDITABLE_LOCI)assert.match(opened.innerHTML,new RegExp(`data-locus="${locus}"`),locus+" editor is rendered");
   const edits={loci:{}};for(const locus of Engine.EDITABLE_LOCI){const alleles=Engine.LOCI[locus].dominance;edits.loci[locus]={alleles:[alleles[0],alleles[Math.min(1,alleles.length-1)]],status:"confirmed",source:"breeder",note:`${locus} contract edit`};}
   await api.saveProfileEdits("buck",edits);
   const saved=JSON.parse(localStorage.getItem("herdharbor_pre_alpha_v1")),savedBuck=saved.animals.find(a=>a.id==="buck");
+  assert.ok(canonical.getOutbox().some(row=>row.domain==="animals" && row.recordId==="buck"));
   const provenanceBefore = savedBuck.genetics.history.length;
   await api.saveProfileEdits("buck",edits);
   const savedAgain = JSON.parse(localStorage.getItem("herdharbor_pre_alpha_v1")).animals.find(a=>a.id==="buck");

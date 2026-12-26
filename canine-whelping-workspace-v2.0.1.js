@@ -87,13 +87,17 @@
     const litter = next.litters.find(row => row.id === id || row.canineWhelpingId === id);
     const litterId = litter?.id || id;
     const offspringIds = [...new Set(arr(litter?.offspringIds).map(String))];
+    const schedule = globalThis.HerdHarborBreedingSchedule203 ||
+      (typeof require === "function" ? require("./breeding-scheduling-v2.0.3.js") : null);
+    const weaning = schedule?.planWeaning("Dog", input.birthDate, litter,
+      !litter && !input.expectedWeanDate ? undefined : input.expectedWeanDate);
     const genericLitter = {
       ...(litter || {}), id: litterId, species: "Dog", canineWhelping: true, canineWhelpingId: id,
       damId: livePlan.damId, sireId: checked.sireRef.type === "owned_dog" ? checked.sireRef.id : "",
       birthDate: input.birthDate, birthTime: clean(input.time), birthType: input.method,
       bornAlive: String(Number(input.bornAlive)), stillborn: String(Number(input.stillborn)),
       lostBeforeWeaning: String(Number(input.neonatalLosses)), weaned: String(litter?.weaned || 0),
-      expectedWeanDate: Object.hasOwn(input, "expectedWeanDate") ? clean(input.expectedWeanDate) : (litter?.expectedWeanDate || ""), followUpDate: litter?.followUpDate || "",
+      ...(weaning || {expectedWeanDate:clean(input.expectedWeanDate)}), followUpDate: litter?.followUpDate || "",
       litterName: clean(input.litterName), notes: clean(input.notes), offspringIds,
       createdAt: litter?.createdAt || now, updatedAt: now
     };
@@ -129,10 +133,10 @@
       next.tasks.filter(task => task.id === `task_canine_whelping_${safe(id)}_custom` && !task.completed)
         .forEach(task => Object.assign(task, { completed: true, completedAt: now, updatedAt: now, completionReason: "canine_reminder_removed" }));
     }
-    if (input.expectedWeanDate) {
+    if (genericLitter.expectedWeanDate && Number(input.bornAlive) > Number(input.neonatalLosses || 0) + Number(genericLitter.weaned)) {
       const taskId = `task_canine_whelping_${safe(id)}_weaning`;
       const task = next.tasks.find(row => row.id === taskId);
-      const values = { id: taskId, title: "Owner-scheduled puppy weaning follow-up", category: "Canine puppy care", dueDate: input.expectedWeanDate,
+      const values = { id: taskId, title: genericLitter.weanDateSource === "default" ? "Review puppy weaning readiness" : "Owner-scheduled puppy weaning follow-up", category: "Canine puppy care", dueDate: genericLitter.expectedWeanDate,
         animalId: livePlan.damId, sourceType: "canine_whelping", sourceRecordId: id, reminderType: "owner_scheduled_weaning" };
       if (task) {
         const rescheduled = task.dueDate !== values.dueDate || task.title !== values.title || task.completionReason === "canine_reminder_removed";

@@ -763,7 +763,7 @@
     return stableStringify(left) === stableStringify(right);
   }
 
-  function threeWayMergeJson(base, local, remote, path = "$") {
+  function threeWayMergeJson(base, local, remote, path = "$", preference = "") {
     function mergeNode(baseValue, localValue, remoteValue, currentPath) {
       if (sameMergeValue(localValue, remoteValue)) {
         return { value: localValue === MISSING ? MISSING : cloneJson(localValue, "merged value"), conflicts: [] };
@@ -796,8 +796,9 @@
         return { value: output, conflicts };
       }
 
+      const selected = preference === "cloud" ? remoteValue : localValue;
       return {
-        value: cloneJson(localValue === MISSING ? null : localValue, "conflicted local value"),
+        value: selected === MISSING && preference ? MISSING : cloneJson(selected === MISSING ? null : selected, "conflicted value"),
         conflicts: [currentPath]
       };
     }

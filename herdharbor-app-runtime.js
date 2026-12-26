@@ -653,9 +653,9 @@
       ?? !["Sold", "Deceased", "Archived", "Ancestor Only"].includes(animal.status));
   }
 
-  function allowsAnimalTransition(beforeAnimals, afterAnimals) {
+  function allowsAnimalTransition(beforeAnimals, afterAnimals, next = state) {
     const policy = typeof window !== "undefined" ? window.HerdHarborMembership?.enforceAnimalTransition : null;
-    return typeof policy === "function" ? policy(beforeAnimals, afterAnimals) : true;
+    return typeof policy === "function" ? policy(beforeAnimals, afterAnimals, state, next) : true;
   }
 
   function transactionSpecies(transaction) {
@@ -1264,6 +1264,21 @@
       </div>`;
   }
 
+  function openDashboardRecord(kind,id) {
+    if (kind === "task") {
+      const task = state.tasks.find(row => row.id === id);
+      if (task) {
+        if (task.sourceType === "birth" && state.litters.some(l => l.id === task.sourceRecordId)) return openLitterForm(task.sourceRecordId);
+        if (task.sourceType === "breeding" && state.breedings.some(b => b.id === task.sourceRecordId)) return openBreedingForm(task.sourceRecordId);
+        if (/health/i.test(task.category || "") && animalById(task.animalId)) return openAnimalDetail(task.animalId);
+        return openTaskForm(id);
+      }
+    }
+    if (kind === "animal" && animalById(id)) return openAnimalDetail(id);
+    if (kind === "breeding" && state.breedings.some(b=>b.id===id)) return openBreedingForm(id);
+    toast("This record is no longer available. Refresh the dashboard.", "info");
+  }
+
   function renderDashboard() {
     taskRuntime().syncDerivedAutomation();
     const activeAnimalCount = activeAnimals().length;
@@ -1287,6 +1302,7 @@
       } else if (task.dueDate > today) {
         const recurrence = taskRecurrenceLabel(task);
         upcomingCandidates.push({
+          recordKind:"task", recordKey: task.id,
           title: task.title,
           subtitle: `${task.category || "Task"} · ${formatDate(task.dueDate)}${recurrence ? ` · ${recurrence}` : ""}`,
           date: task.dueDate,
@@ -1305,6 +1321,7 @@
         dueSoon += 1;
       }
       upcomingCandidates.push({
+        recordKind:"breeding", recordKey:breeding.id,
         title: `${animalName(breeding.femaleId)} × ${animalName(breeding.maleId)}`,
         subtitle: `Due ${formatDate(breeding.dueDate)}`,
         date: breeding.dueDate,
@@ -1367,7 +1384,7 @@
           <div class="list-item">
             <input class="task-check" type="checkbox" data-dashboard-task="${task.id}" aria-label="Complete ${esc(task.title)}">
             <div class="list-item-main">
-              <strong>${esc(task.title)}</strong>
+              <button type="button" class="button button-ghost button-small" data-record-kind="task" data-record-key="${esc(encodeURIComponent(task.id))}">${esc(task.title)}</button>
               <span>${esc(task.category || "Task")} · ${formatDate(task.dueDate)}${task.animalId ? ` · ${esc(animalName(task.animalId))}` : ""}${taskRecurrenceLabel(task) ? ` · ${esc(taskRecurrenceLabel(task))}` : ""}</span>
             </div>
             <span class="badge ${task.dueDate < today ? "danger" : "green"}">${task.dueDate < today ? "Overdue" : "Today"}</span>
@@ -1380,7 +1397,7 @@
             <h3>Upcoming</h3>
             <small>Tasks and breeding dates</small>
           </div>
-          ${upcoming.length ? `<div class="list">${upcoming.map((item) => listItemHtml(item)).join("")}</div>` : emptyState("Nothing is due yet.", "Add a breeding record or task to see upcoming dates.")}
+          ${upcoming.length ? `<div class="list">${upcoming.map((item) => item.recordKind ? `<button type="button" class="button button-ghost" data-record-kind="${item.recordKind}" data-record-key="${esc(encodeURIComponent(item.recordKey))}">${esc(item.title)} · ${esc(item.subtitle)}</button>` : listItemHtml(item)).join("")}</div>` : emptyState("Nothing is due yet.", "Add a breeding record or task to see upcoming dates.")}
         </div>
         <div class="panel">
           <div class="panel-header">
@@ -1400,6 +1417,8 @@
 
     $('[data-action="add-animal"]', $("#view-dashboard"))?.addEventListener("click", () => openAnimalForm());
     $('[data-action="add-task"]', $("#view-dashboard"))?.addEventListener("click", () => openTaskForm());
+    $$("[data-record-kind]", $("#view-dashboard")).forEach(button => button.addEventListener("click", () =>
+      openDashboardRecord(button.dataset.recordKind, button.closest("[data-hh-breeder-dashboard]") ? button.dataset.recordKey : decodeURIComponent(button.dataset.recordKey))));
     $("#dashboard-view-tasks")?.addEventListener("click", () => {
       taskRuntime().setFilterStatus("Today");
       navigate("tasks");
@@ -3812,7 +3831,7 @@
           const total = animalCount + breedingCount + birthCount + customerCount + saleCount + paymentCount + transactionCount + productionCount + annualPlanCount + healthCount;
 
           if (!allowsAnimalTransition(state.animals, [...state.animals, ...records.animals])) {
-            throw new Error("The spreadsheet would exceed the HerdHarbor Junior limit of 5 active animals. No spreadsheet records were imported.");
+            throw new Error("The spreadsheet would exceed the current membership limit of 5 active animals. No spreadsheet records were imported.");
           }
           state.animals.push(...records.animals);
           state.breedings.push(...breedingRecords);
@@ -4092,9 +4111,11 @@
   window.HerdHarborApp = Object.freeze({
     getState: () => state,
     applyVerifiedCloudState,
+    workspaceCurrent: () => !localStateLoadError && lastSavedRaw === canonicalStateStore?.getRaw?.(),
     commitState: (next, message = "") => {
       if (!next || typeof next !== "object") return false;
       if (next === state) return saveState(message);
+      if (Array.isArray(next.animals) && window.HerdHarborMembership?.enforceAnimalTransition?.(state.animals, next.animals, state, next) === false) return false;
       try {
         const assessment = window.HerdHarborBreedingIntegrity203?.validateMutation?.(state,next);
         if (!assessment?.ok) {
@@ -4110,6 +4131,7 @@
     },
     refresh: () => renderCurrentView(),
     toast,
+    openDashboardRecord,
     getAnimalById: animalById,
     getCurrentRoute: () => currentRoute,
     openAnimalEditor: (animalId) => animalProfileRuntime().openEditor(animalId),
