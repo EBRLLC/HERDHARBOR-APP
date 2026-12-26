@@ -684,6 +684,7 @@
       load,
       getState,
       getRaw,
+      activeOwnerId,
       getRevision,
       commit,
       clear,

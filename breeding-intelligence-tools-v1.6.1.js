@@ -41,7 +41,7 @@
     state[ROOT_KEY] = Object.assign({ version: 1, predictions: [], conflicts: [] }, state[ROOT_KEY], {
       updatedAt: new Date().toISOString()
     });
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    if (window.HerdHarborApp?.commitState?.(state) !== true) throw new Error("Unable to save records.");
     try {
       if (window.HerdHarborCloud?.syncNow) await window.HerdHarborCloud.syncNow();
     } catch (error) {

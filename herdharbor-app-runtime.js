@@ -4092,6 +4092,7 @@
   window.HerdHarborApp = Object.freeze({
     getState: () => state,
     applyVerifiedCloudState,
+    workspaceCurrent: () => !localStateLoadError && lastSavedRaw === canonicalStateStore?.getRaw?.(),
     commitState: (next, message = "") => {
       if (!next || typeof next !== "object") return false;
       if (next === state) return saveState(message);
