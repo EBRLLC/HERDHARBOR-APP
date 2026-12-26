@@ -144,6 +144,16 @@ test("legacy generic workflow does not assign an exact canine due date from mati
   const api = Runtime.create(baseDeps(state));
   assert.equal(api.breedingSchedule("dam", "2026-10-01").rule, null);
   assert.equal(api.breedingSchedule("dam", "2026-10-01").dueDate, "");
+  const priorPlanner = global.HerdHarborBreedingSchedule203;
+  try {
+    global.HerdHarborBreedingSchedule203 = require("../breeding-scheduling-v2.0.3.js");
+    const planned = api.breedingSchedule("dam", "2026-10-01");
+    assert.equal(planned.rule, null, "loaded shared scheduler must not bypass canine evidence rules");
+    assert.equal(planned.dueDate, "");
+  } finally {
+    if (priorPlanner === undefined) delete global.HerdHarborBreedingSchedule203;
+    else global.HerdHarborBreedingSchedule203 = priorPlanner;
+  }
   assert.ok(Runtime.GESTATION_RULES.Rabbit, "established rabbit timing remains unchanged");
   const importer = fs.readFileSync(path.join(__dirname, "..", "spreadsheet-import.js"), "utf8");
   assert.doesNotMatch(importer, /gestationDays\s*=\s*\{[^}]*Dog\s*:/);
