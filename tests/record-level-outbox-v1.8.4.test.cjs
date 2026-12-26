@@ -1061,3 +1061,54 @@ test("task burst does not bypass retry backoff for another task mutation", async
   assert.equal(h.recordStore.rowForLogical("tasks", "t4").payload.value.done, false);
   assert.equal(h.outbox().some((entry) => entry.recordId === "t4"), true);
 });
+
+
+test("coalesced offline litter creation and edits write both records and index atomically after restart", async () => {
+  const initial = animalState();
+  const h = await createHarness(initial, { online: false });
+  const added = clone(initial);
+  added.litters.push({ id: "l2", bornAlive: 3, lostBeforeWeaning: 0 });
+  h.save(added);
+  const edited = clone(added);
+  edited.litters[1].lostBeforeWeaning = 3;
+  h.save(edited);
+  assert.deepEqual(h.outbox().filter(m => m.recordId === "l2").map(m => m.operation), ["create", "update"]);
+  const restarted = await createHarness(initial, {
+    clock: h.clock, storage: h.storage, recordStore: h.recordStore,
+    baselineRows: h.baselineRows, baselineMetas: h.baselineMetas, online: true
+  });
+  const synced = await restarted.worker.drain();
+  assert.equal(synced.failed, 0);
+  assert.equal(restarted.outbox().length, 0);
+  assert.equal(restarted.recordStore.groupCalls.length, 1);
+  assert.equal(restarted.recordStore.groupCalls[0].length, 2);
+  const rows = await restarted.recordStore.list(Normalizer.namespace);
+  const reconstructed = Normalizer.reassembleAuthoritativeSnapshotWithMetadata(rows);
+  assert.deepEqual(reconstructed.snapshot, edited);
+});
+
+test("two coalesced new litters keep each intermediate cloud snapshot valid", async () => {
+  const initial = animalState();
+  const h = await createHarness(initial, { online: false });
+  const added = clone(initial);
+  added.litters.push({ id: "l2", bornAlive: 3 }, { id: "l3", bornAlive: 2 });
+  h.save(added);
+  const edited = clone(added);
+  edited.litters[1].lostBeforeWeaning = 3;
+  edited.litters[2].lostBeforeWeaning = 2;
+  h.save(edited);
+  const apply = h.recordStore.applyRecordMutationsAtomic.bind(h.recordStore);
+  let verified = 0;
+  h.recordStore.applyRecordMutationsAtomic = async input => {
+    const result = await apply(input);
+    Normalizer.reassembleAuthoritativeSnapshotWithMetadata(await h.recordStore.list(Normalizer.namespace));
+    verified++;
+    return result;
+  };
+  h.setOnline(true);
+  const synced = await h.worker.drain();
+  assert.equal(synced.failed, 0);
+  assert.equal(h.outbox().length, 0);
+  assert.equal(verified, 2);
+  assert.deepEqual(Normalizer.reassembleAuthoritativeSnapshotWithMetadata(await h.recordStore.list(Normalizer.namespace)).snapshot, edited);
+});

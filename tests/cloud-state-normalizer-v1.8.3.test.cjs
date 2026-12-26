@@ -333,3 +333,31 @@ test("authoritative reassembly still requires the checkpoint identity and suppor
     (error) => error?.code === "HH_NORMALIZED_FORMAT_UNSUPPORTED"
   );
 });
+
+
+test("update intent repairs missing membership without indexing another unsynced item or dropping remote members", () => {
+  const remote = { litters: [{ id: "existing" }, { id: "remote-only" }] };
+  const local = { litters: [{ id: "existing" }, { id: "new", lostBeforeWeaning: 3 }, { id: "pending" }] };
+  const base = api.mapLegacySnapshot(remote).records;
+  const p = api.planLogicalMutation(local, base, { domain: "litters", recordId: "new", operation: "update" });
+  assert.equal(p.operations.length, 2);
+  const after = new Map(base.map(row => [row.record_id, row]));
+  p.operations.forEach(op => after.set(op.row.record_id, op.row));
+  const actual = api.reassembleAuthoritativeSnapshotWithMetadata([...after.values()]).snapshot;
+  assert.deepEqual(actual.litters.map(item => item.id).sort(), ["existing", "new", "remote-only"]);
+  assert.equal(actual.litters.find(item => item.id === "new").lostBeforeWeaning, 3);
+});
+
+test("an already saved orphan is repaired by an index-only update without rewriting its payload", () => {
+  const old = { litters: [{ id: "existing" }] };
+  const local = { litters: [{ id: "existing" }, { id: "orphan", lostBeforeWeaning: 3 }] };
+  const base = [...api.mapLegacySnapshot(old).records];
+  const item = api.mapLegacySnapshot(local).records.find(row => row.payload?.value?.id === "orphan");
+  base.push(item);
+  assert.throws(() => api.reassembleAuthoritativeSnapshotWithMetadata(base), { code: "HH_NORMALIZED_ORPHAN_RECORD" });
+  const p = api.planLogicalMutation(local, base, { domain: "litters", recordId: "orphan", operation: "update" });
+  assert.equal(p.operations.length, 1);
+  assert.equal(p.operations[0].role, "domain-manifest");
+  const fixed = base.map(row => row.record_id === p.operations[0].row.record_id ? p.operations[0].row : row);
+  assert.deepEqual(api.reassembleAuthoritativeSnapshotWithMetadata(fixed).snapshot, local);
+});
