@@ -665,6 +665,19 @@
           conflictFields: Object.freeze(["$order.remote_members"])
         });
       }
+      // Ordering is not a membership mutation. A create may be deferred by
+      // retry/backoff while its later reorder is eligible to drain.
+      const confirmedIds = new Set(baselineIds);
+      if (currentIds.some(id => !confirmedIds.has(id) || !baseline.has(id) || rowDeletedAt(baseline.get(id)))) {
+        return Object.freeze({
+          namespace: NAMESPACE,
+          checksum: mapped.checksum,
+          recordCount: mapped.records.length,
+          operations: Object.freeze([]),
+          snapshotManifestChanged: true,
+          conflictFields: Object.freeze(["$order.pending_members"])
+        });
+      }
       if (currentArrayManifest) addPut(rowRecordId(currentArrayManifest), "domain-manifest");
     } else if (logicalId === "$section") {
       const ids = new Set([
