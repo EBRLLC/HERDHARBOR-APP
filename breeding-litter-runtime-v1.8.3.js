@@ -15,7 +15,7 @@
   const PREGNANCY_CHECK_OPTIONS = ["Not checked", "Positive", "Negative", "Inconclusive"];
   const BREEDING_METHOD_OPTIONS = ["Natural service", "Artificial insemination", "Embryo transfer", "Other"];
   const BIRTH_TYPE_OPTIONS = ["Unassisted", "Assisted", "Cesarean", "Induced", "Unknown"];
-  const schedule = root?.HerdHarborBreedingSchedule203;
+  const schedule = root?.HerdHarborBreedingSchedule203 || (typeof require === "function" ? require("./breeding-scheduling-v2.0.3.js") : null);
   const GESTATION_RULES = {
     Rabbit: { gestationDays: 31, checkDays: 14, prepareDaysBefore: 3, weanDays: 42, birthLabel: "kindling", prepareLabel: "Place nest box" },
     Cattle: { gestationDays: 283, checkDays: 30, prepareDaysBefore: 14, weanDays: 205, birthLabel: "calving", prepareLabel: "Prepare calving area" },
@@ -137,6 +137,7 @@
         if (!existing || existing.completed) return false;
         existing.completed = true;
         existing.completedAt = now;
+        existing.completionReason = "workflow_reminder_removed";
         existing.updatedAt = now;
         return true;
       }
@@ -153,7 +154,7 @@
         return true;
       }
       let changed = false;
-      if (existing.completed && !completed && existing.dueDate !== definition.dueDate) {
+      if (!completed && (schedule?.reminderShouldReopen?.(existing, definition.dueDate) || (existing.completed && existing.dueDate !== definition.dueDate))) {
         existing.completed = false;
         existing.completedAt = "";
         delete existing.completionReason;
@@ -168,6 +169,7 @@
       if (completed && !existing.completed) {
         existing.completed = true;
         existing.completedAt = now;
+        existing.completionReason = "workflow_lifecycle_complete";
         changed = true;
       }
       if (changed) existing.updatedAt = now;

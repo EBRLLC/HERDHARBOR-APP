@@ -97,9 +97,15 @@
       return ["exposure","mating"].includes(type) && planner.plusDays(e.date,rule.minDays)<=event.date &&
         planner.plusDays(e.endDate||e.date,rule.maxDays)>=event.date;
     });
+    const mode = clean(entry.weaningPlan);
+    if (mode && !["keep","default","disabled"].includes(mode)) return bad("Choose a valid weaning plan.");
+    if (entry.expectedWeanDate && ["default","disabled"].includes(mode)) return bad("Choose a custom date or a weaning plan option, not both.");
+    const weaning = mode==="disabled" ? {expectedWeanDate:"",weanDateSource:"disabled"} :
+      mode==="default" ? planner.planWeaning(dam.species,event.date) :
+      planner.planWeaning(dam.species,event.date,prior,entry.expectedWeanDate || undefined);
     const litter = {weaned:0,offspringIds:[],...prior,id,damId:dam.id,species:dam.species,
       birthDate:event.date, bornAlive:alive, stillborn:still, reproductionEventId:event.id, relatedReproductionEventIds:related.map(e=>e.id).filter(Boolean),
-      ...planner.planWeaning(dam.species,event.date,prior,entry.expectedWeanDate || undefined)};
+      ...weaning};
     event.litterId = id;
     event.bornAlive = alive; event.stillborn = still;
     const draft = {...state,litters:prior?litters.map(l=>l===prior?litter:l):[...litters,litter]};
@@ -115,8 +121,12 @@
       const values = {id:task?.id||taskId,title:"Review weaning readiness: "+(dam.name||dam.species),
         dueDate:litter.expectedWeanDate,animalId:dam.id,category:"Weaning",sourceType:"birth",
         sourceRecordId:id,reminderType:"weaning",recurrence:"None",updatedAt:now,
-        completed:done || Boolean(task?.completed && task.dueDate===litter.expectedWeanDate)};
+        completed:done || Boolean(task?.completed && !planner.reminderShouldReopen(task,litter.expectedWeanDate))};
       if (task && !values.completed) { task.completedAt=""; delete task.completionReason; }
+      if (task && done && !task.completed) {
+        task.completedAt=now;
+        task.completionReason=litter.expectedWeanDate?"workflow_lifecycle_complete":"workflow_reminder_removed";
+      }
       if(task)Object.assign(task,values);else tasks.push({...values,createdAt:now});
     }
     return {valid:true,issues:[],state:{...result.state,tasks},litter:result.litter};

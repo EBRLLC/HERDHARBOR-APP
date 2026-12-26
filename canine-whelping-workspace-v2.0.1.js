@@ -60,7 +60,7 @@
       if (!Number.isInteger(value) || value < 0) issues.push(`${field} must be a whole number of zero or more.`);
     }
     if (Number(input?.neonatalLosses) > Number(input?.bornAlive)) issues.push("Neonatal losses cannot exceed puppies born alive.");
-    if (input?.expectedWeanDate && !Core()?.isDateOnly(input.expectedWeanDate)) issues.push("Expected weaning date must be a real calendar date.");
+    if (input?.expectedWeanDate && (!Core()?.isDateOnly(input.expectedWeanDate) || input.expectedWeanDate < input.birthDate)) issues.push("Expected weaning date must be a real calendar date on or after the birth.");
     if (input?.followUpDate && !Core()?.isDateOnly(input.followUpDate)) issues.push("Custom follow-up date must be a real calendar date.");
     const whelpingId = whelpingIdForPlan(plan?.id);
     const existing = arr(state?.canineWhelpings).find(row => row.id === whelpingId);
@@ -140,7 +140,7 @@
       const values = { id: taskId, title: genericLitter.weanDateSource === "default" ? "Review puppy weaning readiness" : "Owner-scheduled puppy weaning follow-up", category: "Canine puppy care", dueDate: genericLitter.expectedWeanDate,
         animalId: livePlan.damId, sourceType: "canine_whelping", sourceRecordId: id, reminderType: "owner_scheduled_weaning" };
       if (task) {
-        const rescheduled = task.dueDate !== values.dueDate || task.title !== values.title || task.completionReason === "canine_reminder_removed";
+        const rescheduled = task.dueDate !== values.dueDate || schedule?.reminderShouldReopen?.(task, values.dueDate);
         Object.assign(task, values, { completed: rescheduled ? false : task.completed === true, updatedAt: now });
         if (rescheduled) { task.completedAt = ""; delete task.completionReason; }
       }

@@ -214,3 +214,38 @@ test("acceptance after response loss, device write failure and account change st
   assert.equal(writes,1);
   assert.equal(state.animals.length,5);
 });
+
+
+for(const species of ["Cat","Cavy"])test(species+" weaning review can be disabled, restored, rescheduled, and manually completed",()=>{
+  const cat=species==="Cat";
+  let state=herd(species);
+  const birth={kind:"birth",type:"birth",date:"2026-05-05",bornAlive:1};
+  const save=(entry)=>{
+    const input={...birth,...entry};
+    const result=cat?cats.appendEvent(state,"dam",input,{accountId:"me"}):cavies.addRecord(state,"dam",input,{ownerId:"me"});
+    assert.ok(result.valid,result.issues?.join());state=result.state;
+    return result;
+  };
+  const initial=save({});
+  const date=initial.litter.expectedWeanDate;
+  const reminder=()=>state.tasks.find(t=>t.reminderType==="weaning");
+  assert.equal(reminder().completed,false);
+  save({weaningPlan:"disabled"});
+  assert.equal(reminder().completed,true);
+  assert.equal(reminder().completionReason,"workflow_reminder_removed");
+  assert.equal(state.litters[0].expectedWeanDate,"");
+  save({weaningPlan:"default"});
+  assert.equal(reminder().dueDate,date);
+  assert.equal(reminder().completed,false);
+  reminder().completed=true;reminder().completedAt="2026-05-10T00:00:00Z";
+  save({});
+  assert.equal(reminder().completed,true);
+  save({expectedWeanDate:"2026-07-01"});
+  assert.equal(reminder().completed,false);
+  assert.equal(reminder().dueDate,"2026-07-01");
+  save({});
+  assert.equal(reminder().dueDate,"2026-07-01");
+  assert.equal(state.tasks.filter(t=>t.reminderType==="weaning").length,1);
+  assert.equal(state.animals.length,3);
+  assert.equal(state.litters[0].weaned,0);
+});

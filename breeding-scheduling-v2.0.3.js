@@ -42,6 +42,12 @@
       return {expectedWeanDate:previous.expectedWeanDate || "",weanDateSource:previous.weanDateSource || "manual"};
     return {expectedWeanDate:plusDays(birthDate, days),weanDateSource:"default"};
   }
+  // A completed review stays completed on an unchanged date, unless the
+  // system closed it because the source was cancelled or no longer eligible.
+  function reminderShouldReopen(task, dueDate) {
+    return Boolean(task?.completed && dueDate &&
+      (task.dueDate !== dueDate || ["workflow_reminder_removed","workflow_lifecycle_complete","canine_reminder_removed"].includes(task.completionReason)));
+  }
   function schedule(animal, breedingDate, overrides = {}) {
     const species = canonicalSpecies(animal?.species);
     const rule = RULES[species] || null, base = {species,rule, pregnancyCheckDate:"",preparationDate:"",dueDate:"",dueRange:null,estimated:false,pregnancyConfirmed:false,evidence:"not-enough-information"};
@@ -60,5 +66,5 @@
     if (statuses.some(x=>/\b(sold|transferred)\b/.test(x))) return {eligible:false,reason:"Animal is no longer recorded as part of the active breeding herd."};
     return {eligible:true,reason:"Eligibility still requires species-specific health and maturity review."};
   }
-  return Object.freeze({VERSION:"2.0.3",RULES,canonicalSpecies,plusDays,planWeaning,schedule,pairingEligibility});
+  return Object.freeze({VERSION:"2.0.3",RULES,canonicalSpecies,plusDays,planWeaning,reminderShouldReopen,schedule,pairingEligibility});
 });

@@ -335,3 +335,15 @@ test("2.0.5 multiple mating candidates, edited counts and manual weaning survive
   assert.equal(tasks[0].dueDate,"2026-09-05");
   assert.equal(tasks[0].completed,false);
 });
+
+
+test("canine review rejects pre-birth dates and restores a cancelled review without duplicating it",()=>{
+  assert.equal(record(baseState(),{expectedWeanDate:"2026-07-04"}).valid,false);
+  const initial=record();assert.equal(initial.valid,true);
+  const removed=record(initial.state,{expectedWeanDate:""});assert.equal(removed.valid,true);
+  const task=removed.state.tasks.find(t=>t.reminderType==="owner_scheduled_weaning");
+  assert.equal(task.completed,true);
+  const restored=record(removed.state);assert.equal(restored.valid,true);
+  assert.equal(restored.state.tasks.find(t=>t.reminderType==="owner_scheduled_weaning").completed,false);
+  assert.equal(restored.state.tasks.filter(t=>t.reminderType==="owner_scheduled_weaning").length,1);
+});

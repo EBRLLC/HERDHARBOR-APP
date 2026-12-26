@@ -347,3 +347,26 @@ test("invalid counts, animal-limit denial and storage failure cannot leave half-
 test("initial birth capture hook never schedules the legacy second offspring commit",()=>{
   assert.match(lifecycleSource,/if\(form\.dataset\?\.hhInitialBirth==="1"\)return;/);
 });
+
+
+test("reminder cancellation and lifecycle reversal reopen same-date reviews without reopening manually completed work", () => {
+  const state=stateFixture(),api=extracted.create(stubDeps(state));
+  const litter={id:"review",damId:"doe",bornAlive:2,weaned:0,expectedWeanDate:"2026-11-13"};
+  const opts={now:"2026-10-02T12:00:00Z"};
+  api.syncBirthReminder(litter,opts);
+  const task=state.tasks[0];
+  api.syncBirthReminder({...litter,expectedWeanDate:""},opts);
+  assert.equal(task.completed,true);
+  assert.equal(task.completionReason,"workflow_reminder_removed");
+  api.syncBirthReminder(litter,opts);
+  assert.equal(task.completed,false);
+  api.syncBirthReminder({...litter,weaned:2},opts);
+  assert.equal(task.completionReason,"workflow_lifecycle_complete");
+  api.syncBirthReminder(litter,opts);
+  assert.equal(task.completed,false);
+  task.completed=true; task.completedAt=opts.now;
+  api.syncBirthReminder(litter,opts);
+  assert.equal(task.completed,true);
+  assert.equal(task.completedAt,opts.now);
+  assert.equal(state.tasks.length,1);
+});

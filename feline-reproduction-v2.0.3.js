@@ -103,7 +103,7 @@ function openForAnimal(id){
  '<label>Date<input type="date" name="date" required></label>'+
  '<label>Find sire<input type="search" data-sire-search></label><label>Sire<select name="sireId"></select></label><label>Born alive<input type="number" min="0" name="bornAlive"></label><label>Stillborn<input type="number" min="0" name="stillborn"></label>'+
  '<label>External sire (mating only)<input name="externalSireName"></label>'+
- '<label>Planned weaning review (birth only)<input type="date" name="expectedWeanDate"></label><label>Assessment<select name="result"><option value="not-assessed">Not assessed</option><option value="positive">Positive</option><option value="negative">Negative</option><option value="inconclusive">Inconclusive</option></select></label>'+
+ '<label>Weaning plan (birth only)<select name="weaningPlan"><option value="keep">Keep existing / suggest date</option><option value="default">Reset to species default</option><option value="disabled">No reminder</option></select></label><label>Custom weaning review date (birth only)<input type="date" name="expectedWeanDate"></label><label>Assessment<select name="result"><option value="not-assessed">Not assessed</option><option value="positive">Positive</option><option value="negative">Negative</option><option value="inconclusive">Inconclusive</option></select></label>'+
  '<label>Breeding follow-up date<input type="date" name="followUpDate"></label><label>Evidence reference<input name="evidenceRef"></label><label>Notes<textarea name="notes"></textarea></label>'+
  '<p id="hh-feline-repro-error" role="alert"></p>'+
  '<button type="submit">Save event</button><button type="button" id="hh-feline-repro-close">Close</button></form>';
