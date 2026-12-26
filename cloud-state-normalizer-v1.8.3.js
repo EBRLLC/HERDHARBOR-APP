@@ -684,19 +684,39 @@
         if (changedDeletes.has(primaryId)) selected.push({ type: "delete", role: "primary", row: changedDeletes.get(primaryId) });
       }
 
-      if (mutation.operation === "create" || mutation.operation === "delete") {
+      // Coalescing an offline create followed by updates retains the latest
+      // payload but may label the mutation "update". Membership must be
+      // derived from the confirmed index, not from that transient label.
+      const baselineIds = Array.isArray(baselineArrayManifest?.payload?.item_record_ids)
+        ? baselineArrayManifest.payload.item_record_ids.map(String) : [];
+      const currentIds = Array.isArray(currentArrayManifest?.payload?.item_record_ids)
+        ? currentArrayManifest.payload.item_record_ids.map(String) : [];
+      const indexedBefore = Boolean(primaryId && baselineIds.includes(primaryId));
+      const indexedNow = Boolean(primaryId && currentIds.includes(primaryId));
+      // A known remote tombstone is not permission to resurrect a record
+      // from a stale update. An intentional recreation still uses CAS.
+      if (indexedNow && rowDeletedAt(baselinePrimary) && mutation.operation !== "create") {
+        return Object.freeze({
+          namespace: NAMESPACE, checksum: mapped.checksum, recordCount: mapped.records.length,
+          operations: Object.freeze([]), snapshotManifestChanged: true,
+          conflictFields: Object.freeze(["$record_deleted"])
+        });
+      }
+      const membershipOperation = indexedNow && !indexedBefore ? "create"
+        : !indexedNow && indexedBefore ? "delete" : null;
+      if (membershipOperation || mutation.operation === "create" || mutation.operation === "delete") {
         const manifestId = rowRecordId(currentArrayManifest || baselineArrayManifest || {});
         if (manifestId && changedPuts.has(manifestId)) {
-          selected.push({
-            type: "put",
-            role: "domain-manifest",
-            row: intentArrayManifest(
-              changedPuts.get(manifestId),
-              baselineArrayManifest,
-              primaryId,
-              mutation.operation
-            )
-          });
+          const baselineIndex = baselineArrayManifest || {
+            payload: { kind: "array_manifest", key: domain, length: 0, item_record_ids: [] }
+          };
+          const intended = intentArrayManifest(
+            changedPuts.get(manifestId), baselineIndex, primaryId,
+            membershipOperation || mutation.operation
+          );
+          if (!baselineArrayManifest || rowPayloadChecksum(baselineArrayManifest) !== rowPayloadChecksum(intended)) {
+            selected.push({ type: "put", role: "domain-manifest", row: intended });
+          }
         }
         if (manifestId && changedDeletes.has(manifestId)) selected.push({ type: "delete", role: "domain-manifest", row: changedDeletes.get(manifestId) });
       }
