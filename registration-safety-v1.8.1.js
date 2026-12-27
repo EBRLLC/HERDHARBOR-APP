@@ -776,6 +776,7 @@
   }
 
   let registrationPrefill = null;
+  let verifiedRegistrationOwner = "";
   function ensureGate() {
     let gate = document.getElementById("hh-registration-gate");
     const owner = String(registrationUser()?.id || "");
@@ -858,6 +859,7 @@
       if (!current()) return;
       if (!response?.complete) throw new Error("The registration profile is not complete yet.");
       registrationPrefill = { userId: user.id, ownerName: response.onboardingPrefill?.ownerName || [result.profile.firstName,result.profile.lastName].join(" "), operationName: response.onboardingPrefill?.operationName ?? result.profile.organizationName };
+      verifiedRegistrationOwner = user.id;
       clearPending(user.email);
       hideGate();
       lastCheckedUserId = String(window.HerdHarborCloud?.getSession?.()?.user?.id || "");
@@ -903,6 +905,7 @@
         const status = await cloud.invokeFunction("registration-profile", { action: "status" });
         if (!current()) return;
         if (status?.complete && status.onboardingPrefill) registrationPrefill = { userId, ownerName: String(status.onboardingPrefill.ownerName || ""), operationName: String(status.onboardingPrefill.operationName || "") };
+        verifiedRegistrationOwner = status?.complete === true ? userId : "";
         if (status?.required && !status?.complete) {
           showGate();
         } else {
@@ -925,6 +928,7 @@
   function resetRegistrationBoundary() {
     registrationGeneration += 1;
     registrationPrefill = null;
+    verifiedRegistrationOwner = "";
     statusInFlight = null;
     lastCheckedUserId = "";
     hideGate();
@@ -959,6 +963,7 @@
     version: VERSION,
     minimumAge: MINIMUM_AGE,
     validateProfile,
+    canStartWorkspace: () => !!verifiedRegistrationOwner && verifiedRegistrationOwner === registrationUser()?.id,
     getOnboardingPrefill: () => registrationPrefill && registrationPrefill.userId === registrationUser()?.id ? { ...registrationPrefill } : null,
     check: () => checkRegistrationStatus({ force: true }),
     __test: Object.freeze({ ageFromDate, validateProfile, writePending, readPending, clearPending })

@@ -1183,6 +1183,11 @@
   function handleOnboarding(event) {
     event.preventDefault();
     if(state.profile||document.documentElement.classList.contains("hh-auth-locked"))return false;
+    if (window.HerdHarborCloud?.getSession?.()?.user?.id && window.HerdHarborRegistrationSafety?.canStartWorkspace?.() !== true) {
+      toast("Complete or verify your account registration before setting up your operation.", "error");
+      void window.HerdHarborRegistrationSafety?.check?.();
+      return false;
+    }
     const data=new FormData(event.currentTarget);
     const operationName=String(data.get("operationName")||"").trim(),ownerName=String(data.get("ownerName")||"").trim();
     const email=String(data.get("email")||"").trim();

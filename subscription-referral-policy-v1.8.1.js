@@ -8,8 +8,6 @@
   const CHOICE_KEY = "herdharbor_registration_choice_v181";
   const CHOICE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
   const INTERVAL_KEY = "herdharbor_subscription_interval_v1";
-  let lastCode = "";
-  let lastCodeValid = false;
   let snapshot = null;
   let snapshotInFlight = null;
   let snapshotOwner = "";
@@ -76,7 +74,12 @@
     if (!emailKey(email)) return;
     try { localStorage.setItem(CHOICE_KEY, JSON.stringify({ createdAt: Date.now(), email: emailKey(email), choice })); } catch {}
   }
-  function clearChoice() { try { localStorage.removeItem(CHOICE_KEY); } catch {} }
+  function clearChoice() {
+    try {
+      const value = JSON.parse(localStorage.getItem(CHOICE_KEY) || "null");
+      if (value && value.email === emailKey(sessionUser()?.email)) localStorage.removeItem(CHOICE_KEY);
+    } catch {}
+  }
 
   function signupPlan(value) { return value === "junior" || value === "member" ? value : "free"; }
 
@@ -125,9 +128,7 @@
     input.dataset.hhReferralBound = "1";
     input.addEventListener("input", () => {
       input.value = referral(input.value).replace(/[^A-Z0-9-]/g, "").slice(0, 11);
-      lastCode = "";
-      lastCodeValid = false;
-      message(form, input.value ? "Referral ID will be verified before signup." : "", "info");
+      message(form, input.value ? "Referral ID will be verified before account completion." : "", "info");
     });
     input.addEventListener("blur", async () => {
       const code = referral(input.value);
@@ -135,13 +136,10 @@
       message(form, "Checking referral ID…", "info");
       try {
         const result = await validate(code);
-        lastCode = code;
-        lastCodeValid = result.valid === true;
         if (!form.isConnected || referral(input.value) !== code) return;
         message(form, result.valid ? "Referral ID verified." : "Invalid referral ID. Check it or clear the field to continue.", result.valid ? "success" : "error");
       } catch (error) {
-        lastCode = "";
-        lastCodeValid = false;
+        if (!form.isConnected || referral(input.value) !== code) return;
         message(form, error?.message || "Referral ID could not be checked.", "error");
       }
     });
