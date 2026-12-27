@@ -47,7 +47,7 @@
         <div class="hh-signup-plan-grid" role="radiogroup" aria-label="HerdHarbor plan">
           <label class="hh-signup-plan"><input type="radio" name="${name}" value="free" data-hh-signup-plan checked><strong>Free</strong><small>Core HerdHarbor access · 5 independent active animals.</small></label>
           <label class="hh-signup-plan"><input type="radio" name="${name}" value="junior" data-hh-signup-plan><strong>Junior</strong><small>Free youth plan · 5 independent active animals · managed by a parent or responsible adult.</small></label>
-          <label class="hh-signup-plan"><input type="radio" name="${name}" value="member" data-hh-signup-plan><strong>Member</strong><small>1 month free · no card required · then $14.99/month if you subscribe.</small></label>
+          <label class="hh-signup-plan"><input type="radio" name="${name}" value="member" data-hh-signup-plan><strong>Member</strong><small>1 month free from account creation · no card required · then $14.99/month if you subscribe.</small></label>
         </div>
         <details data-hh-referral-toggle><summary>Have a referral ID?</summary>
         <label class="hh-signup-referral">Referral ID <span class="hh-registration-note">Optional — leave this blank if nobody referred you.</span>

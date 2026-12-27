@@ -11,7 +11,7 @@ const build = fs.readFileSync("herdharbor-build.js", "utf8");
 const sw = fs.readFileSync("service-worker.js", "utf8");
 const config = fs.readFileSync("supabase/config.toml", "utf8");
 
-test("signup collects the minimum identity and contact fields for fraud review", () => {
+test("authenticated registration collects the minimum identity and contact fields for fraud review", () => {
   for (const marker of [
     "Legal first name",
     "Legal last name",
@@ -65,7 +65,7 @@ test("under-18 users are blocked and directed to a parent or legal guardian", ()
 });
 
 test("registration uses the existing authenticated cloud transport", () => {
-  assert.match(ui, /HerdHarborCloud\.invokeFunction\("registration-profile"/);
+  assert.match(ui, /HerdHarborCloud\.invokeFunctionWithDiagnostics\("registration-profile"/);
   assert.doesNotMatch(ui, /createClient\s*\(/);
   assert.match(edge, /admin\.auth\.getUser\(token\)/);
   assert.match(config, /\[functions\.registration-profile\][\s\S]*verify_jwt = true/);
@@ -121,4 +121,48 @@ test("pending registration identity and asynchronous profile responses cannot cr
   assert.equal(safety.readPending("first@example.invalid"),null);
   assert.match(ui,/registrationGeneration === generation && registrationUser\(\)\?\.id === userId/);
   assert.match(ui,/herdharbor:auth-boundary", resetRegistrationBoundary/);
+});
+
+
+test("credential-only signup collects no duplicate profile fields before confirmation",()=>{
+  const signup=ui.slice(ui.indexOf("function installSignupFields()"),ui.indexOf("function ensureGate()"));
+  assert.doesNotMatch(signup,/registrationMarkup\(|writePending\(|validateProfile\(/);
+  assert.match(signup,/Adult account holders only \(18\+\)/);
+  assert.match(ui,/registrationMarkup\(\{ gate: true \}\)/);
+  assert.match(ui,/data-hh-registration-signout/);
+  assert.match(ui,/HerdHarborCloud\.signOutSafely\(\)/);
+  assert.match(ui,/herdharbor\.com\/terms\//);
+  assert.match(ui,/herdharbor\.com\/privacy\//);
+});
+
+test("registration validation matches server phone, name, postal, adult and guardian rules",()=>{
+  const vm=require("node:vm"),document={readyState:"loading",addEventListener(){}},window={document};
+  vm.runInNewContext(ui,{document,window,localStorage:{},Date,Set,Object,String,Number,JSON,Boolean,console});
+  const validate=window.HerdHarborRegistrationSafety.__test.validateProfile;
+  const fields={first:{value:"Anne-Marie"},last:{value:"O’Neill"},dob:{value:"1980-01-01"},phone:{value:"(502) 555-0123"},country:{value:"US"},region:{value:"KY"},postal:{value:"40475"},usage:{value:"adult_self"},adult:{checked:true},accuracy:{checked:true},guardian:{checked:false},warning:{dataset:{}},website:{value:""}};
+  const form={querySelector(s){return fields[s.match(/data-hh-reg-([\w-]+)/)?.[1]]||null;}};
+  assert.equal(validate(form).ok,true);
+  for(const [key,value,re] of [["phone","123",/phone/],["phone","1234567890123456",/phone/],["first","Anne123",/name/],["postal","!@#",/postal/],["dob",new Date().toISOString().slice(0,10),/at least 18/],["dob","1850-01-01",/valid date/],["usage","guardian_for_minor",/guardian/]]){
+    const before=fields[key].value;fields[key].value=value;assert.match(validate(form).error,re);fields[key].value=before;
+  }
+  fields.usage.value="guardian_for_minor";fields.guardian.checked=true;assert.equal(validate(form).ok,true);
+});
+
+test("one authenticated submission validates profile before plan and gates first workspace",()=>{
+  const handler=ui.slice(ui.indexOf("async function submitGateProfile"),ui.indexOf("function showGate"));
+  assert.ok(handler.indexOf("validateProfile(form)")<handler.indexOf("completeChoice(form, user.id)"));
+  assert.ok(handler.indexOf("completeChoice(form, user.id)")<handler.indexOf('invokeFunctionWithDiagnostics("registration-profile"'));
+  assert.match(handler,/if \(!current\(\)\) return/);
+  assert.match(handler,/verifiedRegistrationOwner = user.id/);
+  assert.match(ui,/getOnboardingPrefill:.*registrationPrefill.userId === registrationUser/);
+  assert.match(edge,/onboardingPrefill: data\?\.age_verified_at/);
+  const app=fs.readFileSync("herdharbor-app-runtime.js","utf8");
+  assert.match(app,/canStartWorkspace\?\.\(\) !== true/);
+  assert.match(app,/fields.ownerName.value = prefill.ownerName/);
+  assert.match(app,/fields.operationName.value = prefill.operationName/);
+  assert.match(app,/state.animals.length \? .<section class="dashboard-release-panel"/);
+  assert.doesNotMatch(app,/work together together/);
+  const animal=fs.readFileSync("animal-profile-runtime-v1.8.3.js","utf8");
+  assert.match(animal,/Choose the species you raise/);
+  assert.match(animal,/firstAnimal \? /);
 });

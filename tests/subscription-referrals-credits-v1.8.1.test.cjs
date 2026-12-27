@@ -16,10 +16,11 @@ const config = read("supabase/config.toml");
 const build = read("herdharbor-build.js");
 const sw = read("service-worker.js");
 
-test("public signup exposes Junior, Member and Business Coming Soon but never Founder", () => {
+test("authenticated plan selection exposes Free, Junior and Member only", () => {
   assert.match(policy, /<strong>Junior<\/strong>/);
-  assert.match(policy, /<strong>Member<\/strong><small>\$14\.99\/month/);
-  assert.match(policy, /<strong>Business<\/strong><small>Coming Soon<\/small>/);
+  assert.match(policy, /<strong>Member<\/strong><small>1 month free[\s\S]*no card required[\s\S]*\$14\.99\/month/);
+  assert.doesNotMatch(policy, /<strong>Business<\/strong><small>Coming Soon<\/small>/);
+  assert.match(policy, /managed by a parent or responsible adult/);
   assert.doesNotMatch(policy, /<strong>Founder<\/strong>/);
   assert.match(policy, /data-hh-plan="founder"/);
   assert.match(policy, /founderPlan\.hidden = !founderEligible/);
@@ -29,15 +30,17 @@ test("public signup exposes Junior, Member and Business Coming Soon but never Fo
 
 test("referral ID is optional: blank never performs validation or stalls signup", () => {
   assert.match(policy, /Optional — leave this blank if nobody referred you/);
-  assert.match(policy, /if \(!choice\.referralCode\) return; \/\/ Blank referral must never delay signup\./);
+  assert.match(policy, /if \(!normalized\) return \{ valid: true, blank: true \}/);
+  assert.match(policy, /Have a referral ID\?/);
+  assert.match(policy, /referralCode: choice.referralCode \|\| null/);
   assert.match(policy, /Invalid referral ID\. Check the code or remove it to continue signup/);
-  assert.match(policy, /window\.alert\("Invalid referral ID/);
+  assert.doesNotMatch(policy, /window\.alert\(/);
   assert.match(policy, /Referral ID verified\./);
 });
 
 test("signup referral layer does not create or replace the proven browser Supabase auth client", () => {
   assert.doesNotMatch(policy, /createClient\s*\(/);
-  assert.match(policy, /HerdHarborCloud\.invokeFunction\("registration-referral"/);
+  assert.match(policy, /HerdHarborCloud\.invokeFunctionWithDiagnostics\("registration-referral"/);
   assert.match(policy, /functions\/v1\/registration-referral/);
   assert.doesNotMatch(policy, /signOut\s*\(/);
   assert.doesNotMatch(policy, /setSession\s*\(/);
@@ -55,7 +58,8 @@ test("referral choice attachment is event-driven instead of polling for 30 secon
   assert.doesNotMatch(policy, /setInterval\s*\(/);
   assert.match(policy, /herdharbor:registration-profile/);
   assert.match(policy, /complete === true[\s\S]*clearChoice\(\)[\s\S]*setTimeout\(installGate, 0\)/);
-  assert.match(policy, /#hh-signup-tab[\s\S]*setTimeout\(installSignup, 0\)/);
+  assert.doesNotMatch(policy, /function installSignup\(/);
+  assert.match(policy, /installGate, completeChoice/);
   assert.match(build, /subscription-referral-policy-v1\.8\.1\.js\?v=3/);
   assert.match(sw, /subscription-referral-policy-v1\.8\.1\.js\?v=3/);
 });
@@ -179,86 +183,46 @@ test("pending referral choices and remote referral data belong to the initiating
   assert.match(policy,/snapshotOwner === sessionUser\(\)\?\.id/);
 });
 
-test("signup choice restores only when the entered email matches the stored choice",()=>{
-  assert.match(policy,/const saved = readChoice\(email\)/);
-  assert.match(policy,/if \(saved \|\| restoredEmail\) fillChoice\(form, true\)/);
-  assert.match(policy,/emailInput\?\.addEventListener\("input", restore\)/);
-  assert.match(policy,/herdharbor:registration-choice/);
-});
-
-
-test("sign-in tab silent email prefill restores the matching pending plan without rebinding or overwriting edits", async () => {
-  const vm = require("node:vm");
-  const key = "herdharbor_registration_choice_v181";
-  const cache = new Map([[key, JSON.stringify({createdAt: Date.now(), email: "member@example.invalid", choice: {requestedPlan:"member",referralCode:"HH-1234ABCD"}})]]);
-  const timers = [];
-  const docEvents = new Map();
-  const formEvents = new Map();
-  let inserted = false;
-  let selected = "free";
-  const email = {value:"",addEventListener(){}};
-  const referralInput = {value:"",dataset:{},addEventListener(){}};
-  const status = {textContent:"",dataset:{}};
-  let validations = 0;
-  let submitted = null;
-  const form = {
-    dataset:{},
-    querySelector(selector) {
-      if (selector === '[data-hh-registration-choice="signup"]') return inserted ? {} : null;
-      if (selector === "#hh-signup-email") return email;
-      if (selector === "[data-hh-referral-input]") return referralInput;
-      if (selector === "[data-hh-referral-status]") return status;
-      if (selector === "[data-hh-signup-plan]:checked") return {value:selected};
-      const match = selector.match(/^\[data-hh-signup-plan\]\[value="([^"]+)"\]$/);
-      return match ? {set checked(v){if(v)selected=match[1]}} : null;
-    },
-    prepend(){inserted=true},
-    addEventListener(name, fn){const list=formEvents.get(name)||[];list.push(fn);formEvents.set(name,list)},
-    requestSubmit(){return submit()}
+test("legacy pending referral choice is restored only at the matching authenticated gate",async()=>{
+  const vm=require("node:vm"),key="herdharbor_registration_choice_v181";
+  const cache=new Map([[key,JSON.stringify({createdAt:Date.now(),email:"member@example.invalid",choice:{requestedPlan:"member",referralCode:"HH-1234ABCD"}})]]);
+  let user={id:"owner",email:"member@example.invalid",user_metadata:{hh_signup_plan:"free"}},form=null,selected="free",input,toggle,status,events,inserted=false,validations=0,calls=[],reply=null,defer=null;
+  const document={
+    readyState:"loading",addEventListener(){},dispatchEvent(){},getElementById(id){return id==="hh-registration-gate-form"?form:id==="hh-referral-policy-style"?{}:null},
+    createElement(){return {firstElementChild:{}};}
   };
-  async function submit() {
-    let blocked=false;
-    for(const fn of formEvents.get("submit")||[]) await fn({currentTarget:form,preventDefault(){blocked=true},stopImmediatePropagation(){blocked=true}});
-    if(!blocked) submitted={plan:selected,referral:referralInput.value};
+  const window={HerdHarborCloud:{getSession:()=>({user}),invokeFunctionWithDiagnostics:async(name,body)=>{
+    calls.push(body);
+    if(body.action==="status")return {complete:false};
+    if(defer)await defer;
+    if(reply instanceof Error)throw reply;
+    return reply||{complete:true,requestedPlan:body.requestedPlan,referredBy:body.referralCode};
+  }}};
+  vm.runInNewContext(policy,{document,window,localStorage:{getItem:k=>cache.get(k)||null,setItem:(k,v)=>cache.set(k,v),removeItem:k=>cache.delete(k)},CustomEvent:class{},setTimeout(){},fetch:async()=>{validations++;return {ok:true,json:async()=>({valid:true})}}});
+  const api=window.HerdHarborReferralPolicy;
+  function newGate(){
+    inserted=false;selected="free";input={value:"",dataset:{},addEventListener(){}};toggle={open:false};status={textContent:"",dataset:{}};events=[];
+    form={isConnected:true,dataset:{},querySelector(s){
+      if(s==='[data-hh-registration-choice="gate"]')return inserted?{}:null;
+      if(s==="[data-hh-referral-input]")return input;
+      if(s==="[data-hh-referral-toggle]")return toggle;
+      if(s==="[data-hh-referral-status]")return status;
+      if(s==="[data-hh-signup-plan]:checked")return {value:selected};
+      const match=s.match(/^\[data-hh-signup-plan\]\[value="([^"]+)"\]$/);
+      return match?{set checked(v){if(v)selected=match[1]}}:null;
+    },insertBefore(){inserted=true;},addEventListener(name){events.push(name);}};
+    api.installGate();return form;
   }
-  const document = {
-    readyState:"complete",
-    getElementById(id){return id==="hh-signup-form"?form:id==="hh-referral-policy-style"?{}:null},
-    createElement(){return {firstElementChild:{}}},
-    addEventListener(name,fn){docEvents.set(name,fn)}
-  };
-  vm.runInNewContext(policy,{
-    document,window:{},localStorage:{getItem:k=>cache.get(k)||null,setItem:(k,v)=>cache.set(k,v),removeItem:k=>cache.delete(k)},
-    setTimeout:fn=>timers.push(fn),
-    fetch:async()=>{validations++;return {ok:true,json:async()=>({valid:true})}}
-  });
-  assert.equal(selected,"free");
-  email.value=" MEMBER@example.invalid "; // Programmatic assignment, no input/change.
-  docEvents.get("click")({target:{closest:selector=>selector==="#hh-signup-tab"}});
-  while(timers.length) timers.shift()();
-  assert.equal(selected,"member");
-  assert.equal(referralInput.value,"HH-1234ABCD");
-  assert.equal(formEvents.get("submit").length,1);
-  selected="junior"; // Explicit same-email edit must survive revisiting the tab.
-  referralInput.value="";
-  docEvents.get("click")({target:{closest:selector=>selector==="#hh-signup-tab"}});
-  while(timers.length) timers.shift()();
-  assert.equal(selected,"junior");
-  assert.equal(referralInput.value,"");
-  await submit();
-  assert.equal(submitted.plan,"junior");
+  const original=newGate();await Promise.resolve();
+  assert.equal(selected,"member");assert.equal(input.value,"HH-1234ABCD");assert.equal(toggle.open,true);
+  api.installGate();assert.deepEqual(events,["input","change"]);
+  selected="junior";input.value="";
+  await api.completeChoice(original,user.id);assert.equal(calls.at(-1).requestedPlan,"junior");assert.equal(calls.at(-1).referralCode,null);assert.equal(validations,0);
   assert.equal(JSON.parse(cache.get(key)).choice.requestedPlan,"junior");
-  assert.equal(validations,0);
-  email.value="other@example.invalid";
-  for(const fn of formEvents.get("focusin"))fn();
-  assert.equal(selected,"free");
-  assert.equal(referralInput.value,"");
-  // Submission itself also handles a prefill that occurs before the tab callback.
-  cache.set(key,JSON.stringify({createdAt:Date.now(),email:"member@example.invalid",choice:{requestedPlan:"member",referralCode:"HH-1234ABCD"}}));
-  email.value="member@example.invalid";
-  await submit();
-  assert.equal(submitted.plan,"member");
-  assert.equal(submitted.referral,"HH-1234ABCD");
-  assert.equal(validations,1);
-  assert.equal(JSON.parse(cache.get(key)).email,"member@example.invalid");
+  user={id:"other",email:"other@example.invalid"};original.isConnected=false;const other=newGate();await Promise.resolve();
+  assert.equal(selected,"free");assert.equal(input.value,"");assert.equal(toggle.open,false);
+  input.value="HH-1234ABCD";reply=new Error("Invalid referral ID");await assert.rejects(api.completeChoice(other,user.id),/Invalid referral ID/);
+  assert.equal(status.textContent,"Invalid referral ID");assert.equal(toggle.open,true);
+  reply={complete:true,requestedPlan:"junior",referredBy:null};input.value="";await assert.rejects(api.completeChoice(other,user.id),/saved plan is junior/);
+  reply=null;let release;defer=new Promise(r=>release=r);const pending=api.completeChoice(other,user.id);user={id:"third",email:"third@example.invalid"};other.isConnected=false;release();await assert.rejects(pending,/account changed/i);
 });
