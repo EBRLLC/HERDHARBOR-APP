@@ -23,7 +23,7 @@ test("the live runtime can adopt a verified persisted cloud operation after onbo
     `let state = { profile: null };
      let localStateLoadError = null, lastSavedRaw = '', runtimeInitialized = true;
      const canonicalStateStore = { getRaw: () => '' };
-     const document = { getElementById: () => null };
+     const document = { getElementById: () => null, addEventListener() {} };
      const scheduleLoadedGenetics = () => {};
      ${app.slice(start, end)}
      return { applyVerifiedCloudState, current: () => state };`);

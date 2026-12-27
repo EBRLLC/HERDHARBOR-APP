@@ -172,11 +172,11 @@ const onePassTemp=mkdtempSync(join(tmpdir(),"hh-one-pass-registration-"));
 try{
   const fixture=join(onePassTemp,"one-pass.html");
   function setup(){
-    window.__gate={user:null,choiceCalls:[],profileCalls:[],signOuts:0,failProfile:false,completed:false};
+    window.__gate={user:null,choiceCalls:[],profileCalls:[],signOuts:0,failProfile:false,failStatus:false,completed:false};
     const g=window.__gate;
     window.HerdHarborCloud={
       getSession:()=>g.user?{user:g.user}:null,
-      invokeFunction:async()=>({required:true,complete:g.completed}),
+      invokeFunction:async()=>{if(g.failStatus)throw Error("Registration check offline");return {required:true,complete:g.completed};},
       invokeFunctionWithDiagnostics:async(name,body)=>{
         if(name==="registration-referral"){
           if(body.action==="status")return {complete:false};
@@ -213,8 +213,15 @@ try{
       const signup=document.getElementById("hh-signup-form");
       check(!signup.querySelector("[data-hh-reg-first]")&&!signup.querySelector("[data-hh-signup-plan]"),"duplicate profile or plan on signup");
       check(signup.textContent.includes("Adult account holders only"),"missing adult signup notice");
-      let form=await signIn("first");
+      g.failStatus=true;
+      let form=await signIn("existing-offline");
+      check(!form&&window.HerdHarborRegistrationSafety.canStartWorkspace()&&!window.HerdHarborRegistrationSafety.registrationVerified(),"unknown status blocked workspace or falsely verified it");
+      g.failStatus=false;
+      await window.HerdHarborRegistrationSafety.check();await tick();
+      form=document.getElementById("hh-registration-gate-form");
       check(form&&form.querySelectorAll("[data-hh-registration-choice]").length===1,"gate missing or duplicated");
+      g.failStatus=true;await window.HerdHarborRegistrationSafety.check();g.failStatus=false;
+      check(!window.HerdHarborRegistrationSafety.canStartWorkspace(),"known incomplete gate bypassed by outage");
       check(form.querySelector("[data-hh-registration-signout]"),"missing sign out");
       check(!window.HerdHarborRegistrationSafety.canStartWorkspace(),"unverified workspace allowed");
       form.querySelector("[data-hh-registration-signout]").click();await tick();

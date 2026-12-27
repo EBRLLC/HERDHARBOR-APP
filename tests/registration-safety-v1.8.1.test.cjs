@@ -157,7 +157,7 @@ test("one authenticated submission validates profile before plan and gates first
   assert.match(ui,/getOnboardingPrefill:.*registrationPrefill.userId === registrationUser/);
   assert.match(edge,/onboardingPrefill: data\?\.age_verified_at/);
   const app=fs.readFileSync("herdharbor-app-runtime.js","utf8");
-  assert.match(app,/canStartWorkspace\?\.\(\) !== true/);
+  assert.match(app,/canStartWorkspace\?\.\(\) === false/);
   assert.match(app,/fields.ownerName.value = prefill.ownerName/);
   assert.match(app,/fields.operationName.value = prefill.operationName/);
   assert.match(app,/state.animals.length \? .<section class="dashboard-release-panel"/);
@@ -165,4 +165,30 @@ test("one authenticated submission validates profile before plan and gates first
   const animal=fs.readFileSync("animal-profile-runtime-v1.8.3.js","utf8");
   assert.match(animal,/Choose the species you raise/);
   assert.match(animal,/firstAnimal \? /);
+});
+
+
+test("unknown status does not block established offline workspace setup; known incomplete status survives outages and is account scoped",async()=>{
+  const vm=require("node:vm");
+  let user={id:"existing",email:"existing@example.invalid"},answer=Error("offline"),gate=null;
+  const events={};
+  const document={readyState:"loading",addEventListener:(name,fn)=>events[name]=fn,getElementById:id=>id==="hh-registration-gate"?gate:null,documentElement:{dataset:{}},body:{appendChild(node){gate=node;}},dispatchEvent(){},createElement(){
+    const form={querySelector:()=>null,addEventListener(){}};
+    return {dataset:{},setAttribute(){},querySelector:s=>s==="#hh-registration-gate-form"?form:null,remove(){gate=null;}};
+  }};
+  const window={document,HerdHarborCloud:{getSession:()=>user?{user}:null,invokeFunction:async()=>{if(answer instanceof Error)throw answer;return answer;}},setInterval(){return 1;},clearInterval(){},addEventListener(){}};
+  // Use the real status logic and account boundary with only DOM rendering stubbed.
+  const source=ui.replace(/  function showGate\(\) \{[\s\S]*?\n  \}\n\n  function hideGate\(\)/,"  function showGate() {}\n\n  function hideGate()");
+  const localStorage={getItem:()=>null,removeItem(){},setItem(){}};
+  vm.runInNewContext(source,{document,window,localStorage,Date,Set,Object,String,Number,JSON,Boolean,console:{warn(){}},CustomEvent:class{},setTimeout(){}});
+  const api=window.HerdHarborRegistrationSafety;
+  assert.equal(api.canStartWorkspace(),true);
+  await api.check();assert.equal(api.canStartWorkspace(),true);assert.equal(api.registrationVerified(),false);
+  answer={required:true,complete:false};await api.check();assert.equal(api.canStartWorkspace(),false);
+  answer=Error("offline");await api.check();assert.equal(api.canStartWorkspace(),false);
+  answer={required:true,complete:true};await api.check();assert.equal(api.canStartWorkspace(),true);assert.equal(api.registrationVerified(),true);
+  answer=Error("offline");await api.check();assert.equal(api.registrationVerified(),true);
+  user={id:"other",email:"other@example.invalid"};assert.equal(api.registrationVerified(),false);assert.equal(api.canStartWorkspace(),true);
+  answer={required:true,complete:false};await api.check();assert.equal(api.canStartWorkspace(),false);
+  answer={required:false,complete:true};await api.check();assert.equal(api.canStartWorkspace(),true);
 });

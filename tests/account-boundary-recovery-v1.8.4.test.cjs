@@ -288,8 +288,11 @@ test("production runtime exposes member-safe recovery and targeted legacy cleanu
 
 test("production sign-out contract preserves per-user data before clearing active ownership", () => {
   const cloud = fs.readFileSync(path.join(__dirname, "..", "herdharbor-cloud.js"), "utf8");
-  const start = cloud.indexOf('accountDialog.querySelector("#hh-sign-out")');
-  const end = cloud.indexOf("const accountDialogTarget", start);
+  const start = cloud.indexOf("async function signOutSafely()");
+  const end = cloud.indexOf("function buildAccountControls()", start);
+  assert.match(cloud, /accountDialog\.querySelector\("#hh-sign-out"\)\.addEventListener\("click", \(\) => void signOutSafely\(\)\)/);
+  const registration = fs.readFileSync(path.join(__dirname, "..", "registration-safety-v1.8.1.js"), "utf8");
+  assert.match(registration, /HerdHarborCloud\.signOutSafely\(\)/);
   assert.ok(start >= 0 && end > start);
   const block = cloud.slice(start, end);
   const preserveAt = block.indexOf("preserveActiveForUser");

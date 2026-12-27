@@ -777,6 +777,7 @@
 
   let registrationPrefill = null;
   let verifiedRegistrationOwner = "";
+  let incompleteRegistrationOwner = "";
   function ensureGate() {
     let gate = document.getElementById("hh-registration-gate");
     const owner = String(registrationUser()?.id || "");
@@ -860,6 +861,7 @@
       if (!response?.complete) throw new Error("The registration profile is not complete yet.");
       registrationPrefill = { userId: user.id, ownerName: response.onboardingPrefill?.ownerName || [result.profile.firstName,result.profile.lastName].join(" "), operationName: response.onboardingPrefill?.operationName ?? result.profile.organizationName };
       verifiedRegistrationOwner = user.id;
+      incompleteRegistrationOwner = "";
       clearPending(user.email);
       hideGate();
       lastCheckedUserId = String(window.HerdHarborCloud?.getSession?.()?.user?.id || "");
@@ -905,8 +907,16 @@
         const status = await cloud.invokeFunction("registration-profile", { action: "status" });
         if (!current()) return;
         if (status?.complete && status.onboardingPrefill) registrationPrefill = { userId, ownerName: String(status.onboardingPrefill.ownerName || ""), operationName: String(status.onboardingPrefill.operationName || "") };
-        verifiedRegistrationOwner = status?.complete === true ? userId : "";
-        if (status?.required && !status?.complete) {
+        // Unknown status is not a negative verification. Retain the last
+        // explicit server decision across temporary failures for this owner.
+        if (status?.complete === true || status?.required === false) {
+          verifiedRegistrationOwner = userId;
+          incompleteRegistrationOwner = "";
+        } else if (status?.required === true && status?.complete === false) {
+          verifiedRegistrationOwner = "";
+          incompleteRegistrationOwner = userId;
+        } else return;
+        if (incompleteRegistrationOwner === userId) {
           showGate();
         } else {
           hideGate();
@@ -929,6 +939,7 @@
     registrationGeneration += 1;
     registrationPrefill = null;
     verifiedRegistrationOwner = "";
+    incompleteRegistrationOwner = "";
     statusInFlight = null;
     lastCheckedUserId = "";
     hideGate();
@@ -956,6 +967,9 @@
       else resetRegistrationBoundary();
     });
 
+    window.addEventListener?.("online", () => {
+      if (registrationUser()?.id) void checkRegistrationStatus({ force: true });
+    });
     if (window.HerdHarborCloud?.getSession?.()?.user?.id) void checkRegistrationStatus({ force: true });
   }
 
@@ -963,7 +977,8 @@
     version: VERSION,
     minimumAge: MINIMUM_AGE,
     validateProfile,
-    canStartWorkspace: () => !!verifiedRegistrationOwner && verifiedRegistrationOwner === registrationUser()?.id,
+    canStartWorkspace: () => !incompleteRegistrationOwner || incompleteRegistrationOwner !== registrationUser()?.id,
+    registrationVerified: () => !!verifiedRegistrationOwner && verifiedRegistrationOwner === registrationUser()?.id,
     getOnboardingPrefill: () => registrationPrefill && registrationPrefill.userId === registrationUser()?.id ? { ...registrationPrefill } : null,
     check: () => checkRegistrationStatus({ force: true }),
     __test: Object.freeze({ ageFromDate, validateProfile, writePending, readPending, clearPending })

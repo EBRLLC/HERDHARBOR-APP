@@ -1183,7 +1183,7 @@
   function handleOnboarding(event) {
     event.preventDefault();
     if(state.profile||document.documentElement.classList.contains("hh-auth-locked"))return false;
-    if (window.HerdHarborCloud?.getSession?.()?.user?.id && window.HerdHarborRegistrationSafety?.canStartWorkspace?.() !== true) {
+    if (window.HerdHarborCloud?.getSession?.()?.user?.id && window.HerdHarborRegistrationSafety?.canStartWorkspace?.() === false) {
       toast("Complete or verify your account registration before setting up your operation.", "error");
       void window.HerdHarborRegistrationSafety?.check?.();
       return false;

@@ -33,7 +33,7 @@ test("referral ID is optional: blank never performs validation or stalls signup"
   assert.match(policy, /if \(!normalized\) return \{ valid: true, blank: true \}/);
   assert.match(policy, /Have a referral ID\?/);
   assert.match(policy, /referralCode: choice.referralCode \|\| null/);
-  assert.match(policy, /Invalid referral ID\. Check the code or remove it to continue signup/);
+  assert.match(policy, /Invalid referral ID\. Check it or clear the field to continue\./);
   assert.doesNotMatch(policy, /window\.alert\(/);
   assert.match(policy, /Referral ID verified\./);
 });
