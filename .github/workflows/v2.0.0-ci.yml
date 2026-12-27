@@ -108,6 +108,10 @@ jobs:
             echo "::endgroup::"
           done
           exit "${failed}"
+      - name: Run package regression command npm test
+        env:
+          TZ: UTC
+        run: npm test
       - name: Run actual Chromium browser integration smoke for 2.0.3
         run: node scripts/v2.0.3-browser-smoke.mjs
       - name: Real Chromium click smoke for core buttons and sales payments
