@@ -165,3 +165,94 @@ try{
   assert.match(result,/data-status="pass"/,"Registration layout regression failed: "+result.slice(0,2000));
   console.log("Real Chromium registration gate light/dark at 320/390/768px: PASS");
 }finally{rmSync(layoutTemp,{recursive:true,force:true});}
+
+
+/* Exercise the actual combined signup and gate modules, not a simulated submit handler. */
+const onePassTemp=mkdtempSync(join(tmpdir(),"hh-one-pass-registration-"));
+try{
+  const fixture=join(onePassTemp,"one-pass.html");
+  function setup(){
+    window.__gate={user:null,choiceCalls:[],profileCalls:[],signOuts:0,failProfile:false,completed:false};
+    const g=window.__gate;
+    window.HerdHarborCloud={
+      getSession:()=>g.user?{user:g.user}:null,
+      invokeFunction:async()=>({required:true,complete:g.completed}),
+      invokeFunctionWithDiagnostics:async(name,body)=>{
+        if(name==="registration-referral"){
+          if(body.action==="status")return {complete:false};
+          g.choiceCalls.push(body);
+          if(body.referralCode==="HH-INVALID0")throw Error("Invalid referral ID");
+          return {complete:true,requestedPlan:body.requestedPlan,referredBy:body.referralCode};
+        }
+        if(name==="registration-profile"){
+          g.profileCalls.push(body.profile);
+          if(g.failProfile)throw Error("Profile service temporarily unavailable");
+          g.completed=true;return {required:true,complete:true,onboardingPrefill:{ownerName:"Anne Marie",operationName:"Harbor Farm"}};
+        }
+        throw Error("Unexpected service");
+      },
+      signOutSafely:async()=>{
+        g.signOuts++;g.user=null;
+        document.dispatchEvent(new CustomEvent("herdharbor:auth-boundary"));
+        document.dispatchEvent(new CustomEvent("herdharbor:auth-session",{detail:{signedIn:false}}));
+        return true;
+      }
+    };
+  }
+  async function exercise(){
+    const g=window.__gate,out=document.getElementById("one-pass-result");
+    const check=(v,m)=>{if(!v)throw Error(m);};
+    const tick=()=>new Promise(r=>setTimeout(r,10));
+    const signIn=async(id)=>{
+      g.user={id,email:id+"@example.invalid",user_metadata:{hh_signup_plan:"free"}};
+      document.dispatchEvent(new CustomEvent("herdharbor:auth-session",{detail:{signedIn:true}}));
+      await tick();
+      return document.getElementById("hh-registration-gate-form");
+    };
+    try{
+      const signup=document.getElementById("hh-signup-form");
+      check(!signup.querySelector("[data-hh-reg-first]")&&!signup.querySelector("[data-hh-signup-plan]"),"duplicate profile or plan on signup");
+      check(signup.textContent.includes("Adult account holders only"),"missing adult signup notice");
+      let form=await signIn("first");
+      check(form&&form.querySelectorAll("[data-hh-registration-choice]").length===1,"gate missing or duplicated");
+      check(form.querySelector("[data-hh-registration-signout]"),"missing sign out");
+      check(!window.HerdHarborRegistrationSafety.canStartWorkspace(),"unverified workspace allowed");
+      form.querySelector("[data-hh-registration-signout]").click();await tick();
+      check(g.signOuts===1&&!document.getElementById("hh-registration-gate"),"safe gate sign out");
+      form=await signIn("second");
+      check(!form.querySelector("[data-hh-reg-first]").value,"other account profile leaked");
+      const set=(field,value)=>{form.querySelector("[data-hh-reg-"+field+"]").value=value;};
+      for(const [k,v] of Object.entries({first:"Anne",last:"Marie",dob:"1980-05-01",phone:"123",country:"US",region:"KY",postal:"40475",organization:"Harbor Farm",usage:"adult_self"}))set(k,v);
+      for(const field of ["adult","accuracy"])form.querySelector("[data-hh-reg-"+field+"]").checked=true;
+      form.requestSubmit();await tick();
+      check(!g.choiceCalls.length&&!g.profileCalls.length,"bad phone made server changes");
+      check(/phone/i.test(form.querySelector("[data-hh-registration-error]").textContent),"missing inline phone error");
+      set("phone","5025550123");
+      const referral=form.querySelector("[data-hh-referral-input]");
+      form.querySelector("[data-hh-referral-toggle]").open=true;
+      referral.value="HH-INVALID0";form.requestSubmit();await tick();
+      check(g.choiceCalls.length===1&&!g.profileCalls.length,"invalid referral did not block profile");
+      check(/Invalid referral ID/.test(form.querySelector("[data-hh-registration-error]").textContent),"server referral error not surfaced");
+      referral.value="";form.querySelector('[data-hh-signup-plan][value="junior"]').checked=true;g.failProfile=true;
+      form.requestSubmit();await tick();
+      check(g.profileCalls.length===1&&form.isConnected,"failed profile lost the gate");
+      check(form.querySelector("[data-hh-reg-first]").value==="Anne","retry lost entered profile");
+      form.querySelector('[data-hh-signup-plan][value="member"]').checked=true;g.failProfile=false;
+      form.requestSubmit();form.requestSubmit();await tick();
+      check(g.choiceCalls.length===3&&g.profileCalls.length===2,"duplicate completion or missing plan retry");
+      check(g.choiceCalls.at(-1).requestedPlan==="member","retry did not use chosen plan");
+      check(!document.getElementById("hh-registration-gate")&&window.HerdHarborRegistrationSafety.canStartWorkspace(),"successful registration did not unlock workspace");
+      const prefill=window.HerdHarborRegistrationSafety.getOnboardingPrefill();
+      check(prefill.ownerName==="Anne Marie"&&prefill.operationName==="Harbor Farm","operation prefill missing");
+      g.user=null;document.dispatchEvent(new CustomEvent("herdharbor:auth-boundary"));
+      check(!window.HerdHarborRegistrationSafety.getOnboardingPrefill(),"prefill leaked across boundary");
+      out.dataset.status="pass";out.textContent="one-pass signup, validation, retry, signout, prefill and account fences";
+    }catch(error){out.dataset.status="fail";out.textContent=error.stack||error.message;}
+  }
+  const scripts=[setup.toString()+";setup();",read("registration-safety-v1.8.1.js"),read("subscription-referral-policy-v1.8.1.js"),"document.addEventListener(\"DOMContentLoaded\",()=>("+exercise.toString()+")(),{once:true});"];
+  writeFileSync(fixture,'<!doctype html><meta charset="utf-8"><output id="one-pass-result" data-status="pending"></output><form id="hh-signup-form"><input id="hh-signup-email" type="email"><input type="password"><button type="submit">Create account</button></form>'+scripts.map(src=>'<script>'+src.replaceAll("</script","<\\/script")+'</script>').join(""));
+  const {html:dom}=dumpChromiumFixture(fixture,{virtualTimeMs:5000,maxBytes:8*1024*1024});
+  const result=dom.match(/<output[^>]*id="one-pass-result"[^>]*>[\s\S]*?<\/output>/)?.[0]||"";
+  assert.match(result,/data-status="pass"/,"One-pass registration workflow failed: "+result.slice(0,2000));
+  console.log("Real Chromium one-pass registration gate: PASS");
+}finally{rmSync(onePassTemp,{recursive:true,force:true});}
