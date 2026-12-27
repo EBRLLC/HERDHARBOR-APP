@@ -147,22 +147,11 @@
     });
   }
 
-  async function gateSubmit(event) {
-    const form = event.currentTarget;
-    if (form.dataset.hhReferralGateResume === "1") {
-      delete form.dataset.hhReferralGateResume;
-      return;
-    }
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    const validation = window.HerdHarborRegistrationSafety?.validateProfile?.(form);
-    if (!validation?.ok) return;
+  async function completeChoice(form, owner) {
+    if (!owner || owner !== sessionUser()?.id || !form.isConnected) throw new Error("The account changed. Sign in again.");
     const choice = formChoice(form);
-    const owner = sessionUser()?.id;
-    if (!owner) return;
-    saveChoice(choice, sessionUser()?.email);
-    const submit = form.querySelector('button[type="submit"]');
-    if (submit) submit.disabled = true;
+    const email = sessionUser()?.email;
+    saveChoice(choice, email);
     message(form, "Saving plan and referral choice…", "info");
     try {
       const result = await window.HerdHarborCloud.invokeFunctionWithDiagnostics("registration-referral", {
@@ -170,21 +159,21 @@
         requestedPlan: choice.requestedPlan,
         referralCode: choice.referralCode || null
       });
-      if (owner !== sessionUser()?.id || !form.isConnected) return;
+      if (owner !== sessionUser()?.id || !form.isConnected) throw new Error("The account changed. Sign in again.");
       if (!result?.complete) throw new Error("The signup choice could not be saved.");
+      if (result.requestedPlan !== choice.requestedPlan) throw new Error("The saved plan is " + result.requestedPlan + ". Select that plan or contact support before completing registration.");
+      if (choice.referralCode && result.referredBy !== choice.referralCode) throw new Error("A different referral choice was already saved. Use the saved choice or contact support.");
       clearSnapshot();
       document.dispatchEvent(new CustomEvent("herdharbor:registration-choice", { detail: { userId: owner, requestedPlan: result.requestedPlan } }));
       message(form, result.referredBy ? "Referral ID verified and attached to this account." : "Signup choice saved.", "success");
-      form.dataset.hhChoiceSaved = "1";
-      form.dataset.hhReferralGateResume = "1";
-      if (submit) submit.disabled = false;
-      form.requestSubmit();
+      return result;
     } catch (error) {
-      const text = error?.message || "The signup choice could not be saved.";
-      message(form, text, "error");
-      const baseError = form.querySelector("[data-hh-registration-error]");
-      if (baseError) baseError.textContent = text;
-      if (submit) submit.disabled = false;
+      if (owner === sessionUser()?.id && form.isConnected) {
+        message(form, error?.message || "The signup choice could not be saved.", "error");
+        const toggle = form.querySelector("[data-hh-referral-toggle]");
+        if (toggle && choice.referralCode) toggle.open = true;
+      }
+      throw error;
     }
   }
 
@@ -196,7 +185,23 @@
     form.insertBefore(holder.firstElementChild, form.querySelector("[data-hh-registration-error]") || null);
     fillChoice(form);
     bindInput(form);
-    form.addEventListener("submit", gateSubmit, true);
+    const owner = sessionUser()?.id;
+    let edited = false;
+    form.addEventListener("input", () => { edited = true; });
+    form.addEventListener("change", () => { edited = true; });
+    if (owner && window.HerdHarborCloud?.invokeFunctionWithDiagnostics) {
+      void window.HerdHarborCloud.invokeFunctionWithDiagnostics("registration-referral", {action:"status"}).then(result => {
+        if (edited || !form.isConnected || owner !== sessionUser()?.id || !result?.complete) return;
+        const radio = form.querySelector(`[data-hh-signup-plan][value="${signupPlan(result.requestedPlan)}"]`);
+        if (radio) radio.checked = true;
+        const input = form.querySelector("[data-hh-referral-input]");
+        if (input && result.referredBy) {
+          input.value = referral(result.referredBy);
+          const toggle = form.querySelector("[data-hh-referral-toggle]");
+          if (toggle) toggle.open = true;
+        }
+      }).catch(() => {});
+    }
     return true;
   }
 
@@ -287,6 +292,6 @@
     document.addEventListener("herdharbor:subscription-engine-state", () => setTimeout(enhancePanel, 0));
   }
 
-  window.HerdHarborReferralPolicy = Object.freeze({ version: VERSION, installGate, validateReferral: validate, refresh: refreshSnapshot, getSnapshot: () => snapshot && snapshotOwner === sessionUser()?.id ? JSON.parse(JSON.stringify(snapshot)) : null });
+  window.HerdHarborReferralPolicy = Object.freeze({ version: VERSION, installGate, completeChoice, validateReferral: validate, refresh: refreshSnapshot, getSnapshot: () => snapshot && snapshotOwner === sessionUser()?.id ? JSON.parse(JSON.stringify(snapshot)) : null });
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot, { once: true }); else boot();
 })();

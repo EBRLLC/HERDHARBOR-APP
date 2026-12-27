@@ -1124,11 +1124,12 @@
     document.body.appendChild(panel);
   }
 
-  document.addEventListener("herdharbor:registration-profile", () => {
-    if (!state.profile && !localStateLoadError) showOnboarding();
+  document.addEventListener("herdharbor:registration-profile", event => {
+    if (event.detail?.complete && !state.profile && !localStateLoadError) prefillOnboarding();
   });
+  document.addEventListener("herdharbor:auth-boundary", () => $("#onboarding-form")?.reset?.());
 
-  function showOnboarding() {
+  function prefillOnboarding() {
     const email=$("#onboarding-form")?.elements?.email;
     const verifiedEmail=window.HerdHarborCloud?.getSession?.()?.user?.email;
     if(email&&verifiedEmail&&!email.value)email.value=verifiedEmail;
@@ -1138,6 +1139,10 @@
       if (!fields.ownerName.value) fields.ownerName.value = prefill.ownerName.slice(0,80);
       if (!fields.operationName.value) fields.operationName.value = prefill.operationName.slice(0,80);
     }
+  }
+
+  function showOnboarding() {
+    prefillOnboarding();
     $("#onboarding").classList.remove("hidden");
     $("#app-shell").classList.add("hidden");
   }

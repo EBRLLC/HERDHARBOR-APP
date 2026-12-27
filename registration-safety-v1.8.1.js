@@ -831,7 +831,7 @@
     const current = () => Boolean(user?.id && registrationUser()?.id === user.id && generation === registrationGeneration && form.isConnected);
     if (!current()) return;
     const errorNode = form.querySelector("[data-hh-registration-error]");
-    if (!form.querySelector('[data-hh-registration-choice="gate"]') || form.dataset.hhChoiceSaved !== "1") {
+    if (!form.querySelector('[data-hh-registration-choice="gate"]') || !window.HerdHarborReferralPolicy?.completeChoice) {
       window.HerdHarborReferralPolicy?.installGate?.();
       if (errorNode) errorNode.textContent = "Plan selection is loading. Please submit again.";
       return;
@@ -842,16 +842,22 @@
       if (errorNode) errorNode.textContent = result.error;
       return;
     }
-    if (errorNode) errorNode.textContent = "Saving secure registration profile…";
-    if (submit) submit.disabled = true;
+    if (form.dataset.hhRegistrationBusy === "1") return;
+    form.dataset.hhRegistrationBusy = "1";
+    const controls = Array.from(form.querySelectorAll("input,select,button[type=submit]")).filter(control => !control.disabled);
+    controls.forEach(control => control.disabled = true);
     try {
+      if (errorNode) errorNode.textContent = "Saving plan and referral choice…";
+      await window.HerdHarborReferralPolicy.completeChoice(form, user.id);
+      if (!current()) return;
+      if (errorNode) errorNode.textContent = "Saving secure registration profile…";
       const response = await window.HerdHarborCloud.invokeFunctionWithDiagnostics("registration-profile", {
         action: "complete",
         profile: result.profile
       });
       if (!current()) return;
       if (!response?.complete) throw new Error("The registration profile is not complete yet.");
-      registrationPrefill = { userId: user.id, ownerName: [result.profile.firstName,result.profile.lastName].join(" "), operationName: result.profile.organizationName };
+      registrationPrefill = { userId: user.id, ownerName: response.onboardingPrefill?.ownerName || [result.profile.firstName,result.profile.lastName].join(" "), operationName: response.onboardingPrefill?.operationName ?? result.profile.organizationName };
       clearPending(user.email);
       hideGate();
       lastCheckedUserId = String(window.HerdHarborCloud?.getSession?.()?.user?.id || "");
@@ -859,7 +865,8 @@
     } catch (error) {
       if (current() && errorNode) errorNode.textContent = error?.message || "The registration profile could not be saved.";
     } finally {
-      if (submit) submit.disabled = false;
+      delete form.dataset.hhRegistrationBusy;
+      controls.forEach(control => control.disabled = false);
     }
   }
 
@@ -895,6 +902,7 @@
         if (!current()) return;
         const status = await cloud.invokeFunction("registration-profile", { action: "status" });
         if (!current()) return;
+        if (status?.complete && status.onboardingPrefill) registrationPrefill = { userId, ownerName: String(status.onboardingPrefill.ownerName || ""), operationName: String(status.onboardingPrefill.operationName || "") };
         if (status?.required && !status?.complete) {
           showGate();
         } else {
@@ -951,7 +959,7 @@
     version: VERSION,
     minimumAge: MINIMUM_AGE,
     validateProfile,
-    getOnboardingPrefill: () => registrationPrefill?.userId === registrationUser()?.id ? { ...registrationPrefill } : null,
+    getOnboardingPrefill: () => registrationPrefill && registrationPrefill.userId === registrationUser()?.id ? { ...registrationPrefill } : null,
     check: () => checkRegistrationStatus({ force: true }),
     __test: Object.freeze({ ageFromDate, validateProfile, writePending, readPending, clearPending })
   });
