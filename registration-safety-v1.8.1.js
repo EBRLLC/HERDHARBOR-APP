@@ -631,7 +631,7 @@
       </label>
       <label class="hh-registration-check">
         <input type="checkbox" data-hh-reg-accuracy required>
-        <span>I certify that the registration information I provided is accurate and I agree to HerdHarbor's account and privacy rules.</span>
+        <span>I certify that the registration information I provided is accurate and I agree to HerdHarbor's <a href="https://herdharbor.com/terms/" target="_blank" rel="noopener">Terms</a> and <a href="https://herdharbor.com/privacy/" target="_blank" rel="noopener">Privacy Policy</a>.</span>
       </label>
       <label class="hh-registration-honeypot" aria-hidden="true">Website<input data-hh-reg-website tabindex="-1" autocomplete="off"></label>
       <p class="hh-registration-warning" data-hh-reg-warning></p>
@@ -670,12 +670,13 @@
     const age = ageFromDate(profile.dateOfBirth);
     const error = (() => {
       if (profile.website) return "Registration could not be completed.";
-      if (!profile.firstName || !profile.lastName) return "Enter the adult account holder's legal first and last name.";
-      if (!Number.isFinite(age)) return "Enter a valid date of birth.";
+      if (!/^[\p{L}\p{M}][\p{L}\p{M} .'’-]{0,79}$/u.test(profile.firstName) || !/^[\p{L}\p{M}][\p{L}\p{M} .'’-]{0,79}$/u.test(profile.lastName)) return "Enter the adult account holder's legal first and last name.";
+      if (!Number.isFinite(age) || age > 120) return "Enter a valid date of birth.";
       if (age < MINIMUM_AGE) return `The HerdHarbor account holder must be at least ${MINIMUM_AGE}. Ask a parent or legal guardian to create and manage the account.`;
-      if (!profile.phone) return "Enter a phone number for the adult account holder.";
+      if (!/^\d{10,15}$/.test(profile.phone.replace(/\D/g, ""))) return "Enter a valid phone number (10–15 digits).";
       if (!/^[A-Z]{2}$/.test(profile.countryCode)) return "Choose a valid country.";
-      if (!profile.region || !profile.postalCode) return "Enter your state/province/region and ZIP/postal code.";
+      if (!profile.region || !/^[A-Za-z0-9][A-Za-z0-9 -]{1,14}[A-Za-z0-9]$/.test(profile.postalCode)) return "Enter your state/province/region and a valid ZIP/postal code.";
+      if (!["adult_self","farm_business","guardian_for_minor"].includes(profile.usageType)) return "Choose how this account will be used.";
       if (profile.usageType === "guardian_for_minor" && !profile.guardianAttestation) return "The responsible adult must accept the parent/guardian supervision statement.";
       if (!profile.adultAccountHolderCertified || !profile.accuracyCertified) return "Complete both account-holder certifications.";
       return "";
@@ -766,33 +767,15 @@
     const form = document.getElementById("hh-signup-form");
     if (!form || form.dataset.hhRegistrationSafety === VERSION) return Boolean(form);
     addStyles();
-
     const wrapper = document.createElement("div");
-    wrapper.id = "hh-registration-fields";
-    wrapper.innerHTML = registrationMarkup();
+    wrapper.className = "hh-registration-note";
+    wrapper.textContent = "Adult account holders only (18+). Confirm your email first, then complete your registration profile and choose your plan once.";
     form.prepend(wrapper);
     form.dataset.hhRegistrationSafety = VERSION;
-
-    const dob = form.querySelector("[data-hh-reg-dob]");
-    const usage = form.querySelector("[data-hh-reg-usage]");
-    dob?.addEventListener("input", () => showAgeWarning(form));
-    usage?.addEventListener("change", () => syncConditionalFields(form));
-    syncConditionalFields(form);
-
-    form.addEventListener("submit", (event) => {
-      const result = validateProfile(form);
-      if (!result.ok) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        result.error && form.querySelector("[data-hh-reg-warning]")?.scrollIntoView?.({ block: "nearest" });
-        return;
-      }
-      writePending(result.profile, form.querySelector("#hh-signup-email")?.value);
-    }, true);
-
     return true;
   }
 
+  let registrationPrefill = null;
   function ensureGate() {
     let gate = document.getElementById("hh-registration-gate");
     const owner = String(registrationUser()?.id || "");
@@ -813,6 +796,7 @@
           <div class="hh-registration-error" data-hh-registration-error aria-live="polite"></div>
           <div class="hh-registration-actions">
             <button class="hh-auth-button hh-auth-primary" type="submit">Complete account</button>
+            <button class="hh-auth-button" type="button" data-hh-registration-signout>Sign out</button>
           </div>
         </form>
       </div>
@@ -823,6 +807,20 @@
     form.querySelector("[data-hh-reg-dob]")?.addEventListener("input", () => showAgeWarning(form));
     form.querySelector("[data-hh-reg-usage]")?.addEventListener("change", () => syncConditionalFields(form));
     form.addEventListener("submit", submitGateProfile);
+    gate.querySelector("[data-hh-registration-signout]")?.addEventListener("click", async () => {
+      const button = gate.querySelector("[data-hh-registration-signout]");
+      button.disabled = true;
+      try {
+        if (!await window.HerdHarborCloud.signOutSafely()) {
+          const node = form.querySelector("[data-hh-registration-error]");
+          if (node) node.textContent = "Sign-out paused to protect local records. Retry after syncing or reconnecting.";
+        }
+      } catch (error) {
+        const node = form.querySelector("[data-hh-registration-error]");
+        if (node) node.textContent = error.message || "Sign-out could not be completed.";
+      } finally { button.disabled = false; }
+    });
+    window.HerdHarborReferralPolicy?.installGate?.();
     return gate;
   }
 
@@ -833,6 +831,11 @@
     const current = () => Boolean(user?.id && registrationUser()?.id === user.id && generation === registrationGeneration && form.isConnected);
     if (!current()) return;
     const errorNode = form.querySelector("[data-hh-registration-error]");
+    if (!form.querySelector('[data-hh-registration-choice="gate"]') || form.dataset.hhChoiceSaved !== "1") {
+      window.HerdHarborReferralPolicy?.installGate?.();
+      if (errorNode) errorNode.textContent = "Plan selection is loading. Please submit again.";
+      return;
+    }
     const submit = form.querySelector('button[type="submit"]');
     const result = validateProfile(form);
     if (!result.ok) {
@@ -842,12 +845,13 @@
     if (errorNode) errorNode.textContent = "Saving secure registration profile…";
     if (submit) submit.disabled = true;
     try {
-      const response = await window.HerdHarborCloud.invokeFunction("registration-profile", {
+      const response = await window.HerdHarborCloud.invokeFunctionWithDiagnostics("registration-profile", {
         action: "complete",
         profile: result.profile
       });
       if (!current()) return;
       if (!response?.complete) throw new Error("The registration profile is not complete yet.");
+      registrationPrefill = { userId: user.id, ownerName: [result.profile.firstName,result.profile.lastName].join(" "), operationName: result.profile.organizationName };
       clearPending(user.email);
       hideGate();
       lastCheckedUserId = String(window.HerdHarborCloud?.getSession?.()?.user?.id || "");
@@ -912,6 +916,7 @@
 
   function resetRegistrationBoundary() {
     registrationGeneration += 1;
+    registrationPrefill = null;
     statusInFlight = null;
     lastCheckedUserId = "";
     hideGate();
@@ -945,6 +950,8 @@
   window.HerdHarborRegistrationSafety = Object.freeze({
     version: VERSION,
     minimumAge: MINIMUM_AGE,
+    validateProfile,
+    getOnboardingPrefill: () => registrationPrefill?.userId === registrationUser()?.id ? { ...registrationPrefill } : null,
     check: () => checkRegistrationStatus({ force: true }),
     __test: Object.freeze({ ageFromDate, validateProfile, writePending, readPending, clearPending })
   });

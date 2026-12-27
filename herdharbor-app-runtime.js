@@ -1124,10 +1124,20 @@
     document.body.appendChild(panel);
   }
 
+  document.addEventListener("herdharbor:registration-profile", () => {
+    if (!state.profile && !localStateLoadError) showOnboarding();
+  });
+
   function showOnboarding() {
     const email=$("#onboarding-form")?.elements?.email;
     const verifiedEmail=window.HerdHarborCloud?.getSession?.()?.user?.email;
     if(email&&verifiedEmail&&!email.value)email.value=verifiedEmail;
+    const fields = $("#onboarding-form")?.elements;
+    const prefill = window.HerdHarborRegistrationSafety?.getOnboardingPrefill?.();
+    if (prefill && fields) {
+      if (!fields.ownerName.value) fields.ownerName.value = prefill.ownerName.slice(0,80);
+      if (!fields.operationName.value) fields.operationName.value = prefill.operationName.slice(0,80);
+    }
     $("#onboarding").classList.remove("hidden");
     $("#app-shell").classList.add("hidden");
   }
@@ -1346,11 +1356,11 @@
         `<button class="button button-ghost" data-action="add-task">+ Add task</button>
          <button class="button button-primary" data-action="add-animal">+ Add animal</button>`
       )}
-      <section class="dashboard-release-panel" aria-label="HerdHarbor release highlights">
+      ${state.animals.length ? `<section class="dashboard-release-panel" aria-label="HerdHarbor release highlights">
         <div class="dashboard-release-copy">
           <p class="eyebrow">What’s new</p>
           <h3>One connected workflow across HerdHarbor</h3>
-          <p>Animal profiles, breeding and litters, Health, tasks, sales, reporting, and analytics now work together together to create a smoother stream from one record to the next.</p>
+          <p>Animal profiles, breeding and litters, Health, tasks, sales, reporting, and analytics now work together to create a smoother stream from one record to the next.</p>
         </div>
         <div class="dashboard-release-points">
           <span>Animal-first workflows</span>
@@ -1362,7 +1372,7 @@
           <strong>More tools on the way</strong>
           <span>Additional assisted workflows are being prepared for a future release.</span>
         </div>
-      </section>
+      </section>` : `<section class="panel"><h3>Add your first animal</h3><p>Start with one animal. Breeding, health, pedigrees and reminders will use that same record.</p><button type="button" class="button button-primary" data-action="add-animal">Add your first animal</button></section>`}
       <div class="stats-grid">
         ${statCard("Animals", activeAnimalCount, `${state.animals.length} total records`)}
         ${statCard("Active breedings", openBreedings, `${dueSoon} due within 14 days`)}

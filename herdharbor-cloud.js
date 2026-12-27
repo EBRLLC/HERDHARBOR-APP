@@ -123,6 +123,16 @@
     }
   })();
 
+  const initialAuthLinkError = (() => {
+    try {
+      const url = new URL(window.location.href);
+      const hash = new URLSearchParams(url.hash.slice(1));
+      const code = url.searchParams.get("error_code") || hash.get("error_code");
+      const error = url.searchParams.get("error") || hash.get("error");
+      return code || error ? "This email link is expired, already used, or invalid. Sign in if you have confirmed your account, or request a new confirmation email below." : "";
+    } catch { return ""; }
+  })();
+
   const client = window.supabase.createClient(
     SUPABASE_URL,
     SUPABASE_PUBLISHABLE_KEY,
@@ -3964,6 +3974,57 @@
     return saved;
   }
 
+  async function signOutSafely() {
+        const userId = session?.user?.id;
+        const signOutToken = captureAccountOperation(userId);
+        const hasUnsyncedChanges = hasPendingCloudMutations(userId);
+        let retainConflicts = false;
+        if (hasUnsyncedChanges && !(await syncNow())) {
+          if (!isAccountOperationCurrent(signOutToken,userId)) return false;
+          retainConflicts = !syncConflict && recordConflicts(userId).length > 0 &&
+            window.confirm("Keep unresolved changes on this device and sign out? Sign back into this account here to finish. Clearing browser data will remove pending changes.");
+          if (!retainConflicts) {
+            setSyncState(
+              "Sign-out paused to protect unsynced records. Reconnect and try Save to cloud now.", "error");
+            return false;
+          }
+        }
+        if (!isAccountOperationCurrent(signOutToken,userId)) return false;
+        const protectedRaw = activeStateRaw();
+        const pendingIds = retainConflicts ? JSON.stringify(canonicalStateStore.getOutbox(userId)) : "";
+        const preserved = await preserveActiveForUser(userId, "Local copy retained at sign out");
+        if (!isAccountOperationCurrent(signOutToken,userId)) return false;
+        if (!preserved || protectedRaw !== activeStateRaw() || (retainConflicts && (
+            !protectedRaw || originalGetItem.call(localStorage, cacheKey(userId)) !== protectedRaw ||
+            JSON.stringify(canonicalStateStore.getOutbox(userId)) !== pendingIds))) {
+          setSyncState(
+            "Sign-out stopped because HerdHarbor could not verify a local recovery copy. Free storage space and try again; your current records remain open.",
+            "error"
+          );
+          return false;
+        }
+        if (!clearActiveUserData()) {
+          showAccountBoundaryRecovery(
+            "Sign-out was not completed because the active workspace could not be cleared. Your verified local recovery copy is retained; refresh account data to continue."
+          );
+          return false;
+        }
+        clearAccountSessionMarkers(userId);
+        resetAccountBoundaryRuntime();
+        if (accountDialog) accountDialog.hidden = true;
+        try {
+          const { error } = await client.auth.signOut();
+          if (error) throw error;
+          return true;
+        } catch (error) {
+          console.warn("HerdHarbor sign-out did not complete after local preservation:", error);
+          showAccountBoundaryRecovery(
+            "HerdHarbor could not finish signing out. Your local recovery copy is retained; refresh account data before trying again."
+          );
+          return false;
+        }
+  }
+
   function buildAccountControls() {
     if (!accountButton) {
       accountButton = document.createElement("button");
@@ -4053,54 +4114,7 @@
         await resolveConflict("cloud");
       });
 
-      accountDialog.querySelector("#hh-sign-out").addEventListener("click", async () => {
-        const userId = session?.user?.id;
-        const signOutToken = captureAccountOperation(userId);
-        const hasUnsyncedChanges = hasPendingCloudMutations(userId);
-        let retainConflicts = false;
-        if (hasUnsyncedChanges && !(await syncNow())) {
-          if (!isAccountOperationCurrent(signOutToken,userId)) return;
-          retainConflicts = !syncConflict && recordConflicts(userId).length > 0 &&
-            window.confirm("Keep unresolved changes on this device and sign out? Sign back into this account here to finish. Clearing browser data will remove pending changes.");
-          if (!retainConflicts) {
-            setSyncState(
-              "Sign-out paused to protect unsynced records. Reconnect and try Save to cloud now.", "error");
-            return;
-          }
-        }
-        if (!isAccountOperationCurrent(signOutToken,userId)) return;
-        const protectedRaw = activeStateRaw();
-        const pendingIds = retainConflicts ? JSON.stringify(canonicalStateStore.getOutbox(userId)) : "";
-        const preserved = await preserveActiveForUser(userId, "Local copy retained at sign out");
-        if (!isAccountOperationCurrent(signOutToken,userId)) return;
-        if (!preserved || protectedRaw !== activeStateRaw() || (retainConflicts && (
-            !protectedRaw || originalGetItem.call(localStorage, cacheKey(userId)) !== protectedRaw ||
-            JSON.stringify(canonicalStateStore.getOutbox(userId)) !== pendingIds))) {
-          setSyncState(
-            "Sign-out stopped because HerdHarbor could not verify a local recovery copy. Free storage space and try again; your current records remain open.",
-            "error"
-          );
-          return;
-        }
-        if (!clearActiveUserData()) {
-          showAccountBoundaryRecovery(
-            "Sign-out was not completed because the active workspace could not be cleared. Your verified local recovery copy is retained; refresh account data to continue."
-          );
-          return;
-        }
-        clearAccountSessionMarkers(userId);
-        resetAccountBoundaryRuntime();
-        accountDialog.hidden = true;
-        try {
-          const { error } = await client.auth.signOut();
-          if (error) throw error;
-        } catch (error) {
-          console.warn("HerdHarbor sign-out did not complete after local preservation:", error);
-          showAccountBoundaryRecovery(
-            "HerdHarbor could not finish signing out. Your local recovery copy is retained; refresh account data before trying again."
-          );
-        }
-      });
+      accountDialog.querySelector("#hh-sign-out").addEventListener("click", () => void signOutSafely());
 
       const accountDialogTarget = document.body || document.documentElement;
       if (accountDialogTarget) accountDialogTarget.appendChild(accountDialog);
@@ -4813,8 +4827,8 @@
     }
 
     if (!data.session) {
-      authMessage();
       showAuth("signin");
+      authMessage(initialAuthLinkError, initialAuthLinkError ? "error" : "info");
       return;
     }
 
@@ -5121,6 +5135,7 @@
   }
 
   window.HerdHarborCloud = {
+    signOutSafely,
     syncNow,
     invokeFunction,
     invokeFunctionWithDiagnostics,

@@ -116,7 +116,7 @@
 
       container.innerHTML = animals.length
         ? `<div class="cards-grid">${animals.map(animalCardHtml).join("")}</div>`
-        : deps.emptyState("No matching animals.", "Add a new animal or change the filters.");
+        : (stateNow().animals || []).length ? deps.emptyState("No matching animals.", "Add a new animal or change the filters.") : deps.emptyState("Add your first animal.", "Select Add animal to create your first animal profile.");
 
       $$("[data-view-animal]", container).forEach((button) => button.addEventListener("click", () => openAnimalDetail(button.dataset.viewAnimal)));
       $$("[data-edit-animal]", container).forEach((button) => button.addEventListener("click", () => openAnimalForm(button.dataset.editAnimal)));
@@ -143,6 +143,8 @@
       const state = stateNow();
       const existing = (state.animals || []).find((record) => record.id === id) || null;
       const animal = id ? { ...defaults, ...(existing || {}) } : { ...defaults };
+      const firstAnimal = !id && !animal.species && !(state.animals || []).length;
+      const speciesChoices = [...new Set([...(state.settings?.species || []), "Cat", "Cavy"])];
       const canineIdentity = root.HerdHarborCanineIdentity;
       const canineLineage = root.HerdHarborCanineLineage;
       let pendingPhotoData = animal.photoData || "";
@@ -174,7 +176,7 @@
             ${deps.field("Tattoo / ear number", "tattoo", animal.tattoo)}
             ${deps.field("Registration number", "registrationNumber", animal.registrationNumber)}
             ${deps.field("Breeder name", "breeder", animal.breeder)}
-            ${deps.selectField("Species", "species", [...new Set([...(state.settings?.species || []), "Cat", "Cavy"])], animal.species || "Rabbit", true)}
+            ${firstAnimal ? `<label>Species<select name="species" required><option value="" selected disabled>Choose the species you raise</option>${speciesChoices.map(species => `<option value="${esc(species)}">${esc(species)}</option>`).join("")}</select></label>` : deps.selectField("Species", "species", speciesChoices, animal.species || "Rabbit", true)}
             <label class="cattle-ear-field ${String(animal.species || "Rabbit").toLowerCase() === "cattle" ? "" : "hidden"}" ${String(animal.species || "Rabbit").toLowerCase() === "cattle" ? "" : "hidden"}>Ear tag number<input name="earTagNumber" value="${esc(animal.earTagNumber || "")}" ${String(animal.species || "Rabbit").toLowerCase() === "cattle" ? "" : "disabled"}></label>
             <label class="cattle-ear-field ${String(animal.species || "Rabbit").toLowerCase() === "cattle" ? "" : "hidden"}" ${String(animal.species || "Rabbit").toLowerCase() === "cattle" ? "" : "hidden"}>Ear tag color<input name="earTagColor" value="${esc(animal.earTagColor || "")}" placeholder="Blue, yellow, green, or other" ${String(animal.species || "Rabbit").toLowerCase() === "cattle" ? "" : "disabled"}></label>
             ${deps.breedComboboxField(animal.species || "Rabbit", animal.breed)}
