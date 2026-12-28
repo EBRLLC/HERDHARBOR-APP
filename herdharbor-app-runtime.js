@@ -314,6 +314,20 @@
       };
   }
 
+  // Compare JSON values, not insertion order. Initialization, theme settings
+  // and canonical cloud payloads can reorder object keys without editing a
+  // record. Array order remains significant, including record membership.
+  function sameWorkspaceJson(left, right) {
+    if (left === right) return true;
+    if (left === null || right === null || typeof left !== "object" || typeof right !== "object") return false;
+    if (Array.isArray(left) !== Array.isArray(right)) return false;
+    if (Array.isArray(left)) return left.length === right.length &&
+      left.every((value, index) => sameWorkspaceJson(value, right[index]));
+    const keys = Object.keys(left);
+    return keys.length === Object.keys(right).length && keys.every(key =>
+      Object.prototype.hasOwnProperty.call(right, key) && sameWorkspaceJson(left[key], right[key]));
+  }
+
   // Only a verified same-tab replacement can advance the in-memory baseline.
   // External-tab writes and account changes must still fail the save fence.
   let pendingSameTabCloudReplacement = null;
@@ -329,9 +343,15 @@
         canonicalStateStore.getRaw() !== detail.rawValue ||
         document.body?.classList.contains("modal-open")) return false;
     try {
-      const previous = materializeWorkspace(JSON.parse(detail.previousRaw));
-      // Do not replace an unsaved in-memory draft or a stale editor.
-      if (JSON.stringify(state) !== JSON.stringify(previous) && JSON.stringify(state) !== detail.previousRaw) return false;
+      const previousRawState = JSON.parse(detail.previousRaw);
+      const previous = materializeWorkspace(previousRawState);
+      // Compare the JSON representation (the same values the store persists)
+      // without letting object-key order masquerade as an unsaved edit.
+      const currentRaw = JSON.stringify(state);
+      if (currentRaw !== detail.previousRaw && currentRaw !== JSON.stringify(previous)) {
+        const current = JSON.parse(currentRaw);
+        if (!sameWorkspaceJson(current, previous) && !sameWorkspaceJson(current, previousRawState)) return false;
+      }
       const next = materializeWorkspace(JSON.parse(detail.rawValue));
       if (!next.profile || !String(next.profile.operationName || "").trim()) return false;
       state = next;

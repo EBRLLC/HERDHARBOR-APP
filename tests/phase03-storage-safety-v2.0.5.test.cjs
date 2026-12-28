@@ -97,20 +97,41 @@ test("same-tab compatible merges adopt state and baseline without accepting exte
   const start=app.indexOf("  function materializeWorkspace("),end=app.indexOf("  let lastInheritanceInput",start);
   const create=new Function("canonicalStateStore","window","document","defaultState","initial",app.slice(start,end)+`
     let state=materializeWorkspace(JSON.parse(initial)),lastSavedRaw=initial,localStateLoadError=null,runtimeInitialized=false;
-    return {onSameTabCloudReplacement,adoptSameTabCloudReplacement,get:()=>({state,lastSavedRaw}),draft:()=>{state.animals[0].name="draft";}};
+    return {onSameTabCloudReplacement,adoptSameTabCloudReplacement,get:()=>({state,lastSavedRaw}),draft:()=>{state.animals[0].name="draft";},
+      reorder:()=>{const {theme,...rest}=state.settings;state.settings={...rest,theme};},
+      reorderAnimals:()=>{state.animals.reverse();},
+      changeSetting:()=>{state.settings.theme="light";}};
   `);
-  const initial={profile:{operationName:"Test"},animals:[{id:"a",name:"A"}]},raw=JSON.stringify(initial);
+  const initial={profile:{operationName:"Test"},animals:[{id:"a",name:"A"},{id:"b",name:"B"}],settings:{theme:"dark",sidebarCollapsed:false}},raw=JSON.stringify(initial);
   let activeRaw=raw,owner="test",modal=false;
   const store={getRaw:()=>activeRaw,activeOwnerId:()=>owner};
   const document={body:{classList:{contains:()=>modal}}},window={HerdHarborCloud:{getSession:()=>({user:{id:owner}})}};
-  const runtime=create(store,window,document,{animals:[],settings:{marketAnalyticsConsent:{}}},raw);
-  const next=JSON.stringify({...initial,animals:[{id:"a",name:"Cloud A"}]});
+  const defaults={animals:[],settings:{marketAnalyticsConsent:{},theme:"system",sidebarCollapsed:false}};
+  const runtime=create(store,window,document,defaults,raw);
+  const originalSettings=JSON.stringify(runtime.get().state.settings);
+  runtime.reorder();
+  assert.notEqual(JSON.stringify(runtime.get().state.settings),originalSettings,"fixture must actually reorder keys");
+  const next=JSON.stringify({...initial,animals:[{id:"a",name:"Cloud A"},{id:"b",name:"B"}]});
   activeRaw=next;runtime.onSameTabCloudReplacement({source:"cloud",reason:"record-cas-compatible-merge",ownerId:"test",previousRaw:raw,rawValue:next});
   assert.equal(runtime.get().state.animals[0].name,"Cloud A");assert.equal(runtime.get().lastSavedRaw,next);
-  const third=JSON.stringify({...initial,animals:[{id:"a",name:"Cloud B"}]});
+  const third=JSON.stringify({...initial,animals:[{id:"a",name:"Cloud B"},{id:"b",name:"B"}]});
   modal=true;activeRaw=third;runtime.onSameTabCloudReplacement({source:"cloud",reason:"record-cas-compatible-merge",ownerId:"test",previousRaw:next,rawValue:third});
   assert.equal(runtime.get().lastSavedRaw,next);modal=false;assert.equal(runtime.adoptSameTabCloudReplacement(),true);assert.equal(runtime.get().lastSavedRaw,third);
   runtime.draft();activeRaw=next;runtime.onSameTabCloudReplacement({source:"cloud",reason:"record-cas-compatible-merge",ownerId:"test",previousRaw:third,rawValue:next});
   assert.equal(runtime.get().state.animals[0].name,"draft");assert.equal(runtime.get().lastSavedRaw,third);
   owner="other";assert.equal(runtime.adoptSameTabCloudReplacement(),false);
+
+  owner="test";activeRaw=raw;
+  const ordered=create(store,window,document,defaults,raw);
+  ordered.reorderAnimals();activeRaw=next;
+  ordered.onSameTabCloudReplacement({source:"cloud",reason:"record-cas-compatible-merge",ownerId:"test",previousRaw:raw,rawValue:next});
+  assert.equal(ordered.get().lastSavedRaw,raw,"array order is a genuine edit");
+  assert.equal(ordered.get().state.animals[0].id,"b");
+
+  activeRaw=raw;
+  const changed=create(store,window,document,defaults,raw);
+  changed.changeSetting();activeRaw=next;
+  changed.onSameTabCloudReplacement({source:"cloud",reason:"record-cas-compatible-merge",ownerId:"test",previousRaw:raw,rawValue:next});
+  assert.equal(changed.get().lastSavedRaw,raw,"a changed setting is a genuine edit");
+  assert.equal(changed.get().state.settings.theme,"light");
 });
