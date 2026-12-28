@@ -77,13 +77,18 @@ test("S15-A session switch during preservation cannot clear the old workspace", 
 
 test("S15-A manual and completed sign-out paths retain locked recovery when clear fails", () => {
   const cloud = read("herdharbor-cloud.js");
-  const manualStart = cloud.indexOf('accountDialog.querySelector("#hh-sign-out").addEventListener');
-  const manualEnd = cloud.indexOf("const accountDialogTarget", manualStart);
+  const manualStart = cloud.indexOf("async function signOutSafely()");
+  const manualEnd = cloud.indexOf("function buildAccountControls()", manualStart);
   assert.ok(manualStart >= 0 && manualEnd > manualStart);
   const manual = cloud.slice(manualStart, manualEnd);
+  assert.match(cloud, /accountDialog\.querySelector\("#hh-sign-out"\)\.addEventListener\("click", \(\) => void signOutSafely\(\)\)/);
+  assert.match(read("registration-safety-v1.8.1.js"), /HerdHarborCloud\.signOutSafely\(\)/);
   assert.match(manual, /const preserved = await preserveActiveForUser/);
-  assert.ok(manual.indexOf("if (!preserved)") < manual.indexOf("if (!clearActiveUserData())"));
-  assert.ok(manual.indexOf("if (!clearActiveUserData())") < manual.indexOf("clearAccountSessionMarkers(userId)"));
+  const preservedCheck=manual.indexOf("if (!preserved ||");
+  const clearCheck=manual.indexOf("if (!clearActiveUserData())");
+  assert.ok(preservedCheck >= 0 && clearCheck > preservedCheck);
+  assert.ok(clearCheck < manual.indexOf("clearAccountSessionMarkers(userId)"));
+  assert.match(manual, /if \(!clearActiveUserData\(\)\) \{[\s\S]*?return false;/);
 
   const signedOutStart = cloud.indexOf('    if (event === "SIGNED_OUT") {');
   const signedOutEnd = cloud.indexOf('\n  }\n  client.auth.onAuthStateChange(handleAuthStateChange);\n\n  window.addEventListener("online"', signedOutStart);

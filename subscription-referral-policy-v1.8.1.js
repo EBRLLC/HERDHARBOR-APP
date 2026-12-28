@@ -8,13 +8,10 @@
   const CHOICE_KEY = "herdharbor_registration_choice_v181";
   const CHOICE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
   const INTERVAL_KEY = "herdharbor_subscription_interval_v1";
-  let lastCode = "";
-  let lastCodeValid = false;
   let snapshot = null;
   let snapshotInFlight = null;
   let snapshotOwner = "";
   let snapshotGeneration = 0;
-  const signupRestorers = new WeakMap();
   const sessionUser = () => window.HerdHarborCloud?.getSession?.()?.user || null;
   const emailKey = value => String(value || "").trim().toLowerCase();
 
@@ -48,15 +45,16 @@
       <section class="hh-signup-choice" data-hh-registration-choice="${context}">
         <h3>Choose your HerdHarbor plan</h3>
         <div class="hh-signup-plan-grid" role="radiogroup" aria-label="HerdHarbor plan">
-          <label class="hh-signup-plan"><input type="radio" name="${name}" value="free" data-hh-signup-plan checked><strong>Free</strong><small>Core HerdHarbor access · 5 active animals.</small></label>
-          <label class="hh-signup-plan"><input type="radio" name="${name}" value="junior" data-hh-signup-plan><strong>Junior</strong><small>Free youth plan · 5 active animals.</small></label>
-          <label class="hh-signup-plan"><input type="radio" name="${name}" value="member" data-hh-signup-plan><strong>Member</strong><small>$14.99/month · month-to-month subscription.</small></label>
-          <label class="hh-signup-plan" data-coming-soon="true" aria-disabled="true"><input type="radio" name="${name}" value="business" disabled><strong>Business</strong><small>Coming Soon</small></label>
+          <label class="hh-signup-plan"><input type="radio" name="${name}" value="free" data-hh-signup-plan checked><strong>Free</strong><small>Core HerdHarbor access · 5 independent active animals.</small></label>
+          <label class="hh-signup-plan"><input type="radio" name="${name}" value="junior" data-hh-signup-plan><strong>Junior</strong><small>Free youth plan · 5 independent active animals · managed by a parent or responsible adult.</small></label>
+          <label class="hh-signup-plan"><input type="radio" name="${name}" value="member" data-hh-signup-plan><strong>Member</strong><small>1 month free from account creation · no card required · then $14.99/month if you subscribe.</small></label>
         </div>
-        <label class="hh-signup-referral">Referred by <span class="hh-registration-note">Optional — leave this blank if nobody referred you.</span>
+        <details data-hh-referral-toggle><summary>Have a referral ID?</summary>
+        <label class="hh-signup-referral">Referral ID <span class="hh-registration-note">Optional — leave this blank if nobody referred you.</span>
           <input type="text" maxlength="11" autocomplete="off" spellcheck="false" placeholder="HH-1234ABCD" data-hh-referral-input>
         </label>
         <p class="hh-referral-status" data-hh-referral-status aria-live="polite"></p>
+        </details>
       </section>`;
   }
 
@@ -76,7 +74,12 @@
     if (!emailKey(email)) return;
     try { localStorage.setItem(CHOICE_KEY, JSON.stringify({ createdAt: Date.now(), email: emailKey(email), choice })); } catch {}
   }
-  function clearChoice() { try { localStorage.removeItem(CHOICE_KEY); } catch {} }
+  function clearChoice() {
+    try {
+      const value = JSON.parse(localStorage.getItem(CHOICE_KEY) || "null");
+      if (value && value.email === emailKey(sessionUser()?.email)) localStorage.removeItem(CHOICE_KEY);
+    } catch {}
+  }
 
   function signupPlan(value) { return value === "junior" || value === "member" ? value : "free"; }
 
@@ -90,11 +93,13 @@
   function fillChoice(form, signup = false) {
     const email = signup ? form.querySelector("#hh-signup-email")?.value : sessionUser()?.email;
     const choice = readChoice(email);
-    const plan = signupPlan((signup ? undefined : sessionUser()?.user_metadata?.hh_signup_plan) ?? choice?.requestedPlan);
+    const plan = signupPlan(choice?.requestedPlan ?? (signup ? undefined : sessionUser()?.user_metadata?.hh_signup_plan));
     const radio = form.querySelector(`[data-hh-signup-plan][value="${plan}"]`);
     if (radio) radio.checked = true;
     const input = form.querySelector("[data-hh-referral-input]");
     if (input) input.value = referral(choice?.referralCode || "");
+    const toggle = form.querySelector("[data-hh-referral-toggle]");
+    if (toggle && input?.value) toggle.open = true;
   }
 
   function message(form, text = "", tone = "") {
@@ -123,9 +128,7 @@
     input.dataset.hhReferralBound = "1";
     input.addEventListener("input", () => {
       input.value = referral(input.value).replace(/[^A-Z0-9-]/g, "").slice(0, 11);
-      lastCode = "";
-      lastCodeValid = false;
-      message(form, input.value ? "Referral ID will be verified before signup." : "", "info");
+      message(form, input.value ? "Referral ID will be verified before account completion." : "", "info");
     });
     input.addEventListener("blur", async () => {
       const code = referral(input.value);
@@ -133,130 +136,42 @@
       message(form, "Checking referral ID…", "info");
       try {
         const result = await validate(code);
-        lastCode = code;
-        lastCodeValid = result.valid === true;
+        if (!form.isConnected || referral(input.value) !== code) return;
         message(form, result.valid ? "Referral ID verified." : "Invalid referral ID. Check it or clear the field to continue.", result.valid ? "success" : "error");
       } catch (error) {
-        lastCode = "";
-        lastCodeValid = false;
+        if (!form.isConnected || referral(input.value) !== code) return;
         message(form, error?.message || "Referral ID could not be checked.", "error");
       }
     });
   }
 
-  async function signupSubmit(event) {
-    const form = event.currentTarget;
-    // Autofill and auth-tab assignments do not necessarily emit input/change.
-    signupRestorers.get(form)?.();
+  async function completeChoice(form, owner) {
+    if (!owner || owner !== sessionUser()?.id || !form.isConnected) throw new Error("The account changed. Sign in again.");
     const choice = formChoice(form);
-    const email = emailKey(form.querySelector("#hh-signup-email")?.value);
+    const email = sessionUser()?.email;
     saveChoice(choice, email);
-    if (form.dataset.hhReferralResume === "1") {
-      delete form.dataset.hhReferralResume;
-      return;
-    }
-    if (!choice.referralCode) return; // Blank referral must never delay signup.
-    if (choice.referralCode === lastCode && lastCodeValid) return;
-
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    message(form, "Checking referral ID…", "info");
-    try {
-      const result = await validate(choice.referralCode);
-      if (email !== emailKey(form.querySelector("#hh-signup-email")?.value) || choice.referralCode !== formChoice(form).referralCode) return;
-      lastCode = choice.referralCode;
-      lastCodeValid = result.valid === true;
-      if (!result.valid) {
-        message(form, "Invalid referral ID. Check it or clear the field to continue.", "error");
-        window.alert("Invalid referral ID. Check the code or remove it to continue signup.");
-        form.querySelector("[data-hh-referral-input]")?.focus?.();
-        return;
-      }
-      message(form, "Referral ID verified.", "success");
-      form.dataset.hhReferralResume = "1";
-      form.requestSubmit();
-    } catch (error) {
-      message(form, error?.message || "Referral ID could not be checked. Clear the field to continue without a referral.", "error");
-    }
-  }
-
-  function installSignup() {
-    const form = document.getElementById("hh-signup-form");
-    if (!form) return false;
-    if (form.querySelector('[data-hh-registration-choice="signup"]')) {
-      signupRestorers.get(form)?.();
-      return true;
-    }
-    const holder = document.createElement("div");
-    holder.innerHTML = markup("signup");
-    const registration = form.querySelector("#hh-registration-fields");
-    if (registration?.nextSibling) form.insertBefore(holder.firstElementChild, registration.nextSibling);
-    else form.prepend(holder.firstElementChild);
-    // Restore only a pending choice for the email actually entered.
-    const emailInput = form.querySelector("#hh-signup-email");
-    let restoredEmail = "";
-    const restore = () => {
-      const email = emailKey(emailInput?.value);
-      if (email === restoredEmail) return;
-      const saved = readChoice(email);
-      if (saved || restoredEmail) fillChoice(form, true);
-      if (saved || restoredEmail) {
-        lastCode = "";
-        lastCodeValid = false;
-        message(form);
-      }
-      restoredEmail = saved ? email : "";
-    };
-    signupRestorers.set(form, restore);
-    restore();
-    emailInput?.addEventListener("input", restore);
-    emailInput?.addEventListener("change", restore);
-    // Reconcile a silent prefill before the user edits the plan or referral.
-    // Same-email interactions are no-ops, preserving deliberate changes.
-    form.addEventListener("focusin", restore, true);
-    form.addEventListener("pointerdown", restore, true);
-    form.addEventListener("keydown", restore, true);
-    bindInput(form);
-    form.addEventListener("submit", signupSubmit, true);
-    return true;
-  }
-
-  async function gateSubmit(event) {
-    const form = event.currentTarget;
-    if (form.dataset.hhReferralGateResume === "1") {
-      delete form.dataset.hhReferralGateResume;
-      return;
-    }
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    const choice = formChoice(form);
-    const owner = sessionUser()?.id;
-    if (!owner) return;
-    saveChoice(choice, sessionUser()?.email);
-    const submit = form.querySelector('button[type="submit"]');
-    if (submit) submit.disabled = true;
     message(form, "Saving plan and referral choice…", "info");
     try {
-      const result = await window.HerdHarborCloud.invokeFunction("registration-referral", {
+      const result = await window.HerdHarborCloud.invokeFunctionWithDiagnostics("registration-referral", {
         action: "complete",
         requestedPlan: choice.requestedPlan,
         referralCode: choice.referralCode || null
       });
-      if (owner !== sessionUser()?.id || !form.isConnected) return;
+      if (owner !== sessionUser()?.id || !form.isConnected) throw new Error("The account changed. Sign in again.");
       if (!result?.complete) throw new Error("The signup choice could not be saved.");
+      if (result.requestedPlan !== choice.requestedPlan) throw new Error("The saved plan is " + result.requestedPlan + ". Select that plan or contact support before completing registration.");
+      if (choice.referralCode && result.referredBy !== choice.referralCode) throw new Error("A different referral choice was already saved. Use the saved choice or contact support.");
       clearSnapshot();
       document.dispatchEvent(new CustomEvent("herdharbor:registration-choice", { detail: { userId: owner, requestedPlan: result.requestedPlan } }));
       message(form, result.referredBy ? "Referral ID verified and attached to this account." : "Signup choice saved.", "success");
-      form.dataset.hhReferralGateResume = "1";
-      if (submit) submit.disabled = false;
-      form.requestSubmit();
+      return result;
     } catch (error) {
-      const text = error?.message || "The signup choice could not be saved.";
-      message(form, text, "error");
-      const baseError = form.querySelector("[data-hh-registration-error]");
-      if (baseError) baseError.textContent = text;
-      if (/invalid referral/i.test(text)) window.alert("Invalid referral ID. Check the code or remove it to continue signup.");
-      if (submit) submit.disabled = false;
+      if (owner === sessionUser()?.id && form.isConnected) {
+        message(form, error?.message || "The signup choice could not be saved.", "error");
+        const toggle = form.querySelector("[data-hh-referral-toggle]");
+        if (toggle && choice.referralCode) toggle.open = true;
+      }
+      throw error;
     }
   }
 
@@ -268,7 +183,23 @@
     form.insertBefore(holder.firstElementChild, form.querySelector("[data-hh-registration-error]") || null);
     fillChoice(form);
     bindInput(form);
-    form.addEventListener("submit", gateSubmit, true);
+    const owner = sessionUser()?.id;
+    let edited = false;
+    form.addEventListener("input", () => { edited = true; });
+    form.addEventListener("change", () => { edited = true; });
+    if (owner && window.HerdHarborCloud?.invokeFunctionWithDiagnostics) {
+      void window.HerdHarborCloud.invokeFunctionWithDiagnostics("registration-referral", {action:"status"}).then(result => {
+        if (edited || !form.isConnected || owner !== sessionUser()?.id || !result?.complete) return;
+        const radio = form.querySelector(`[data-hh-signup-plan][value="${signupPlan(result.requestedPlan)}"]`);
+        if (radio) radio.checked = true;
+        const input = form.querySelector("[data-hh-referral-input]");
+        if (input && result.referredBy) {
+          input.value = referral(result.referredBy);
+          const toggle = form.querySelector("[data-hh-referral-toggle]");
+          if (toggle) toggle.open = true;
+        }
+      }).catch(() => {});
+    }
     return true;
   }
 
@@ -334,10 +265,8 @@
 
   function boot() {
     styles();
-    installSignup();
     installGate();
     document.addEventListener("click", (event) => {
-      if (event.target?.closest?.("#hh-signup-tab")) setTimeout(installSignup, 0);
       if (event.target?.closest?.("[data-hh-subscription-engine-tab]")) setTimeout(() => void refreshPanel(), 0);
     }, true);
     document.addEventListener("herdharbor:auth-boundary", clearSnapshot);
@@ -361,6 +290,6 @@
     document.addEventListener("herdharbor:subscription-engine-state", () => setTimeout(enhancePanel, 0));
   }
 
-  window.HerdHarborReferralPolicy = Object.freeze({ version: VERSION, validateReferral: validate, refresh: refreshSnapshot, getSnapshot: () => snapshot && snapshotOwner === sessionUser()?.id ? JSON.parse(JSON.stringify(snapshot)) : null });
+  window.HerdHarborReferralPolicy = Object.freeze({ version: VERSION, installGate, completeChoice, validateReferral: validate, refresh: refreshSnapshot, getSnapshot: () => snapshot && snapshotOwner === sessionUser()?.id ? JSON.parse(JSON.stringify(snapshot)) : null });
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot, { once: true }); else boot();
 })();

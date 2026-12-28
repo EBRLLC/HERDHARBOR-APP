@@ -76,7 +76,7 @@ async function registrationStatus(admin: ReturnType<typeof createClient>, user: 
 
   const { data, error } = await admin
     .from("registration_profiles")
-    .select("age_verified_at,risk_status,usage_type")
+    .select("age_verified_at,risk_status,usage_type,legal_first_name,legal_last_name,organization_name")
     .eq("user_id", user.id)
     .maybeSingle();
   if (error) throw error;
@@ -86,7 +86,13 @@ async function registrationStatus(admin: ReturnType<typeof createClient>, user: 
     legacy: false,
     minimumAge: policy.minimum_account_holder_age,
     riskStatus: data?.risk_status || "pending",
-    usageType: data?.usage_type || null
+    usageType: data?.usage_type || null,
+    // Return only the authenticated holder's operation setup fields, not DOB,
+    // phone, address, risk evidence, or another user's registration profile.
+    onboardingPrefill: data?.age_verified_at ? {
+      ownerName: [data.legal_first_name, data.legal_last_name].filter(Boolean).join(" "),
+      operationName: data.organization_name || ""
+    } : null
   };
 }
 
