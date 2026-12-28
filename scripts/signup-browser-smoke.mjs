@@ -172,14 +172,14 @@ const onePassTemp=mkdtempSync(join(tmpdir(),"hh-one-pass-registration-"));
 try{
   const fixture=join(onePassTemp,"one-pass.html");
   function setup(){
-    window.__gate={user:null,choiceCalls:[],profileCalls:[],signOuts:0,failProfile:false,failStatus:false,completed:false};
+    window.__gate={user:null,choiceCalls:[],profileCalls:[],signOuts:0,failProfile:false,failStatus:false,completed:false,profileStatusHold:null,choiceStatusHold:null};
     const g=window.__gate;
     window.HerdHarborCloud={
       getSession:()=>g.user?{user:g.user}:null,
-      invokeFunction:async()=>{if(g.failStatus)throw Error("Registration check offline");return {required:true,complete:g.completed};},
+      invokeFunction:async()=>{if(g.failStatus)throw Error("Registration check offline");if(g.profileStatusHold)return g.profileStatusHold;return {required:true,complete:g.completed};},
       invokeFunctionWithDiagnostics:async(name,body)=>{
         if(name==="registration-referral"){
-          if(body.action==="status")return {complete:false};
+          if(body.action==="status")return g.choiceStatusHold||{complete:false};
           g.choiceCalls.push(body);
           if(body.referralCode==="HH-INVALID0")throw Error("Invalid referral ID");
           return {complete:true,requestedPlan:body.requestedPlan,referredBy:body.referralCode};
@@ -226,11 +226,19 @@ try{
       check(!window.HerdHarborRegistrationSafety.canStartWorkspace(),"unverified workspace allowed");
       form.querySelector("[data-hh-registration-signout]").click();await tick();
       check(g.signOuts===1&&!document.getElementById("hh-registration-gate"),"safe gate sign out");
+      let finishChoice;
+      g.choiceStatusHold=new Promise(r=>finishChoice=r);
+      localStorage.setItem("herdharbor_registration_choice_v181",JSON.stringify({createdAt:Date.now(),email:"second@example.invalid",choice:{requestedPlan:"free",referralCode:"HH-1234ABCD"}}));
       form=await signIn("second");
       check(!form.querySelector("[data-hh-reg-first]").value,"other account profile leaked");
       const set=(field,value)=>{form.querySelector("[data-hh-reg-"+field+"]").value=value;};
       for(const [k,v] of Object.entries({first:"Anne",last:"Marie",dob:"1980-05-01",phone:"123",country:"US",region:"KY",postal:"40475",organization:"Harbor Farm",usage:"adult_self"}))set(k,v);
       for(const field of ["adult","accuracy"])form.querySelector("[data-hh-reg-"+field+"]").checked=true;
+      form.querySelector("[data-hh-reg-first]").dispatchEvent(new Event("input",{bubbles:true}));
+      form.querySelector("[data-hh-reg-usage]").dispatchEvent(new Event("change",{bubbles:true}));
+      finishChoice({complete:true,requestedPlan:"member",referredBy:null});g.choiceStatusHold=null;await tick();
+      check(form.querySelector("[data-hh-signup-plan]:checked").value==="member","profile edits cancelled saved plan");
+      check(form.querySelector("[data-hh-referral-input]").value==="","stale local referral was not cleared");
       form.requestSubmit();await tick();
       check(!g.choiceCalls.length&&!g.profileCalls.length,"bad phone made server changes");
       check(/phone/i.test(form.querySelector("[data-hh-registration-error]").textContent),"missing inline phone error");
@@ -245,7 +253,12 @@ try{
       check(g.profileCalls.length===1&&form.isConnected,"failed profile lost the gate");
       check(form.querySelector("[data-hh-reg-first]").value==="Anne","retry lost entered profile");
       form.querySelector('[data-hh-signup-plan][value="member"]').checked=true;g.failProfile=false;
+      let finishProfileStatus;
+      g.profileStatusHold=new Promise(r=>finishProfileStatus=r);
+      const oldStatus=window.HerdHarborRegistrationSafety.check();await tick();
       form.requestSubmit();form.requestSubmit();await tick();
+      g.profileStatusHold=null;finishProfileStatus({required:true,complete:false});await oldStatus;await tick();
+      check(window.HerdHarborRegistrationSafety.registrationVerified(),"late status invalidated completed registration");
       check(g.choiceCalls.length===3&&g.profileCalls.length===2,"duplicate completion or missing plan retry");
       check(g.choiceCalls.at(-1).requestedPlan==="member","retry did not use chosen plan");
       check(!document.getElementById("hh-registration-gate")&&window.HerdHarborRegistrationSafety.canStartWorkspace(),"successful registration did not unlock workspace");

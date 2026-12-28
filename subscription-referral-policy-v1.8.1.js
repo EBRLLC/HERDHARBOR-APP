@@ -8,6 +8,7 @@
   const CHOICE_KEY = "herdharbor_registration_choice_v181";
   const CHOICE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
   const INTERVAL_KEY = "herdharbor_subscription_interval_v1";
+  const gateRestores = new WeakMap();
   let snapshot = null;
   let snapshotInFlight = null;
   let snapshotOwner = "";
@@ -147,6 +148,15 @@
 
   async function completeChoice(form, owner) {
     if (!owner || owner !== sessionUser()?.id || !form.isConnected) throw new Error("The account changed. Sign in again.");
+    // Never submit the temporary default while the saved server choice is loading.
+    const restore = gateRestores.get(form);
+    if (restore) {
+      let restored = await restore.promise;
+      if (owner !== sessionUser()?.id || !form.isConnected) throw new Error("The account changed. Sign in again.");
+      if (!restored) restored = await restore.load();
+      if (owner !== sessionUser()?.id || !form.isConnected) throw new Error("The account changed. Sign in again.");
+      if (!restored) throw new Error("Saved plan and referral could not be checked. Please retry.");
+    }
     const choice = formChoice(form);
     const email = sessionUser()?.email;
     saveChoice(choice, email);
@@ -184,21 +194,40 @@
     fillChoice(form);
     bindInput(form);
     const owner = sessionUser()?.id;
-    let edited = false;
-    form.addEventListener("input", () => { edited = true; });
-    form.addEventListener("change", () => { edited = true; });
+    let planEdited = false, referralEdited = false;
+    const markEdited = event => {
+      if (event.target?.matches?.("[data-hh-signup-plan]")) planEdited = true;
+      if (event.target?.matches?.("[data-hh-referral-input]")) referralEdited = true;
+    };
+    form.addEventListener("input", markEdited);
+    form.addEventListener("change", markEdited);
     if (owner && window.HerdHarborCloud?.invokeFunctionWithDiagnostics) {
-      void window.HerdHarborCloud.invokeFunctionWithDiagnostics("registration-referral", {action:"status"}).then(result => {
-        if (edited || !form.isConnected || owner !== sessionUser()?.id || !result?.complete) return;
-        const radio = form.querySelector(`[data-hh-signup-plan][value="${signupPlan(result.requestedPlan)}"]`);
-        if (radio) radio.checked = true;
-        const input = form.querySelector("[data-hh-referral-input]");
-        if (input && result.referredBy) {
-          input.value = referral(result.referredBy);
-          const toggle = form.querySelector("[data-hh-referral-toggle]");
-          if (toggle) toggle.open = true;
-        }
-      }).catch(() => {});
+      const current = () => form.isConnected && owner === sessionUser()?.id;
+      const restore = { promise: null, load() {
+        if (!current()) return Promise.resolve(false);
+        restore.promise = Promise.resolve().then(() =>
+          current() ? window.HerdHarborCloud.invokeFunctionWithDiagnostics("registration-referral", {action:"status"}) : null
+        ).then(result => {
+          if (!current() || typeof result?.complete !== "boolean") return false;
+          if (!result.complete) return true;
+          if (!planEdited) {
+            const radio = form.querySelector(`[data-hh-signup-plan][value="${signupPlan(result.requestedPlan)}"]`);
+            if (radio) radio.checked = true;
+          }
+          if (!referralEdited) {
+            const input = form.querySelector("[data-hh-referral-input]");
+            if (input) input.value = referral(result.referredBy || "");
+            const toggle = form.querySelector("[data-hh-referral-toggle]");
+            if (toggle && input?.value) toggle.open = true;
+            // Clear any message about a stale locally restored code.
+            message(form);
+          }
+          return true;
+        }).catch(() => false);
+        return restore.promise;
+      }};
+      gateRestores.set(form, restore);
+      restore.load();
     }
     return true;
   }
