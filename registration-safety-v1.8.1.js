@@ -859,6 +859,10 @@
       });
       if (!current()) return;
       if (!response?.complete) throw new Error("The registration profile is not complete yet.");
+      // Invalidate checks started before the authoritative completion response.
+      // Their late results must not reopen this gate or clear a newer request.
+      registrationGeneration += 1;
+      statusInFlight = null;
       registrationPrefill = { userId: user.id, ownerName: response.onboardingPrefill?.ownerName || [result.profile.firstName,result.profile.lastName].join(" "), operationName: response.onboardingPrefill?.operationName ?? result.profile.organizationName };
       verifiedRegistrationOwner = user.id;
       incompleteRegistrationOwner = "";

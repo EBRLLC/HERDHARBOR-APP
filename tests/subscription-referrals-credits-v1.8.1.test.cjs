@@ -186,14 +186,14 @@ test("pending referral choices and remote referral data belong to the initiating
 test("legacy pending referral choice is restored only at the matching authenticated gate",async()=>{
   const vm=require("node:vm"),key="herdharbor_registration_choice_v181";
   const cache=new Map([[key,JSON.stringify({createdAt:Date.now(),email:"member@example.invalid",choice:{requestedPlan:"member",referralCode:"HH-1234ABCD"}})]]);
-  let user={id:"owner",email:"member@example.invalid",user_metadata:{hh_signup_plan:"free"}},form=null,selected="free",input,toggle,status,events,inserted=false,validations=0,calls=[],reply=null,defer=null;
+  let user={id:"owner",email:"member@example.invalid",user_metadata:{hh_signup_plan:"free"}},form=null,selected="free",input,toggle,status,events,inserted=false,validations=0,calls=[],reply=null,defer=null,statusReply={complete:false},statusDeferred=null,handlers={};
   const document={
     readyState:"loading",addEventListener(){},dispatchEvent(){},getElementById(id){return id==="hh-registration-gate-form"?form:id==="hh-referral-policy-style"?{}:null},
     createElement(){return {firstElementChild:{}};}
   };
   const window={HerdHarborCloud:{getSession:()=>({user}),invokeFunctionWithDiagnostics:async(name,body)=>{
     calls.push(body);
-    if(body.action==="status")return {complete:false};
+    if(body.action==="status"){if(statusDeferred) return statusDeferred;return statusReply;}
     if(defer)await defer;
     if(reply instanceof Error)throw reply;
     return reply||{complete:true,requestedPlan:body.requestedPlan,referredBy:body.referralCode};
@@ -201,7 +201,7 @@ test("legacy pending referral choice is restored only at the matching authentica
   vm.runInNewContext(policy,{document,window,localStorage:{getItem:k=>cache.get(k)||null,setItem:(k,v)=>cache.set(k,v),removeItem:k=>cache.delete(k)},CustomEvent:class{},setTimeout(){},fetch:async()=>{validations++;return {ok:true,json:async()=>({valid:true})}}});
   const api=window.HerdHarborReferralPolicy;
   function newGate(){
-    inserted=false;selected="free";input={value:"",dataset:{},addEventListener(){}};toggle={open:false};status={textContent:"",dataset:{}};events=[];
+    inserted=false;selected="free";input={value:"",dataset:{},addEventListener(){}};toggle={open:false};status={textContent:"",dataset:{}};events=[];handlers={};
     form={isConnected:true,dataset:{},querySelector(s){
       if(s==='[data-hh-registration-choice="gate"]')return inserted?{}:null;
       if(s==="[data-hh-referral-input]")return input;
@@ -210,7 +210,7 @@ test("legacy pending referral choice is restored only at the matching authentica
       if(s==="[data-hh-signup-plan]:checked")return {value:selected};
       const match=s.match(/^\[data-hh-signup-plan\]\[value="([^"]+)"\]$/);
       return match?{set checked(v){if(v)selected=match[1]}}:null;
-    },insertBefore(){inserted=true;},addEventListener(name){events.push(name);}};
+    },insertBefore(){inserted=true;},addEventListener(name,fn){events.push(name);handlers[name]=fn;}};
     api.installGate();return form;
   }
   const original=newGate();await Promise.resolve();
@@ -224,5 +224,46 @@ test("legacy pending referral choice is restored only at the matching authentica
   input.value="HH-1234ABCD";reply=new Error("Invalid referral ID");await assert.rejects(api.completeChoice(other,user.id),/Invalid referral ID/);
   assert.equal(status.textContent,"Invalid referral ID");assert.equal(toggle.open,true);
   reply={complete:true,requestedPlan:"junior",referredBy:null};input.value="";await assert.rejects(api.completeChoice(other,user.id),/saved plan is junior/);
-  reply=null;let release;defer=new Promise(r=>release=r);const pending=api.completeChoice(other,user.id);user={id:"third",email:"third@example.invalid"};other.isConnected=false;release();await assert.rejects(pending,/account changed/i);
+  reply=null;let release;defer=new Promise(r=>release=r);const pending=api.completeChoice(other,user.id);user={id:"third",email:"third@example.invalid"};other.isConnected=false;release();await assert.rejects(pending,/account changed|Saved plan and referral/);
+  defer=null;
+  const flush=()=>new Promise(r=>setImmediate(r));
+  const edit=(field,type="input")=>handlers[type]({target:{matches:s=>s===field}});
+  // A different device resumes a saved plan. Profile input must not cancel it.
+  user={id:"saved",email:"saved@example.invalid"};
+  cache.set(key,JSON.stringify({createdAt:Date.now(),email:user.email,choice:{requestedPlan:"free",referralCode:"HH-1234ABCD"}}));
+  let finish;statusDeferred=new Promise(r=>finish=r);const saved=newGate();await flush();
+  edit("[data-hh-reg-first]");edit("[data-hh-reg-usage]","change");
+  const before=calls.filter(c=>c.action==="complete").length;
+  const earlySubmit=api.completeChoice(saved,user.id);await flush();
+  assert.equal(calls.filter(c=>c.action==="complete").length,before,"no default write before status");
+  finish({complete:true,requestedPlan:"member",referredBy:null});
+  await earlySubmit;
+  assert.equal(selected,"member");assert.equal(input.value,"");
+  assert.equal(calls.at(-1).requestedPlan,"member");assert.equal(calls.at(-1).referralCode,null);
+  saved.isConnected=false;
+  // Intentional edits are independent: changing a plan must not keep stale referral.
+  statusDeferred=new Promise(r=>finish=r);const changed=newGate();await flush();
+  selected="junior";edit("[data-hh-signup-plan]","change");
+  finish({complete:true,requestedPlan:"member",referredBy:"HH-ABCDEFGH"});await flush();
+  assert.equal(selected,"junior");assert.equal(input.value,"HH-ABCDEFGH");
+  changed.isConnected=false;
+  // Conversely, editing the referral does not discard the saved plan.
+  statusDeferred=new Promise(r=>finish=r);const referred=newGate();await flush();
+  input.value="HH-87654321";edit("[data-hh-referral-input]");
+  finish({complete:true,requestedPlan:"member",referredBy:null});await flush();
+  assert.equal(selected,"member");assert.equal(input.value,"HH-87654321");
+  referred.isConnected=false;
+  // A pending response for a detached gate must never overwrite the next owner.
+  statusDeferred=new Promise(r=>finish=r);const prior=newGate();await flush();
+  const finishPrior=finish;prior.isConnected=false;user={id:"next",email:"next@example.invalid"};
+  statusDeferred=null;statusReply={complete:false};newGate();await flush();
+  finishPrior({complete:true,requestedPlan:"junior",referredBy:"HH-ABCDEFGH"});await flush();
+  assert.equal(selected,"free");assert.equal(input.value,"");
+  // A failed status read can retry, but must never silently save Free.
+  statusDeferred=Promise.reject(new Error("offline"));statusDeferred.catch(()=>{});const offline=newGate();await flush();
+  const count=calls.filter(c=>c.action==="complete").length;
+  await assert.rejects(api.completeChoice(offline,user.id),/could not be checked/);
+  assert.equal(calls.filter(c=>c.action==="complete").length,count);
+  statusDeferred=null;statusReply={complete:true,requestedPlan:"member",referredBy:null};
+  await api.completeChoice(offline,user.id);assert.equal(calls.at(-1).requestedPlan,"member");
 });
