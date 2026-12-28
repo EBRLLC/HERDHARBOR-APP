@@ -388,8 +388,11 @@
           payload_checksum: mergedChecksum
         }
       };
-      const confirmedRow = await persistConfirmed(mergedOperation, retry);
+      // Keep the pre-merge baseline until the device can adopt the merged
+      // payload. If the local write fails after remote commit, a later CAS
+      // retry must still reconcile against that original common ancestor.
       await updateLocalAfterCompatibleMerge(mergedOperation, mutation, processedRevision);
+      const confirmedRow = await persistConfirmed(mergedOperation, retry);
       return { ok: true, merged: true, row: confirmedRow };
     }
 
@@ -563,12 +566,12 @@
           }
           throw error;
         }
-        await persistAtomicResults(retryEntries, response);
         for (const entry of retryEntries) {
           if (entry.merged) {
             await updateLocalAfterCompatibleMerge(entry.operation, mutation, processedRevision);
           }
         }
+        await persistAtomicResults(retryEntries, response);
       }
 
       return { ok: true, atomic: true, reconciled: true };
