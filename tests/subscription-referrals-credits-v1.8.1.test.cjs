@@ -224,7 +224,7 @@ test("legacy pending referral choice is restored only at the matching authentica
   input.value="HH-1234ABCD";reply=new Error("Invalid referral ID");await assert.rejects(api.completeChoice(other,user.id),/Invalid referral ID/);
   assert.equal(status.textContent,"Invalid referral ID");assert.equal(toggle.open,true);
   reply={complete:true,requestedPlan:"junior",referredBy:null};input.value="";await assert.rejects(api.completeChoice(other,user.id),/saved plan is junior/);
-  reply=null;let release;defer=new Promise(r=>release=r);const pending=api.completeChoice(other,user.id);user={id:"third",email:"third@example.invalid"};other.isConnected=false;release();await assert.rejects(pending,/account changed|Saved plan and referral/);
+  reply=null;let release;defer=new Promise(r=>release=r);const pending=api.completeChoice(other,user.id);user={id:"third",email:"third@example.invalid"};other.isConnected=false;release();await assert.rejects(pending,/account changed/i);
   defer=null;
   const flush=()=>new Promise(r=>setImmediate(r));
   const edit=(field,type="input")=>handlers[type]({target:{matches:s=>s===field}});

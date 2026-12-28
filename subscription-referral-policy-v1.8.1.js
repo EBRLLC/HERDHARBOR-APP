@@ -151,8 +151,11 @@
     // Never submit the temporary default while the saved server choice is loading.
     const restore = gateRestores.get(form);
     if (restore) {
-      if (!await restore.promise && !await restore.load()) throw new Error("Saved plan and referral could not be checked. Please retry.");
+      let restored = await restore.promise;
       if (owner !== sessionUser()?.id || !form.isConnected) throw new Error("The account changed. Sign in again.");
+      if (!restored) restored = await restore.load();
+      if (owner !== sessionUser()?.id || !form.isConnected) throw new Error("The account changed. Sign in again.");
+      if (!restored) throw new Error("Saved plan and referral could not be checked. Please retry.");
     }
     const choice = formChoice(form);
     const email = sessionUser()?.email;
