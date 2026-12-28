@@ -240,7 +240,7 @@ test("S18 leftover legacy dirty work remains visible to PWA after normalized pro
     "  function getSyncDetails()");
   const helper = new Function(
     "session", "originalGetItem", "localStorage", "dirtyKey", "pendingSync",
-    "normalizedAuthorityActive", "normalizedOutboxPending",
+    "normalizedAuthorityActive", "normalizedOutboxPending", "canonicalStateStore",
     source + "\nreturn hasPendingAuthoritativeCloudMutations;"
   )(
     { user: { id: "account-a" } },
@@ -249,7 +249,8 @@ test("S18 leftover legacy dirty work remains visible to PWA after normalized pro
     id => "dirty-" + id,
     null,
     () => true,
-    () => false
+    () => false,
+    {hasRecoveryBlock:()=>false}
   );
   assert.equal(helper("account-a"), true);
 });
@@ -267,7 +268,7 @@ test("S18 stale normalized authority cannot silently route back to legacy save",
     "normalizedAuthorityActive", "refreshNormalizedAuthorityIfEligible", "setSyncState",
     "normalizedOutboxPending", "deferNormalizedDualWriteCleanup",
     "clearTimeout", "syncTimer", "syncDebounceStartedAt", "normalizedRollout",
-    "versionKey", "getNormalizedSyncCohortStatus",
+    "versionKey", "getNormalizedSyncCohortStatus", "canonicalStateStore",
     source + "\nreturn syncNow;"
   )(
     { user: { id: "account-a" } },
@@ -288,7 +289,8 @@ test("S18 stale normalized authority cannot silently route back to legacy save",
     0,
     {},
     id => "version-" + id,
-    async () => ({ stage: "normalized", schemaVerified: true })
+    async () => ({ stage: "normalized", schemaVerified: true }),
+    {assertRecoveryReady:()=>true}
   );
   const result = await start();
   assert.equal(result, false);
