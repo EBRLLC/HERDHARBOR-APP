@@ -20,7 +20,12 @@ assert.match(appRuntime, /attachmentStored: Boolean\(sourceDocument\?\.dataUrl\)
 assert.match(appRuntime, /async function stateWithPedigreeAttachments\(\)/);
 assert.match(appRuntime, /window\.HerdHarborAttachments = \{ stateWithPedigreeAttachments \}/);
 assert.match(appRuntime, /await deletePedigreeAttachment\(id\)/);
-assert.match(appRuntime, /indexedDB\.deleteDatabase\(ATTACHMENT_DB\)/);
+// Device reset is disabled; attachment deletion must remain record scoped.
+assert.doesNotMatch(appRuntime, /indexedDB\.deleteDatabase\s*\(/);
+const clearAt = appRuntime.indexOf("async function clearData()");
+const clearEnd = appRuntime.indexOf("window.HerdHarborApp = Object.freeze(", clearAt);
+assert.ok(clearAt >= 0 && clearEnd > clearAt);
+assert.doesNotMatch(appRuntime.slice(clearAt, clearEnd), /deletePedigreeAttachment|canonicalStateStore|saveState\(/);
 assert.doesNotMatch(appRuntime, /remove large pedigree documents or animal photos/);
 assert.match(cloud, /async function downloadSafetyBackup\(\)/);
 assert.match(cloud, /HerdHarborAttachments\?\.stateWithPedigreeAttachments/);

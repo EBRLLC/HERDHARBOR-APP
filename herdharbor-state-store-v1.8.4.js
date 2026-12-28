@@ -517,14 +517,10 @@
         const currentRaw = storage.getItem(STATE_KEY) || "";
         const checksum = checksumText(currentRaw);
         if (checksum !== transaction.nextChecksum) {
-          // Only discard a preparation proven never to have committed. Old or
-          // mismatched journals are preserved for recovery, not guessed away.
-          if (typeof transaction.previousChecksum === "string" &&
-              checksum === transaction.previousChecksum &&
-              getRevision(ownerId) < transaction.revision &&
-              storage.getItem(PREPARED_TXN_KEY) === preparedRaw) {
-            storage.removeItem(PREPARED_TXN_KEY);
-          }
+          // Even a matching predecessor could belong to a writer in another
+          // tab between its journal and snapshot writes. Recovery may not
+          // discard that preparation without exclusive writer ownership.
+          // The originating commit still cleans up its own failed preparation.
           return false;
         }
         const revision = Math.max(getRevision(ownerId), transaction.revision);

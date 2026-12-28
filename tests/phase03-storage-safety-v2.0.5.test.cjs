@@ -29,10 +29,13 @@ test("malformed, wrong-owner and mismatched journals are preserved, not discarde
     assert.equal(restarted.hasRecoveryBlock(),true);assert.throws(()=>restarted.load());assert.equal(restarted.replaceRaw("{}").ok,false);assert.equal(x.data.get(J),journal);assert.equal(x.data.get(S),raw);
   }
 });
-test("prepared journal with verified unchanged predecessor can be retired after pre-write interruption",()=>{
+test("matching predecessor cannot retire a potentially live preparation in another tab",()=>{
   const x=setup(),raw=x.data.get(S);x.blocked.add(Q);const a=x.store.getState();a.animals[0].name="A1";x.store.commit(a);
+  const journal=x.data.get(J);
   x.data.set(S,raw);x.data.delete("herdharbor_state_revision_v1_test");x.blocked.delete(Q);
-  const restarted=stateStore.create({storage:x.storage});assert.equal(restarted.hasRecoveryBlock(),false);assert.equal(restarted.getOutbox().length,0);assert.equal(x.data.get(S),raw);
+  const restarted=stateStore.create({storage:x.storage});assert.equal(restarted.hasRecoveryBlock(),true);
+  assert.throws(()=>restarted.getOutbox());assert.equal(restarted.replaceRaw("{}").ok,false);
+  assert.equal(x.data.get(S),raw);assert.equal(x.data.get(J),journal);
 });
 test("invalid queue bytes and malformed entries fail closed without rewriting",()=>{
   for(const corrupt of ["{bad","null","{}",JSON.stringify([{mutationId:"x",ownerId:"other",domain:"animals",recordId:"a",operation:"update",localRevision:1}]),JSON.stringify([{domain:"animals"}])]){

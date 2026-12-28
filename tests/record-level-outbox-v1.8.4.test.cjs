@@ -1150,3 +1150,20 @@ test("order-only plan cannot reference an orphan, tombstone, or not-yet-uploaded
     assert.deepEqual(plan.conflictFields, ["$order.pending_members"]);
   }
 });
+
+
+test("legacy blank local reset deletes remain quarantined without remote writes", async () => {
+  const h = await createHarness(animalState({ profile: { operationName: "Synthetic operation" } }));
+  const generation = h.recordStore.manifest.sync_generation;
+  h.save({});
+  const pending = h.outbox().map(entry => entry.mutationId);
+  assert.ok(pending.length > 0);
+  const result = await h.worker.drain();
+  assert.equal(result.reason, "local-reset-recovery-required");
+  assert.equal(result.ok, false);
+  assert.equal(result.processed, 0);
+  assert.deepEqual(h.outbox().map(entry => entry.mutationId), pending);
+  assert.equal(h.recordStore.manifest.sync_generation, generation);
+  assert.equal(h.recordStore.rowForLogical("animals", "a1").deleted_at, null);
+  assert.equal(h.recordStore.rowForLogical("profile", "$section").deleted_at, null);
+});
