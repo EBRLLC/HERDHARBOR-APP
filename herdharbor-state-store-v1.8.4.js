@@ -572,6 +572,7 @@
       const source = String(commitOptions.source || "local");
       const reason = String(commitOptions.reason || "state-save").slice(0, 160);
       const ownerId = String(commitOptions.ownerId || activeOwnerId());
+      const initialOwnerMarker = storage.getItem(ACTIVE_OWNER_KEY);
       const revision = getRevision(ownerId) + 1;
       const createdAt = now();
       // nextState is already the canonical in-memory object that produced
@@ -617,18 +618,33 @@
       }
 
       let outboxRecoveryPending = false;
+      let journalRemoved = false;
+      const sameWorkspace = () => (storage.getItem(STATE_KEY) || "") === rawValue &&
+        storage.getItem(ACTIVE_OWNER_KEY) === (ownerId === "local" ? initialOwnerMarker : ownerId);
+      const samePreparation = () => sameWorkspace() && storage.getItem(PREPARED_TXN_KEY) === preparedRaw;
+      const uncertainSave = () => ({
+        ok: false, changed: false, error: new Error("The workspace changed before save confirmation. Reload and recover before saving."),
+        outboxRecoveryPending: true, mutations: []
+      });
       try {
-        if (storage.getItem(PREPARED_TXN_KEY) !== preparedRaw ||
-            (storage.getItem(STATE_KEY) || "") !== rawValue || activeOwnerId() !== ownerId) {
-          throw new Error("The workspace changed before save confirmation.");
-        }
+        if (!samePreparation()) return uncertainSave();
         storage.setItem(revisionKey(ownerId), String(revision));
+        if (!samePreparation()) return uncertainSave();
         appendOutbox(ownerId, mutations);
-        if (storage.getItem(PREPARED_TXN_KEY) !== preparedRaw) throw new Error("The save journal changed.");
+        if (!samePreparation()) return uncertainSave();
         storage.removeItem(PREPARED_TXN_KEY);
+        journalRemoved = true;
       } catch {
         outboxRecoveryPending = true;
       }
+
+      // A metadata failure is recoverable success only while our snapshot,
+      // owner and recovery journal still match. A concurrent replacement is
+      // not a successful save: do not notify or mirror a stale mutation.
+      try {
+        if (!sameWorkspace() ||
+            storage.getItem(PREPARED_TXN_KEY) !== (journalRemoved ? null : preparedRaw)) return uncertainSave();
+      } catch { return uncertainSave(); }
 
       void mirrorOutboxEntries(mutations);
       const detail = Object.freeze({
@@ -649,14 +665,27 @@
     function replaceRaw(rawValue, replaceOptions = {}) {
       const source = String(replaceOptions.source || "cloud");
       const reason = String(replaceOptions.reason || "compatibility-replace").slice(0, 160);
-      const previousRaw = getRaw();
+      let previousRaw;
+      let ownerId;
       try {
-        assertRecoveryReady();
+        ownerId = activeOwnerId();
+        const ownerMarker = storage.getItem(ACTIVE_OWNER_KEY);
+        previousRaw = storage.getItem(STATE_KEY) || "";
+        assertRecoveryReady(ownerId);
+        if ((replaceOptions.ownerId !== undefined && replaceOptions.ownerId !== ownerId) ||
+            (replaceOptions.expectedRaw !== undefined && replaceOptions.expectedRaw !== previousRaw) ||
+            (storage.getItem(STATE_KEY) || "") !== previousRaw || storage.getItem(ACTIVE_OWNER_KEY) !== ownerMarker) {
+          throw new Error("The workspace changed before cloud replacement.");
+        }
         if (rawValue === null || rawValue === undefined || rawValue === "") {
           storage.removeItem(STATE_KEY);
         } else {
           if (!isPlainObject(safeParse(String(rawValue)))) throw new Error("Compatibility snapshot must be a valid JSON object.");
           storage.setItem(STATE_KEY, String(rawValue));
+        }
+        if (storage.getItem(ACTIVE_OWNER_KEY) !== ownerMarker ||
+            (storage.getItem(STATE_KEY) || "") !== (rawValue == null || rawValue === "" ? "" : String(rawValue))) {
+          throw new Error("The workspace changed during cloud replacement.");
         }
       } catch (error) {
         return { ok: false, changed: false, error, rawValue: previousRaw, previousRaw };
@@ -666,8 +695,8 @@
         notify(Object.freeze({
           source,
           reason,
-          ownerId: activeOwnerId(),
-          revision: getRevision(),
+          ownerId,
+          revision: getRevision(ownerId),
           rawValue: nextRaw,
           previousRaw,
           mutations: Object.freeze([]),

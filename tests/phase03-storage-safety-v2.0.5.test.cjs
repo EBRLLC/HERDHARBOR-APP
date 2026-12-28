@@ -70,3 +70,47 @@ test("normalized worker refuses legacy local reset deletes before processing any
   assert.equal(guard(stateStore,{},{},"normalized").reason,"local-reset-recovery-required");
   assert.equal(guard(stateStore,{},{profile:{operationName:"Test"}},"normalized"),null);
 });
+
+
+test("post-snapshot owner or workspace changes never report a save or notify cloud listeners",()=>{
+  for(const target of [O,S,J]){
+    const x=setup(),a=x.store.getState();a.animals[0].name="A1";let notifications=0;
+    x.store.subscribe(()=>notifications++);
+    const set=x.storage.setItem;
+    x.storage.setItem=function(k,v){set.call(this,k,v);if(k===S)x.data.set(target,target===O?"other":target===S?JSON.stringify({animals:[{id:"other"}]}):"another journal");};
+    const result=x.store.commit(a);
+    assert.equal(result.ok,false);assert.equal(notifications,0);assert.ok(x.data.has(J));
+    assert.equal(x.data.has(Q),false);
+  }
+});
+
+test("cloud replacement with stale predecessor or owner is rejected",()=>{
+  const x=setup(),raw=x.data.get(S),a=x.store.getState();a.animals[0].name="A1";
+  assert.equal(x.store.commit(a).ok,true);
+  assert.equal(x.store.replaceRaw(raw,{source:"cloud",expectedRaw:raw,ownerId:"test"}).ok,false);
+  assert.equal(x.store.replaceRaw(raw,{source:"cloud",ownerId:"other"}).ok,false);
+  assert.equal(x.store.getState().animals[0].name,"A1");
+});
+
+test("same-tab compatible merges adopt state and baseline without accepting external-tab replacements or overwriting drafts",()=>{
+  const app=fs.readFileSync("herdharbor-app-runtime.js","utf8");
+  const start=app.indexOf("  function materializeWorkspace("),end=app.indexOf("  let lastInheritanceInput",start);
+  const create=new Function("canonicalStateStore","window","document","defaultState","initial",app.slice(start,end)+`
+    let state=materializeWorkspace(JSON.parse(initial)),lastSavedRaw=initial,localStateLoadError=null,runtimeInitialized=false;
+    return {onSameTabCloudReplacement,adoptSameTabCloudReplacement,get:()=>({state,lastSavedRaw}),draft:()=>{state.animals[0].name="draft";}};
+  `);
+  const initial={profile:{operationName:"Test"},animals:[{id:"a",name:"A"}]},raw=JSON.stringify(initial);
+  let activeRaw=raw,owner="test",modal=false;
+  const store={getRaw:()=>activeRaw,activeOwnerId:()=>owner};
+  const document={body:{classList:{contains:()=>modal}}},window={HerdHarborCloud:{getSession:()=>({user:{id:owner}})}};
+  const runtime=create(store,window,document,{animals:[],settings:{marketAnalyticsConsent:{}}},raw);
+  const next=JSON.stringify({...initial,animals:[{id:"a",name:"Cloud A"}]});
+  activeRaw=next;runtime.onSameTabCloudReplacement({source:"cloud",reason:"record-cas-compatible-merge",ownerId:"test",previousRaw:raw,rawValue:next});
+  assert.equal(runtime.get().state.animals[0].name,"Cloud A");assert.equal(runtime.get().lastSavedRaw,next);
+  const third=JSON.stringify({...initial,animals:[{id:"a",name:"Cloud B"}]});
+  modal=true;activeRaw=third;runtime.onSameTabCloudReplacement({source:"cloud",reason:"record-cas-compatible-merge",ownerId:"test",previousRaw:next,rawValue:third});
+  assert.equal(runtime.get().lastSavedRaw,next);modal=false;assert.equal(runtime.adoptSameTabCloudReplacement(),true);assert.equal(runtime.get().lastSavedRaw,third);
+  runtime.draft();activeRaw=next;runtime.onSameTabCloudReplacement({source:"cloud",reason:"record-cas-compatible-merge",ownerId:"test",previousRaw:third,rawValue:next});
+  assert.equal(runtime.get().state.animals[0].name,"draft");assert.equal(runtime.get().lastSavedRaw,third);
+  owner="other";assert.equal(runtime.adoptSameTabCloudReplacement(),false);
+});

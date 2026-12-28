@@ -154,7 +154,7 @@
   const lazyScriptPromises = new Map();
   let accountEpoch = 0;
   let lazyRenderRequest = 0;
-  document.addEventListener("herdharbor:auth-boundary", () => { accountEpoch += 1; });
+  document.addEventListener("herdharbor:auth-boundary", () => { accountEpoch += 1; pendingSameTabCloudReplacement = null; });
 
   function loadScriptOnce(src, ready = () => false) {
     if (ready()) return Promise.resolve(true);
@@ -274,14 +274,23 @@
       const parsed = storedState && typeof storedState === "object"
         ? storedState
         : JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
-      if (parsed === null) { localStateLoadError = null; return structuredClone(defaultState); }
+      const next = materializeWorkspace(parsed);
+      localStateLoadError = null;
+      return next;
+    } catch (error) {
+      localStateLoadError = error;
+      return structuredClone(defaultState);
+    }
+  }
+
+  function materializeWorkspace(parsed) {
+      if (parsed === null) return structuredClone(defaultState);
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("The saved workspace is invalid.");
       for (const key of Object.keys(defaultState)) {
         if (Array.isArray(defaultState[key]) && parsed[key] !== undefined && !Array.isArray(parsed[key])) {
           throw new Error("A saved record collection requires recovery.");
         }
       }
-      localStateLoadError = null;
       return {
         ...structuredClone(defaultState),
         ...parsed,
@@ -303,11 +312,51 @@
           }
         }
       };
-    } catch (error) {
-      localStateLoadError = error;
-      return structuredClone(defaultState);
+  }
+
+  // Only a verified same-tab replacement can advance the in-memory baseline.
+  // External-tab writes and account changes must still fail the save fence.
+  let pendingSameTabCloudReplacement = null;
+  function adoptSameTabCloudReplacement() {
+    const detail = pendingSameTabCloudReplacement;
+    if (!detail) return false;
+    const owner = window.HerdHarborCloud?.getSession?.()?.user?.id;
+    if (!owner || owner !== detail.ownerId || canonicalStateStore?.activeOwnerId?.() !== owner) {
+      pendingSameTabCloudReplacement = null;
+      return false;
+    }
+    if (localStateLoadError || lastSavedRaw !== detail.previousRaw ||
+        canonicalStateStore.getRaw() !== detail.rawValue ||
+        document.body?.classList.contains("modal-open")) return false;
+    try {
+      const previous = materializeWorkspace(JSON.parse(detail.previousRaw));
+      // Do not replace an unsaved in-memory draft or a stale editor.
+      if (JSON.stringify(state) !== JSON.stringify(previous) && JSON.stringify(state) !== detail.previousRaw) return false;
+      const next = materializeWorkspace(JSON.parse(detail.rawValue));
+      if (!next.profile || !String(next.profile.operationName || "").trim()) return false;
+      state = next;
+      lastSavedRaw = detail.rawValue;
+      pendingSameTabCloudReplacement = null;
+      return true;
+    } catch { return false; }
+  }
+
+  function onSameTabCloudReplacement(detail) {
+    if (detail?.source !== "cloud" || !["record-cas-compatible-merge", "legacy-auto-merge", "legacy-rebased-merge"].includes(detail.reason)) return;
+    const owner = window.HerdHarborCloud?.getSession?.()?.user?.id;
+    if (!owner || owner !== detail.ownerId || canonicalStateStore?.activeOwnerId?.() !== owner) return;
+    if (pendingSameTabCloudReplacement?.ownerId === owner && pendingSameTabCloudReplacement.rawValue === detail.previousRaw) {
+      pendingSameTabCloudReplacement = {...detail, previousRaw: pendingSameTabCloudReplacement.previousRaw};
+    } else if (detail.previousRaw === lastSavedRaw) {
+      pendingSameTabCloudReplacement = detail;
+    } else return;
+    if (adoptSameTabCloudReplacement()) {
+      // Keep active inline inputs intact; the next navigation renders the
+      // adopted data. Never replace an open editor's unsaved form.
+      if (runtimeInitialized && !document.activeElement?.matches?.("input, textarea, select, [contenteditable=true]")) renderCurrentView();
     }
   }
+
 
   let lastInheritanceInput = null;
   let lastInheritanceEngine = null;
@@ -403,6 +452,10 @@
       if (localStateLoadError) throw localStateLoadError;
       if (!canonicalStateStore?.commit) {
         throw new Error("The canonical HerdHarbor state store is unavailable.");
+      }
+      if (canonicalStateStore.getRaw?.() !== lastSavedRaw) {
+        toast("The workspace changed while you were editing. Close this editor and reopen the record before saving.", "error");
+        return false;
       }
       // Recalculate only reversible, evidence-backed rabbit genetics in a
       // private candidate. Never mutate the live in-memory state if storage fails.
@@ -1107,6 +1160,7 @@
     if (!next?.profile || !String(next.profile.operationName || "").trim()) return false;
     state = next;
     lastSavedRaw = canonicalStateStore?.getRaw?.() || "";
+    pendingSameTabCloudReplacement = null;
     document.getElementById("hh-local-state-recovery")?.remove();
     if (!runtimeInitialized) initialize();
     showApp();
@@ -3761,6 +3815,7 @@
     $("#modal-backdrop").setAttribute("aria-hidden", "true");
     document.body.classList.remove("modal-open");
     $("#modal-content").innerHTML = "";
+    if (adoptSameTabCloudReplacement() && runtimeInitialized) renderCurrentView();
   }
 
   function field(label, name, value = "", required = false, type = "text") {
@@ -4170,6 +4225,7 @@
     prepareDocumentImage: (file) => prepareProfileImage(file, { maxDimension: 900, targetBytes: 140000 }),
     openRecordBirth: (breedingId) => openRecordBirth(breedingId)
   });
+  canonicalStateStore?.subscribe?.(onSameTabCloudReplacement);
   try { window.dispatchEvent(new CustomEvent("herdharbor:app-ready")); } catch {}
 
   initialize();

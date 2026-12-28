@@ -1157,7 +1157,7 @@
       const result = canonicalStateStore.replaceRaw(value, {
         source: "cloud",
         reason,
-        notify: false
+        notify: ["legacy-auto-merge", "legacy-rebased-merge"].includes(reason)
       });
       if (!result?.ok) throw result?.error || new Error("Canonical state replacement failed.");
       return;
@@ -2049,7 +2049,7 @@
       ]);
       if (!stillCurrent()) return false;
       if (sequence === writeSequence) {
-        setActiveUserData(userId, rawValue);
+        setActiveUserData(userId, rawValue, "legacy-auto-merge");
       }
       safeStorageSet(dirtyKey(userId), "1");
       setSyncState("Combining protected changes from both devices…", "working");
@@ -2231,7 +2231,7 @@
       }
 
       const rebasedRaw = applyDevicePreferences(rebased.rawValue, currentRaw);
-      setActiveUserData(userId, rebasedRaw);
+      setActiveUserData(userId, rebasedRaw, "legacy-rebased-merge");
       safeStorageSet(dirtyKey(userId), "1");
       pendingSync = {
         rawValue: rebasedRaw,

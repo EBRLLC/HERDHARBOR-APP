@@ -264,19 +264,24 @@
 
     async function updateLocalAfterCompatibleMerge(operation, mutation, processedRevision) {
       if (operation.role !== "primary" || operation.row?.payload?.kind === "array_manifest") return false;
-      const newer = stateStore.getOutbox().some((entry) =>
+      checkReviewOwner(mutation.ownerId);
+      const newer = stateStore.getOutbox(mutation.ownerId).some((entry) =>
         sameLogicalRecord(entry, mutation) && mutationRevision(entry) > processedRevision
       );
       if (newer) return false;
+      const expectedRaw = stateStore.getRaw?.();
       const current = stateStore.getState?.();
       if (!current) return false;
       const recordId = rowId(operation.row);
       const next = normalizer.applyNormalizedPayloadToSnapshot(current, recordId, operation.row.payload);
-      stateStore.replaceRaw?.(JSON.stringify(next), {
+      const replacement = stateStore.replaceRaw?.(JSON.stringify(next), {
         source: "cloud",
         reason: "record-cas-compatible-merge",
+        ownerId: mutation.ownerId,
+        expectedRaw,
         notify: true
       });
+      if (!replacement?.ok) throw replacement?.error || new Error("Compatible merge could not update the local workspace.");
       return true;
     }
 
