@@ -1045,6 +1045,14 @@
 
       const nowMs = Date.parse(now());
       const pendingOutbox = stateStore.getOutbox(options.ownerId);
+      // Older clients could queue cloud deletes from the device-only reset.
+      // A blank snapshot plus deletes cannot be safely drained automatically.
+      // Preserve the queue and require explicit recovery instead.
+      if ((!currentState.profile || !String(currentState.profile.operationName || "").trim()) &&
+          (pendingOutbox.some(entry => entry.domain === "profile" && entry.operation === "delete") ||
+           (Object.keys(currentState).length === 0 && pendingOutbox.some(entry => entry.operation === "delete")))) {
+        return { ok: false, skipped: true, reason: "local-reset-recovery-required", stage, processed: 0, succeeded: 0, failed: 0, conflicts: 0, pending: pendingOutbox.length };
+      }
       const groupLimit = options.maxGroups || maxGroups;
       const repairGroups = repairableOrderConflictGroups(pendingOutbox, stage, groupLimit);
       const plannedGroups = [

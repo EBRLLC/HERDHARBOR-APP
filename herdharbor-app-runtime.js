@@ -436,6 +436,8 @@
       catch (error) { felineInferenceFailed = true; console.warn("Feline genetic inference was skipped for this save.", error); }
       const result = canonicalStateStore.commit(nextState, {
         source: "local",
+        expectedRaw: lastSavedRaw,
+        ownerId: window.HerdHarborCloud?.getSession?.()?.user?.id || undefined,
         reason: message || "state-save"
       });
       if (!result?.ok) throw result?.error || new Error("The local state commit failed.");
@@ -461,7 +463,9 @@
         lastCatInput = felineInheritanceInput(state);
         lastCatEngine = window.HerdHarborFelineGenetics;
       }
-      if (message) toast(message, "success");
+      if (result.outboxRecoveryPending) {
+        toast("Saved on this device, but pending cloud edits require recovery. Export a safety backup before continuing.", "error");
+      } else if (message) toast(message, "success");
       return true;
     } catch (error) {
       // The canonical transaction is authoritative. A post-commit cache
@@ -4127,23 +4131,9 @@
   }
 
   async function clearData() {
-    if (!confirm("Clear every local HerdHarbor record on this device?")) return;
-    if (!confirm("This cannot be undone unless you exported a backup. Continue?")) return;
-    const cleared = canonicalStateStore?.clear?.({ source: "local", reason: "user-cleared-local-data" });
-    if (!cleared?.ok) {
-      toast("HerdHarbor could not durably record the clear operation on this device.", "error");
-      return;
-    }
-    lastSavedRaw = cleared.rawValue || "{}";
-    await new Promise((resolve) => {
-      if (!window.indexedDB) return resolve();
-      const request = indexedDB.deleteDatabase(ATTACHMENT_DB);
-      request.onsuccess = request.onerror = request.onblocked = () => resolve();
-    });
-    state = structuredClone(defaultState);
-    currentRoute = "dashboard";
-    showOnboarding();
-    toast("Local data cleared.");
+    // No local or cloud writes, no attachment deletion, and no account change.
+    toast("Clear local data is temporarily disabled to protect your cloud records and pedigree documents.", "error");
+    return false;
   }
 
   window.HerdHarborApp = Object.freeze({

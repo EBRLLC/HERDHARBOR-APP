@@ -229,9 +229,9 @@
 
           <article class="settings-card">
             <h3>Danger zone</h3>
-            <p><strong>Clear local data</strong> removes this device's working copy but does not delete your cloud account. <strong>Request account deletion</strong> starts permanent deletion of your HerdHarbor account and associated cloud data.</p>
+            <p><strong>Clear local data</strong> is temporarily disabled to protect cloud records and stored pedigree documents. Use Export backup to retain a copy of your records. <strong>Request account deletion</strong> starts permanent deletion of your HerdHarbor account and associated cloud data.</p>
             <div class="action-row">
-              <button class="button button-ghost" id="clear-data">Clear local data</button>
+              <button class="button button-ghost" id="clear-data" disabled aria-disabled="true">Clear local data (disabled)</button>
               <button class="button button-danger" id="request-account-deletion">Request account deletion</button>
             </div>
             <p class="brand-file-note"><a href="https://herdharbor.com/delete-account/" target="_blank" rel="noopener">Account deletion details</a> · <a href="https://herdharbor.com/privacy/" target="_blank" rel="noopener">Privacy</a> · <a href="https://herdharbor.com/terms/" target="_blank" rel="noopener">Terms</a> · <a href="https://herdharbor.com/support/" target="_blank" rel="noopener">Support</a></p>

@@ -574,12 +574,14 @@
     if (!userId || !canonicalStateStore?.getOutbox) return false;
     const stage = normalizedRolloutStage();
     if (stage !== "dual_write" && stage !== "normalized") return false;
-    return canonicalStateStore.getOutbox(userId).length > 0;
+    try { return canonicalStateStore.getOutbox(userId).length > 0; }
+    catch { return true; }
   }
 
   function hasPendingCloudMutations(userId = session?.user?.id) {
     if (!userId) return false;
     return (
+      canonicalStateStore?.hasRecoveryBlock?.(userId) === true ||
       originalGetItem.call(localStorage, dirtyKey(userId)) === "1" ||
       Boolean(pendingSync) ||
       normalizedOutboxPending(userId)
@@ -589,6 +591,7 @@
   function hasPendingAuthoritativeCloudMutations(userId = session?.user?.id) {
     if (!userId) return false;
     const legacyPending =
+      canonicalStateStore?.hasRecoveryBlock?.(userId) === true ||
       originalGetItem.call(localStorage, dirtyKey(userId)) === "1" ||
       Boolean(pendingSync);
     if (normalizedAuthorityActive()) {
@@ -1740,6 +1743,10 @@
   async function handleCanonicalStateCommit(detail) {
     if (!detail || detail.source !== "local" || !detail.cloudRelevant || !session?.user?.id) return false;
     const userId = session.user.id;
+    if (detail.ownerId !== userId) {
+      setSyncState("Workspace owner changed. Cloud save paused to protect records.", "error");
+      return false;
+    }
     const rawValue = String(detail.rawValue || "");
     const previousValue = String(detail.previousRaw || "");
     if (!safeParse(rawValue)) return false;
@@ -2342,6 +2349,12 @@
 
   async function syncNow() {
     const syncUserIdAtStart = session?.user?.id;
+    try {
+      if (syncUserIdAtStart) canonicalStateStore?.assertRecoveryReady?.(syncUserIdAtStart);
+    } catch {
+      setSyncState("Pending edits require local recovery. Cloud save paused; original records retained.", "error");
+      return false;
+    }
     const syncToken = captureAccountOperation(syncUserIdAtStart);
     const syncAccountCurrent = () => isAccountOperationCurrent(syncToken, syncUserIdAtStart);
     const legacyWritePendingAtStart = Boolean(pendingSync) || Boolean(
@@ -3601,7 +3614,8 @@
 
   function recordConflicts(userId = session?.user?.id) {
     if (!userId || !normalizedAuthorityActive() || canonicalStateStore?.activeOwnerId?.() !== userId) return [];
-    return canonicalStateStore.getOutbox(userId).filter(m=>m.retryState==="conflict");
+    try { return canonicalStateStore.getOutbox(userId).filter(m=>m.retryState==="conflict"); }
+    catch { return []; }
   }
 
   async function reviewNextConflict() {
@@ -3976,6 +3990,11 @@
 
   async function signOutSafely() {
         const userId = session?.user?.id;
+        try { if (userId) canonicalStateStore?.assertRecoveryReady?.(userId); }
+        catch {
+          setSyncState("Sign-out paused: pending edits require local recovery. Export a safety backup.", "error");
+          return false;
+        }
         const signOutToken = captureAccountOperation(userId);
         const hasUnsyncedChanges = hasPendingCloudMutations(userId);
         let retainConflicts = false;
