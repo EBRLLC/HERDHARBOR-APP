@@ -1866,6 +1866,11 @@
 
   async function syncValueToCloud(rawValue, sequence = writeSequence, options = {}) {
     if (!session?.user?.id) return false;
+    try { canonicalStateStore?.assertRecoveryReady?.(session.user.id); }
+    catch {
+      setSyncState("Pending edits require local recovery. Cloud save paused; original records retained.", "error");
+      return false;
+    }
 
     let appState = safeParse(rawValue);
     if (!appState) {
