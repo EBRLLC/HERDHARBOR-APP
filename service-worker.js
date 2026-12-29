@@ -3,6 +3,7 @@
 const CACHE_PREFIX = "herdharbor-shell-";
 const CACHE_NAME = "herdharbor-shell-v2.0.5-release-1-auth-hotfix-1-stabilization-1";
 const REQUIRED_SHELL = [
+  "./great-pyrenees-avatar-v1.png",
   "./",
   "./index.html",
   "./manifest.json?v=2.0.5",
@@ -456,6 +457,11 @@ self.addEventListener("fetch", (event) => {
         return (await cache.match(request, { ignoreSearch: true })) || Response.error();
       }
     })());
+    return;
+  }
+
+  if (url.pathname === new URL("./great-pyrenees-avatar-v1.png", self.location.href).pathname) {
+    event.respondWith(cacheFirst(request));
     return;
   }
 

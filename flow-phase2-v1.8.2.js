@@ -550,6 +550,7 @@
     if(!root.history||!root.location)return;
     if(mode==="push")root.history.pushState({herdHarborAnimalProfile:true},"",hash);
     else if(mode==="replace")root.history.replaceState({herdHarborAnimalProfile:true},"",hash);
+    root.document?.dispatchEvent?.(new CustomEvent("herdharbor:external-route"));
   }
 
   function openAnimalProfile(animalId,tab="overview",options={}){
@@ -558,7 +559,7 @@
     if(!model)return false;
     const wasProfile=Boolean(activeProfile?.animalId);
     const animalsActive=root.document?.querySelector("#view-animals")?.classList.contains("active");
-    if(!wasProfile&&!animalsActive)clickAnimalsRoute();
+    if(!wasProfile&&!animalsActive&&options.history!=="none")clickAnimalsRoute();
     const requestedTab=currentTabs(model).includes(normalizeTab(tab))?normalizeTab(tab):(currentTabs(model)[0]||"overview");
     activeProfile={animalId:String(animalId),tab:requestedTab,pushed:options.history==="push",openedAt:Date.now()};
     const hash=profileHash(animalId,requestedTab);
@@ -623,7 +624,7 @@
     try{
       const parsed=parseProfileHash(root.location.hash);
       if(parsed){openAnimalProfile(parsed.animalId,parsed.tab,{history:"none"});return;}
-      if(activeProfile){deactivateProfile();const route=clean(root.location.hash).replace(/^#/,"")||"animals";const nav=root.document?.querySelector(`.nav-item[data-route="${cssEscape(route)}"]`);if(nav)nav.click();else clickAnimalsRoute();}
+      if(activeProfile){deactivateProfile();const route=clean(root.location.hash).replace(/^#/,"");const nav=/^(dashboard|analytics|animals|pedigrees|breeding|litters|health|symptoms|tasks|budget|sales|settings|admin)$/.test(route)?root.document?.querySelector(`.nav-item[data-route="${cssEscape(route)}"]`):null;if(nav&&!nav.classList.contains("active"))nav.click();}
     }finally{syncingLocation=false;}
   }
 

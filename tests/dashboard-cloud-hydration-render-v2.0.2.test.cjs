@@ -29,6 +29,8 @@ function renderFixture(tasks, ownerName, durable = true) {
   const dashboard = { innerHTML: "" };
   const checkboxNodes = new Map();
   const saved = [];
+  const animalButtons = [];
+  let animalOpens = 0;
   const node = () => ({ addEventListener() {} });
   const context = {
     state,
@@ -37,6 +39,14 @@ function renderFixture(tasks, ownerName, durable = true) {
       : selector === "#dashboard-view-tasks" || selector === "#dashboard-budget-snapshot" ? node()
       : null,
     $$: (selector) => {
+      if (selector === '[data-action="add-animal"]') {
+        animalButtons.length = 0;
+        for (const match of dashboard.innerHTML.matchAll(/data-action="add-animal"/g)) {
+          const handlers = [];
+          animalButtons.push({addEventListener(type, fn){if(type==="click")handlers.push(fn);},click(){handlers.forEach(fn=>fn());}});
+        }
+        return animalButtons;
+      }
       if (selector !== "[data-dashboard-task]") return [];
       // Simulate DOM querySelectorAll against the newly rendered task markup.
       return tasks.filter((task) => dashboard.innerHTML.includes(`data-dashboard-task="${task.id}"`))
@@ -60,7 +70,7 @@ function renderFixture(tasks, ownerName, durable = true) {
     monthLabel: () => "October 2026",
     budgetSummary: () => ({ income: 0, operating: 0, net: 0 }),
     operationCostPerHead: () => 0,
-    headerHtml: (title) => title,
+    headerHtml: (title, description, actions) => title + (actions || ""),
     statCard: () => "",
     emptyState: () => "",
     taskSort: () => 0,
@@ -76,14 +86,15 @@ function renderFixture(tasks, ownerName, durable = true) {
     recordActivity(message) { state.activity.push({message}); },
     setTaskCompleted(task, checked) { task.completed = checked; return null; },
     saveState(message) { saved.push(message); return durable; },
-    openAnimalForm() {},
+    openAnimalForm() {animalOpens++;},
     openTaskForm() {},
     navigate() {}
   };
   vm.runInNewContext(`${renderer}\nrenderDashboard();`, context, {
     filename: "herdharbor-dashboard-renderer.js"
   });
-  return { dashboard, checkboxNodes, saved, state };
+  return { dashboard, checkboxNodes, saved, state, animalButtons, animalOpens:()=>animalOpens,
+    render:()=>vm.runInNewContext(renderer+"\nrenderDashboard();",context) };
 }
 
 test("dashboard renders after cloud hydration with an empty task collection", () => {
@@ -125,4 +136,19 @@ test("dashboard failed task completion restores records, activity and checkbox",
   assert.equal(fixture.saved.length,1);
   assert.deepEqual(fixture.state,before);
   assert.equal(box.checked,false);
+});
+
+test("Phase 06: both empty-dashboard Add animal buttons work exactly once after rerenders",()=>{
+  const fixture=renderFixture([],"Owner");
+  assert.equal(fixture.animalButtons.length,2);
+  fixture.animalButtons.forEach(b=>b.click());
+  assert.equal(fixture.animalOpens(),2);
+  fixture.render();
+  fixture.animalButtons.forEach(b=>b.click());
+  assert.equal(fixture.animalOpens(),4);
+  fixture.state.animals.push({id:"a1"});
+  fixture.render();
+  assert.equal(fixture.animalButtons.length,1);
+  fixture.animalButtons[0].click();
+  assert.equal(fixture.animalOpens(),5);
 });

@@ -39,6 +39,10 @@
     const $$ = deps.$$;
     const esc = deps.esc;
     const animalView = { ...DEFAULT_VIEW };
+    const ANIMAL_PAGE_SIZE = 50;
+    let animalPage = 1;
+    let resultScroll = 0;
+    let rememberScroll = false;
     let qrToolActionPending = false;
 
     const stateNow = () => deps.getState() || {};
@@ -93,8 +97,25 @@
       $("#add-animal")?.addEventListener("click", () => openAnimalForm());
       $("#import-pedigree-from-animals")?.addEventListener("click", () => deps.openPedigreeImport());
       $("#print-animal-qr-cards")?.addEventListener("click", (event) => openAnimalQrCardForm("", event.currentTarget));
+      const results = $("#animal-results");
+      results?.addEventListener("click", event => {
+        const button = event.target.closest?.("[data-view-animal], [data-edit-animal], [data-animal-page]");
+        if (!button || !results.contains(button)) return;
+        if (button.dataset.animalPage) {
+          animalPage = Number(button.dataset.animalPage);
+          renderAnimalResults();
+          $("#animal-results-count")?.focus?.({preventScroll:true});
+          return;
+        }
+        resultScroll = Number(root.scrollY || 0);
+        rememberScroll = true;
+        if (button.dataset.viewAnimal) openAnimalDetail(button.dataset.viewAnimal);
+        else if (button.dataset.editAnimal) openAnimalForm(button.dataset.editAnimal);
+      });
       $("#animal-search")?.addEventListener("input", (event) => {
         animalView.search = event.currentTarget.value;
+        animalPage = 1;
+        rememberScroll = false;
         deps.scheduleUiWork("animal-search", () => {
           if (deps.getCurrentRoute() === "animals") renderAnimalResults();
         });
@@ -102,10 +123,19 @@
       [["animal-species", "species"], ["animal-sex", "sex"], ["animal-status", "status"]].forEach(([id, fieldName]) => {
         $(`#${id}`)?.addEventListener("change", (event) => {
           animalView[fieldName] = event.currentTarget.value;
+          animalPage = 1;
+          rememberScroll = false;
           renderAnimalResults();
         });
       });
       renderAnimalResults();
+      if (rememberScroll) {
+        const y = resultScroll;
+        rememberScroll = false;
+        root.requestAnimationFrame?.(() => {
+          if (deps.getCurrentRoute() === "animals") root.scrollTo?.(0, y);
+        });
+      }
       return true;
     }
 
@@ -113,13 +143,18 @@
       const container = $("#animal-results");
       if (!container) return false;
       const animals = filterAnimals();
-
-      container.innerHTML = animals.length
-        ? `<div class="cards-grid">${animals.map(animalCardHtml).join("")}</div>`
-        : (stateNow().animals || []).length ? deps.emptyState("No matching animals.", "Add a new animal or change the filters.") : deps.emptyState("Add your first animal.", "Select Add animal to create your first animal profile.");
-
-      $$("[data-view-animal]", container).forEach((button) => button.addEventListener("click", () => openAnimalDetail(button.dataset.viewAnimal)));
-      $$("[data-edit-animal]", container).forEach((button) => button.addEventListener("click", () => openAnimalForm(button.dataset.editAnimal)));
+      const pages = Math.max(1, Math.ceil(animals.length / ANIMAL_PAGE_SIZE));
+      animalPage = Math.min(pages, Math.max(1, animalPage));
+      const start = (animalPage - 1) * ANIMAL_PAGE_SIZE;
+      const visible = animals.slice(start, start + ANIMAL_PAGE_SIZE);
+      const count = `<p id="animal-results-count" role="status" aria-live="polite" tabindex="-1">${animals.length ? `Showing ${start + 1}–${start + visible.length} of ${animals.length} animals` : "0 matching animals"}</p>`;
+      const navigation = pages > 1 ? `<nav aria-label="Animal result pages" class="header-actions">
+        <button type="button" class="button button-ghost" data-animal-page="${animalPage - 1}" ${animalPage === 1 ? "disabled" : ""}>Previous</button>
+        <span>Page ${animalPage} of ${pages}</span>
+        <button type="button" class="button button-ghost" data-animal-page="${animalPage + 1}" ${animalPage === pages ? "disabled" : ""}>Next</button></nav>` : "";
+      container.innerHTML = count + (animals.length
+        ? `<div class="cards-grid">${visible.map(animalCardHtml).join("")}</div>${navigation}`
+        : (stateNow().animals || []).length ? deps.emptyState("No matching animals.", "Add a new animal or change the filters.") : deps.emptyState("Add your first animal.", "Select Add animal to create your first animal profile."));
       return true;
     }
 
@@ -133,8 +168,8 @@
         <div class="meta">${esc([animal.earTagNumber ? `Ear tag ${animal.earTagNumber}` : animal.tag, animal.earTagColor, animal.breed, animal.sex].filter(Boolean).join(" · "))}</div>
         <div class="meta">${esc(deps.ageText(animal.dob))}${animal.location ? ` · ${esc(animal.location)}` : ""}</div>
         <div class="animal-card-footer">
-          <button class="button button-ghost button-small" data-view-animal="${animal.id}">View</button>
-          <button class="button button-ghost button-small" data-edit-animal="${animal.id}">Edit</button>
+          <button class="button button-ghost button-small" data-view-animal="${esc(animal.id)}">View</button>
+          <button class="button button-ghost button-small" data-edit-animal="${esc(animal.id)}">Edit</button>
         </div>
       </article>`;
     }
