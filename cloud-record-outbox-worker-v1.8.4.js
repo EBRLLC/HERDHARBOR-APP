@@ -254,29 +254,29 @@
       const revision = stateStore.getRevision(owner);
       if (pending.length || (!meta.primed && revision !== meta.adoptionRevision))
         return baselineBlocked("baseline-adoption-pending", pending.length);
-      // Installation must be synchronous and fenced by the verified generation.
-      // A superseded read must not replace a newer adopted device snapshot.
-      if (adopt !== null) {
-        if (typeof adopt !== "function" || adopt() !== true) return baselineBlocked("baseline-adoption-deferred");
-        checkReviewOwner(owner);
-      }
-      const raw = stateStore.getRaw();
+      let raw = stateStore.getRaw();
       const current = () => {
         checkReviewOwner(owner);
         return stateStore.getRevision(owner) === revision && stateStore.getRaw() === raw && stateStore.getOutbox(owner).length === 0;
       };
-      if (!current() || (!meta.primed && comparableChecksum(stateStore.getState()) !== meta.adoptionChecksum))
-        return baselineBlocked("baseline-adoption-pending", stateStore.getOutbox(owner).length);
+      if (!current()) return baselineBlocked("baseline-adoption-pending", stateStore.getOutbox(owner).length);
       const rows = await baselineStore.list(namespace);
       if (!current()) return baselineBlocked("baseline-local-state-changed", stateStore.getOutbox(owner).length);
-      // Validate the rows and bind their confirmed versions to the adopted
-      // snapshot. A different or damaged candidate cannot be activated.
+      // Validate the actual rows BEFORE invoking the installer. A completed
+      // record drain can advance rows while the old checkpoint metadata still
+      // exists. Its old read must not overwrite the newer device snapshot.
       const reconstructed = normalizer.reassembleAuthoritativeSnapshotWithMetadata(rows);
       const adoptedChecksum = comparableChecksum(reconstructed.snapshot);
       if (reconstructed.checksum !== meta.checksum ||
-          (!meta.primed && adoptedChecksum !== meta.adoptionChecksum) ||
-          comparableChecksum(stateStore.getState()) !== adoptedChecksum)
+          (!meta.primed && adoptedChecksum !== meta.adoptionChecksum))
         return baselineBlocked("baseline-adoption-mismatch");
+      if (adopt !== null) {
+        if (typeof adopt !== "function" || adopt() !== true) return baselineBlocked("baseline-adoption-deferred");
+        checkReviewOwner(owner);
+        raw = stateStore.getRaw();
+      }
+      if (!current() || comparableChecksum(stateStore.getState()) !== adoptedChecksum)
+        return baselineBlocked("baseline-adoption-pending", stateStore.getOutbox(owner).length);
       if (meta.primed && !meta.adoptionChecksum) return { ok: true, skipped: true, reason: "already-primed" };
       for (const row of rows) {
         const identity = logicalIdentity(normalizer, row);

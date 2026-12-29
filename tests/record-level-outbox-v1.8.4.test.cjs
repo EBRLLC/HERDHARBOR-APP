@@ -1350,3 +1350,22 @@ test("Phase 04: clean shadow initialization primes a matching baseline before su
   assert.equal(result.ok,true);assert.equal(h.outbox().length,0);
   assert.equal(h.recordStore.rowForLogical("animals","a1").payload.value.weight,3.7);
 });
+
+
+test("Phase 04: a stale verified read cannot install after a later successful drain changes baseline rows", async () => {
+  const h = await createHarness(animalState());
+  h.recordStore.manifest.cutover_stage = "normalized";
+  const read = { ...Normalizer.reassembleAuthoritativeSnapshotWithMetadata(await h.recordStore.list(Normalizer.namespace)), source: "normalized", generation: h.recordStore.manifest.sync_generation };
+  assert.equal((await h.worker.primeBaseline({ force: true, verifiedRead: read })).ok, true);
+  const edit = h.state();
+  edit.animals[0].name = "Saved after read";
+  h.save(edit);
+  assert.equal((await h.worker.drain()).ok, true);
+  assert.equal(h.outbox().length, 0);
+  let installs=0;
+  const oldAdoption=await h.worker.confirmBaselineAdoption({...read,adopt:()=>{installs++;return h.stateStore.replaceRaw(JSON.stringify(read.snapshot)).ok;}});
+  assert.equal(oldAdoption.ok,false);
+  assert.equal(installs,0);
+  assert.equal(h.state().animals[0].name,"Saved after read");
+  assert.equal(h.recordStore.rowForLogical("animals","a1").payload.value.name,"Saved after read");
+});
