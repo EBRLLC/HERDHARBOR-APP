@@ -64,6 +64,7 @@ const restore=(options={})=>{
  const saveState=()=>{hooks.commit();if(options.fail)return false;hooks.replace(state);return true;};
  const window={HerdHarborBreedingIntegrity203:integrity};
  const migratePedigreeAttachments=async()=>hooks.migrate(),applyTheme=()=>{},applySidebarState=()=>{},showApp=()=>hooks.ui();
+ ${extract("  let dialogIntent =","  let symptomView")}
  ${extract("  function commitReplacementState(","  async function clearData()")}
  return ()=>importData({target:{files:[{text:async()=>{if(options.switch){accountEpoch++;state={profile:{operationName:"Other"},animals:[]};hooks.replace(state);}return JSON.stringify({profile:{operationName:"After"},animals:options.historical?[{id:"old",species:"Rabbit",sireId:"old",tag:"retained"}]:[],pedigrees:[{id:"p",sourceDataUrl:"image"}],...options.override});}}],value:"file"}});
  `)(initial,options,{replace:x=>live=x,commit:()=>commits++,migrate:()=>migrations++,ui:()=>ui++,prompt:v=>prompts.push(v),notice:v=>notices.push(v)},structuredClone,require("../breeding-integrity-v2.0.3.js"));
@@ -120,7 +121,8 @@ test("malformed pedigree collection leaves canonical storage and reload intact",
    const STORAGE_KEY=canonicalStateStore.stateKey,notices=[],window={HerdHarborBreedingIntegrity203:integrity};
    const saveState=()=>canonicalStateStore.commit(state).ok,confirm=()=>true,allowsAnimalTransition=()=>true,toast=message=>notices.push(message);
    ${extract("  function loadState()","  let lastInheritanceInput")}
-   ${extract("  function commitReplacementState(","  async function clearData()")}
+   ${extract("  let dialogIntent =","  let symptomView")}
+ ${extract("  function commitReplacementState(","  async function clearData()")}
    return {notices,load:()=>loadState(),importData};
  `)(store,integrity,localStorage);
  await harness.importData({target:{value:"backup",files:[{text:async()=>JSON.stringify({profile:{operationName:"Broken farm"},animals:[],pedigrees:{}})}]}});

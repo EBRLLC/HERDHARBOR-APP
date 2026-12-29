@@ -100,9 +100,11 @@ test("cloud replacement with stale predecessor or owner is rejected",()=>{
 test("same-tab compatible merges adopt state and baseline without accepting external-tab replacements or overwriting drafts",()=>{
   const app=fs.readFileSync("herdharbor-app-runtime.js","utf8");
   const start=app.indexOf("  function materializeWorkspace("),end=app.indexOf("  let lastInheritanceInput",start);
-  const create=new Function("canonicalStateStore","window","document","defaultState","initial",app.slice(start,end)+`
+  const intentStart=app.indexOf("  let dialogIntent ="),intentEnd=app.indexOf("  let symptomView",intentStart);
+  assert.ok(intentStart>=0&&intentEnd>intentStart);
+  const create=new Function("canonicalStateStore","window","document","defaultState","initial",app.slice(intentStart,intentEnd)+app.slice(start,end)+`
     let state=materializeWorkspace(JSON.parse(initial)),lastSavedRaw=initial,localStateLoadError=null,runtimeInitialized=false;
-    return {onSameTabCloudReplacement,adoptSameTabCloudReplacement,get:()=>({state,lastSavedRaw}),draft:()=>{state.animals[0].name="draft";},
+    return {onSameTabCloudReplacement,adoptSameTabCloudReplacement,get:()=>({state,lastSavedRaw}),intent:()=>dialogIntent,draft:()=>{state.animals[0].name="draft";},
       reorder:()=>{const {theme,...rest}=state.settings;state.settings={...rest,theme};},
       reorderAnimals:()=>{state.animals.reverse();},
       changeSetting:()=>{state.settings.theme="light";}};
@@ -119,6 +121,7 @@ test("same-tab compatible merges adopt state and baseline without accepting exte
   const next=JSON.stringify({...initial,animals:[{id:"a",name:"Cloud A"},{id:"b",name:"B"}]});
   activeRaw=next;runtime.onSameTabCloudReplacement({source:"cloud",reason:"record-cas-compatible-merge",ownerId:"test",previousRaw:raw,rawValue:next});
   assert.equal(runtime.get().state.animals[0].name,"Cloud A");assert.equal(runtime.get().lastSavedRaw,next);
+  assert.equal(runtime.intent(),1,"adoption cancels stale dialog intent");
   const third=JSON.stringify({...initial,animals:[{id:"a",name:"Cloud B"},{id:"b",name:"B"}]});
   modal=true;activeRaw=third;runtime.onSameTabCloudReplacement({source:"cloud",reason:"record-cas-compatible-merge",ownerId:"test",previousRaw:next,rawValue:third});
   assert.equal(runtime.get().lastSavedRaw,next);modal=false;assert.equal(runtime.adoptSameTabCloudReplacement(),true);assert.equal(runtime.get().lastSavedRaw,third);

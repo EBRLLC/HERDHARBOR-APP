@@ -15,7 +15,9 @@ const fixture=(options={})=>{
  const window=context,canonicalStateStore={getRaw:()=>lastSavedRaw},PEDIGREE_SLOTS=slots,PEDIGREE_RELATIONS=relations;
  const uid=hooks.uid,normalizePedigreeValue=x=>String(x||"").toLowerCase().replace(/[^a-z0-9]/g,"");
  const allowsAnimalTransition=()=>true,putPedigreeAttachment=async(...args)=>{await hooks.put(...args);accountEpoch=getEpoch();state=getState();};
- const deletePedigreeAttachment=hooks.remove,toast=hooks.toast,closeModal=()=>{},navigate=()=>{};
+ const dialogForm={isConnected:true};
+ const $=selector=>selector==="#pedigree-import-form"?dialogForm:null;
+ const deletePedigreeAttachment=hooks.remove,toast=hooks.toast,closeModal=()=>{dialogForm.isConnected=false;},navigate=()=>{};
  ${source.slice(start,end)}
  return savePedigreeImport;`)(context,initial,slots,relations,options,get,()=>{},()=>accountEpoch,()=>account,{uid:p=>p+"-"+(++sequence),put:async()=>{attachmentWrites++;if(options.switch){accountEpoch++;account="B";state={animals:[],pedigrees:[]};}},remove:async id=>deleted.push(id),toast:m=>messages.push(m)});
  return {initial,get,stats:()=>({writes,attachmentWrites,deleted,messages}),run:(draft,sourceDocument)=>run({fd:{get:()=>""},subject:animals[0],draft,sourceDocument})};
