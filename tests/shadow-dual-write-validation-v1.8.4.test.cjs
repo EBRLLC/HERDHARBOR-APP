@@ -931,3 +931,77 @@ test("dirty legacy hydration never auto-promotes before the legacy save is autho
   assert.equal(h.recordStore.manifest, null);
   assert.equal(h.runtime.status().stage, "legacy");
 });
+
+
+async function phase05Promote(h) {
+  await h.runtime.checkEligibility();
+  await h.runtime.afterLegacyCommit();
+  for(let i=0;i<3;i++)assert.equal((await h.runtime.validateNow()).ok,true);
+  await h.runtime.promoteToDualWrite();
+  for(let i=0;i<3;i++)assert.equal((await h.runtime.validateNow()).ok,true);
+}
+test("Phase 05: explicit rollback rejects a cloud generation advanced after verified read",async()=>{
+  const h=await harness();
+  await phase05Promote(h);
+  await h.runtime.promoteToNormalized();
+  const get=h.recordStore.getManifest.bind(h.recordStore);
+  const list=h.recordStore.list.bind(h.recordStore);
+  let listed=false, injected=false;
+  h.recordStore.list=async(...args)=>{const rows=await list(...args);listed=true;return rows;};
+  h.recordStore.getManifest=async()=>{
+    const m=await get();
+    if(listed&&!injected){
+      injected=true;
+      h.recordStore.manifest.sync_generation++;
+    }
+    return m;
+  };
+  await assert.rejects(()=>h.runtime.rollbackToLegacy(),e=>e?.code==="HH_SYNC_ROLLBACK_GENERATION_CHANGED");
+  assert.equal(injected,true);
+  assert.equal(h.recordStore.materializedRecovery,undefined);
+  assert.equal(h.recordStore.manifest.cutover_stage,"normalized");
+  assert.notEqual(h.recordStore.manifest.metadata.legacy_recovery_lock,true);
+});
+test("Phase 05: post-cutover read failure recovers the latest verified cloud records, not the old preview",async()=>{
+  const h=await harness();
+  await phase05Promote(h);
+  const list=h.recordStore.list.bind(h.recordStore);
+  let injected=false;
+  h.recordStore.list=async(...args)=>{
+    if(!injected&&h.recordStore.manifest?.cutover_stage==="normalized"){
+      injected=true;
+      const row=[...h.recordStore.rows.values()].find(r=>r.payload?.value?.id==="a1");
+      const payload=clone(row.payload);payload.value.weight=5.4;
+      await h.recordStore.applyRecordMutation({namespace:row.namespace,recordId:row.record_id,
+        payload,payloadChecksum:Normalizer.checksumValue(payload),expectedVersion:row.record_version});
+      throw Object.assign(new Error("post-cutover read failed"),{code:"HH_SYNC_READ_TEST"});
+    }
+    return list(...args);
+  };
+  await assert.rejects(()=>h.runtime.promoteToNormalized(),e=>e?.code==="HH_SYNC_NORMALIZED_READ_VERIFY_FAILED");
+  assert.equal(injected,true);
+  assert.equal(h.recordStore.manifest.cutover_stage,"legacy");
+  assert.equal(h.legacySnapshot.animals[0].weight,5.4);
+});
+test("Phase 05: permanently unverifiable post-cutover snapshot never triggers automatic downgrade",async()=>{
+  const h=await harness();
+  await phase05Promote(h);
+  const list=h.recordStore.list.bind(h.recordStore);
+  h.recordStore.list=async(...args)=>{
+    if(h.recordStore.manifest?.cutover_stage==="normalized")throw Error("read unavailable");
+    return list(...args);
+  };
+  await assert.rejects(()=>h.runtime.promoteToNormalized(),e=>e?.code==="HH_SYNC_NORMALIZED_READ_VERIFY_FAILED");
+  assert.equal(h.recordStore.manifest.cutover_stage,"normalized");
+  assert.equal(h.recordStore.materializedRecovery,undefined);
+  assert.notEqual(h.recordStore.manifest.metadata.legacy_recovery_lock,true);
+});
+test("Phase 05: normalized-only rollback is rejected without materialization",async()=>{
+  const h=await harness();
+  await phase05Promote(h);
+  await h.runtime.promoteToNormalized();
+  h.recordStore.manifest.metadata.s20_signup_normalized_only=true;
+  await assert.rejects(()=>h.runtime.rollbackToLegacy(),e=>e?.code==="HH_S20_NORMALIZED_ONLY_ROLLBACK_FORBIDDEN");
+  assert.equal(h.recordStore.materializedRecovery,undefined);
+  assert.equal(h.recordStore.manifest.cutover_stage,"normalized");
+});
