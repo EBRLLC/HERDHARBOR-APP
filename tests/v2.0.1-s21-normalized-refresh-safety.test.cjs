@@ -14,10 +14,14 @@ function harness(options = {}) {
   const counts = { backups: 0, writes: 0, cleared: 0, reloads: 0 };
   const states = [];
   let current = true;
+  let owner = options.initialOwner === undefined ? "account-a" : options.initialOwner;
   const local = JSON.stringify({ animals: [{ id: "rabbit-one", note: "local original" }] });
   const remote = { animals: [{ id: "rabbit-one", note: "new remote version" }] };
   const dependencies = {
     session: { user: { id: "account-a" } },
+    originalGetItem: { call: (_,key) => key === "owner" ? owner : null },
+    ACTIVE_OWNER_KEY: "owner",
+    localStorage: {},
     captureAccountOperation: () => ({}),
     isAccountOperationCurrent: () => current,
     normalizedAuthorityActive: () => options.runtimeMissing !== true,
@@ -30,7 +34,10 @@ function harness(options = {}) {
     },
     console: { warn: () => {} },
     normalizedRollout: {
-      refreshAuthoritative: async () => options.result || { ok: true, source: "normalized", snapshot: remote }
+      refreshAuthoritative: async () => {
+        if (options.changeOwnerDuringRead) owner = "other-account";
+        return options.result || { ok: true, source: "normalized", snapshot: remote };
+      }
     },
     JSON,
     activeStateRaw: () => options.noLocal ? null : local,
@@ -40,12 +47,14 @@ function harness(options = {}) {
     recordRecoverySnapshot: async () => {
       counts.backups++;
       if (options.changeAccountDuringBackup) current = false;
+      if (options.changeOwnerDuringBackup) owner = "other-account";
       return options.backupOk !== false;
     },
     hasPendingCloudMutations: () => options.pending === true,
-    setActiveUserData: () => {
+    setActiveUserData: (_id,_raw,_reason,expectedRaw) => {
       counts.writes++;
-      return options.installOk !== false;
+      assert.equal(expectedRaw,options.noLocal ? "" : local);
+      return owner === "account-a" && options.installOk !== false;
     },
     safeStorageRemove: () => { counts.cleared++; },
     recordVerifiedNormalizedSync: () => true,
@@ -156,4 +165,16 @@ test("S21 verified normalized refresh applies cloud data after recovery succeeds
   assert.equal(h.counts.cleared, 1);
   assert.equal(h.counts.reloads, 1);
   assert.match(h.states.at(-1).message, /Newer normalized cloud records found/);
+});
+
+
+test("S21 owner change during normalized read cannot back up or install another account's workspace",async()=>{
+  const h=harness({changeOwnerDuringRead:true});
+  assert.equal(await h.operation(),false);
+  assert.equal(h.counts.backups,0);assert.equal(h.counts.writes,0);assert.equal(h.counts.reloads,0);
+});
+test("S21 foreign workspace blocks refresh before any installation",async()=>{
+  const h=harness({initialOwner:"other-account"});
+  assert.equal(await h.operation(),false);
+  assert.equal(h.counts.backups,0);assert.equal(h.counts.writes,0);assert.equal(h.counts.reloads,0);
 });

@@ -1429,13 +1429,49 @@ test("Phase 04: normalized snapshot installer cannot relabel an unowned or forei
   const install=create({user:{id:USER_ID}},{call:(_,key)=>storage.getItem(key)},storage,OWNER_KEY,STATE_KEY,(key,value)=>{writes.push(key);storage.setItem(key,value);},()=>{});
   for(const owner of [null,"other-account"]){
     if(owner===null)storage.removeItem(OWNER_KEY);else storage.setItem(OWNER_KEY,owner);
-    assert.equal(install(USER_ID,'{"animals":[]}',"normalized-authority-hydration"),false);
-    assert.equal(install(USER_ID,'{"animals":[]}',"normalized-cloud-state-replace"),false);
+    for(const reason of ["normalized-authority-hydration","normalized-cloud-state-replace","normalized-authority-offline-copy","normalized-authority-protected-local"])
+      assert.equal(install(USER_ID,'{"animals":[]}',reason,"previous"),false);
     assert.equal(storage.getItem(STATE_KEY),"previous");
   }
   assert.equal(writes.length,0);
   storage.setItem(OWNER_KEY,USER_ID);
-  assert.equal(install(USER_ID,'{"animals":[]}',"normalized-authority-hydration"),true);
+  assert.equal(install(USER_ID,'{"animals":[]}',"normalized-authority-hydration","stale"),false);
+  assert.equal(install(USER_ID,'{"animals":[]}',"normalized-authority-hydration","previous"),true);
   assert.deepEqual(writes,[STATE_KEY]);
   assert.equal(storage.getItem(OWNER_KEY),USER_ID);
+});
+
+
+test("Phase 04: normalized installer carries the authenticated owner and original predecessor into canonical replacement",()=>{
+  const source=require("node:fs").readFileSync(path.join(__dirname,"..","herdharbor-cloud.js"),"utf8");
+  const extract=(a,b)=>source.slice(source.indexOf(a),source.indexOf(b,source.indexOf(a)));
+  const create=new Function("session","originalGetItem","localStorage","ACTIVE_OWNER_KEY","STORAGE_KEY","canonicalStateStore","removeRedundantStateCache",
+    extract("  function setInternalStorage(","  function removeInternalStorage(")+extract("  function setActiveUserData(","  function clearActiveUserData(")+"\nreturn setActiveUserData;");
+  const original=JSON.stringify({animals:[{id:"a"}]});
+  const incoming=JSON.stringify({animals:[{id:"remote"}]});
+  const foreign=JSON.stringify({animals:[{id:"foreign"}]});
+  for(const reason of ["normalized-authority-hydration","normalized-cloud-state-replace","normalized-authority-offline-copy","normalized-authority-protected-local"]){
+    for(const changeOwner of [false,true]){
+      const storage=new MemoryStorage({[OWNER_KEY]:USER_ID,[STATE_KEY]:original});
+      const canonical=StateStore.create({storage,indexedDB:null});
+      let calls=0;
+      const wrapped={replaceRaw:(raw,opts)=>{
+        calls++;assert.equal(opts.ownerId,USER_ID);assert.equal(opts.expectedRaw,original);
+        if(changeOwner)storage.setItem(OWNER_KEY,"other");
+        storage.setItem(STATE_KEY,foreign);
+        return canonical.replaceRaw(raw,opts);
+      }};
+      const install=create({user:{id:USER_ID}},{call:(_,key)=>storage.getItem(key)},storage,OWNER_KEY,STATE_KEY,wrapped,()=>{});
+      assert.equal(install(USER_ID,incoming,reason,original),false);
+      assert.equal(calls,1);assert.equal(storage.getItem(STATE_KEY),foreign);
+      assert.equal(storage.getItem(OWNER_KEY),changeOwner?"other":USER_ID);
+    }
+  }
+});
+
+test("Phase 04: hydration cannot reset its own single-flight tracking by retrying an account switch",()=>{
+  const source=require("node:fs").readFileSync(path.join(__dirname,"..","herdharbor-cloud.js"),"utf8");
+  const hydration=source.slice(source.indexOf("  async function hydrateUserDataOnce("),source.indexOf("  async function hydrateUserData(activeSession)"));
+  assert.doesNotMatch(hydration,/ensureAuthenticatedAccountBoundary\s*\(/);
+  assert.match(hydration,/hydration-account-owner-unverified/);
 });

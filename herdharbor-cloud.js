@@ -1151,12 +1151,14 @@
     safeStorageRemove(cacheKey(userId));
   }
 
-  function setInternalStorage(key, value, reason = "legacy-cloud-state-replace") {
+  function setInternalStorage(key, value, reason = "legacy-cloud-state-replace", replacementFence = {}) {
     if (key === STORAGE_KEY) {
       if (!canonicalStateStore?.replaceRaw) throw new Error("Canonical state store is unavailable.");
       const result = canonicalStateStore.replaceRaw(value, {
         source: "cloud",
         reason,
+        ownerId: replacementFence.ownerId,
+        expectedRaw: replacementFence.expectedRaw,
         notify: ["legacy-auto-merge", "legacy-rebased-merge"].includes(reason)
       });
       if (!result?.ok) throw result?.error || new Error("Canonical state replacement failed.");
@@ -1383,30 +1385,33 @@
     return result.ok === true;
   }
 
-  function setActiveUserData(userId, rawValue, reason = "legacy-cloud-state-replace") {
+  function setActiveUserData(userId, rawValue, reason = "legacy-cloud-state-replace", expectedRaw) {
     const authenticatedUserId = String(session?.user?.id || "");
-    const normalizedInstall = reason === "normalized-authority-hydration" || reason === "normalized-cloud-state-replace";
+    const normalizedInstall = reason.startsWith("normalized-");
     const normalizedOwnerCurrent = () => String(session?.user?.id || "") === userId &&
       originalGetItem.call(localStorage, ACTIVE_OWNER_KEY) === userId;
     // Account activation belongs to the verified boundary, not a cloud
     // snapshot installer. In particular, never relabel an unowned or foreign
     // workspace after replacing its contents.
-    if (normalizedInstall && (!authenticatedUserId || !normalizedOwnerCurrent())) return false;
+    const normalizedInputCurrent = () => normalizedOwnerCurrent() &&
+      typeof expectedRaw === "string" && (originalGetItem.call(localStorage, STORAGE_KEY) || "") === expectedRaw;
+    if (normalizedInstall && (!authenticatedUserId || !normalizedInputCurrent())) return false;
+    const replacementFence = normalizedInstall ? { ownerId: userId, expectedRaw } : {};
     if (authenticatedUserId && String(userId || "") !== authenticatedUserId) {
       console.warn("HerdHarbor blocked stale cross-account state activation.");
       return false;
     }
     try {
-      setInternalStorage(STORAGE_KEY, rawValue, reason);
+      setInternalStorage(STORAGE_KEY, rawValue, reason, replacementFence);
     } catch (error) {
-      // A previous duplicate cache can consume the final mobile quota needed
-      // to refresh the active copy. The caller still holds rawValue in memory,
-      // so release only that redundant copy and retry once.
-      if (normalizedInstall && !normalizedOwnerCurrent()) return false;
+      // Retry quota recovery only while the same predecessor is still active.
+      // A failed owner/raw fence is not permission to retry against new data.
+      if (normalizedInstall && !normalizedInputCurrent()) return false;
       removeRedundantStateCache(userId);
-      if (normalizedInstall && !normalizedOwnerCurrent()) return false;
-      setInternalStorage(STORAGE_KEY, rawValue, reason);
+      if (normalizedInstall && !normalizedInputCurrent()) return false;
+      setInternalStorage(STORAGE_KEY, rawValue, reason, replacementFence);
     }
+    if (normalizedInstall && !normalizedOwnerCurrent()) return false;
     removeRedundantStateCache(userId);
     if (normalizedInstall) return normalizedOwnerCurrent();
     setInternalStorage(ACTIVE_OWNER_KEY, userId);
@@ -2743,7 +2748,7 @@
         const userId = userIdAtStart;
         const remoteRaw = JSON.stringify(result.snapshot);
         const activeRaw = activeStateRaw();
-        if (!stillCurrent()) return false;
+        if (!stillCurrent() || originalGetItem.call(localStorage, ACTIVE_OWNER_KEY) !== userId) return false;
         // Matching JSON is not proof that this device's outbox/dirty marker
         // was acknowledged. A queued mutation must never be advertised as
         // "Saved to cloud" simply because the two snapshots compare equal.
@@ -2754,9 +2759,10 @@
           return false;
         }
         if (activeRaw && sameState(activeRaw, remoteRaw)) {
-          if (result.baselineAdoptionPending) {
+          if (result.baselineAdoptionRequired || result.baselineAdoptionPending) {
             const adopted = await normalizedRollout.confirmBaselineAdoption(result);
-            if (!stillCurrent() || !adopted?.ok || hasPendingCloudMutations(userId)) return false;
+            if (!stillCurrent() || originalGetItem.call(localStorage, ACTIVE_OWNER_KEY) !== userId ||
+                activeStateRaw() !== activeRaw || !adopted?.ok || hasPendingCloudMutations(userId)) return false;
           }
           recordVerifiedNormalizedSync(userId);
           setSyncState("Saved to cloud", "success");
@@ -2794,10 +2800,10 @@
         if (!stillCurrent()) return false;
 
         const installVerifiedRefresh = () => stillCurrent() && !hasPendingCloudMutations(userId) &&
-          activeStateRaw() === activeRaw && setActiveUserData(userId, deviceCloudRaw, "normalized-cloud-state-replace") === true;
+          activeStateRaw() === activeRaw && setActiveUserData(userId, deviceCloudRaw, "normalized-cloud-state-replace", activeRaw || "") === true;
         if (result.baselineAdoptionRequired || result.baselineAdoptionPending) {
           const adopted = await normalizedRollout.confirmBaselineAdoption(result, installVerifiedRefresh);
-          if (!stillCurrent()) return false;
+          if (!stillCurrent() || originalGetItem.call(localStorage, ACTIVE_OWNER_KEY) !== userId) return false;
           if (!adopted?.ok || hasPendingCloudMutations(userId)) {
             setSyncState("Cloud refresh could not confirm the matching synchronization baseline. Pending local records remain protected.", "error");
             return false;
@@ -4179,7 +4185,7 @@
 
   async function hydrateUserDataOnce(activeSession) {
     const userId = String(activeSession?.user?.id || "");
-    let token = accountBoundaryFence?.capture?.(userId);
+    const token = accountBoundaryFence?.capture?.(userId);
     const isCurrentHydration = () => Boolean(
       accountBoundaryFence?.isCurrent?.(token, session?.user?.id)
     );
@@ -4203,20 +4209,13 @@
       return;
     }
 
-    // Initial login and account switching must establish the authenticated
-    // owner before the normalized reader stages a baseline. Retry the normal
-    // boundary if its marker is absent; never adopt ownership in the worker.
+    // All hydration entry points establish the account boundary first.
+    // Never run a second boundary transition inside a tracked hydration: a
+    // switch resets its single-flight state. A changed owner is a stale
+    // workspace, not permission to activate the session again.
     if (originalGetItem.call(localStorage, ACTIVE_OWNER_KEY) !== userId) {
-      if (!isCurrentHydration()) return staleHydration();
-      const boundary = await ensureAuthenticatedAccountBoundary(activeSession, {
-        reason: "Local copy retained before verified cloud hydration"
-      });
-      if (!boundary?.ok || String(session?.user?.id || "") !== userId ||
-          originalGetItem.call(localStorage, ACTIVE_OWNER_KEY) !== userId) {
-        return Object.freeze({ ok: false, reason: "hydration-account-owner-unverified" });
-      }
-      token = boundary.token;
-      if (!isCurrentHydration()) return staleHydration();
+      showAccountBoundaryRecovery("Cloud loading paused until the signed-in workspace owner is verified.");
+      return Object.freeze({ ok: false, reason: "hydration-account-owner-unverified" });
     }
     const storedActiveRaw = activeStateRaw();
     const activeOwner = originalGetItem.call(localStorage, ACTIVE_OWNER_KEY);
@@ -4277,10 +4276,10 @@
       console.error("HerdHarbor normalized authority check failed:", error);
       const offlineRaw = activeRaw || cachedRaw;
       if (offlineRaw && safeParse(offlineRaw)) {
-        if (!activeRaw) {
-          if (!isCurrentHydration()) return staleHydration();
-          setActiveUserData(userId, offlineRaw, "normalized-authority-offline-copy");
-        }
+        if (!hydrationInputCurrent()) return deferHydrationForNewEdit();
+        if (!activeRaw && !setActiveUserData(userId, offlineRaw, "normalized-authority-offline-copy", storedActiveRaw || ""))
+          return deferHydrationForNewEdit();
+        if (!isCurrentHydration() || originalGetItem.call(localStorage, ACTIVE_OWNER_KEY) !== userId) return staleHydration();
         unlockApp();
         setSyncState("Cloud authority could not be verified; this device copy was preserved.", "error");
         return;
@@ -4311,10 +4310,10 @@
       if (!rolloutDecision.ok || !rolloutDecision.snapshot) {
         const protectedRaw = activeRaw || cachedRaw;
         if (protectedRaw && safeParse(protectedRaw)) {
-          if (!activeRaw) {
-            if (!isCurrentHydration()) return staleHydration();
-            setActiveUserData(userId, protectedRaw, "normalized-authority-protected-local");
-          }
+          if (!hydrationInputCurrent()) return deferHydrationForNewEdit();
+          if (!activeRaw && !setActiveUserData(userId, protectedRaw, "normalized-authority-protected-local", storedActiveRaw || ""))
+            return deferHydrationForNewEdit();
+          if (!isCurrentHydration() || originalGetItem.call(localStorage, ACTIVE_OWNER_KEY) !== userId) return staleHydration();
           unlockApp();
           setSyncState(
             rolloutDecision?.reason === "legacy-dirty-without-record-outbox"
@@ -4365,10 +4364,10 @@
 
       if (!hydrationInputCurrent()) return deferHydrationForNewEdit();
       const installVerifiedHydration = () => hydrationInputCurrent() &&
-        setActiveUserData(userId, deviceCloudRaw, "normalized-authority-hydration") === true;
+        setActiveUserData(userId, deviceCloudRaw, "normalized-authority-hydration", storedActiveRaw || "") === true;
       if (rolloutDecision.baselineAdoptionRequired || rolloutDecision.baselineAdoptionPending) {
         const adopted = await normalizedRollout.confirmBaselineAdoption(rolloutDecision, installVerifiedHydration);
-        if (!isCurrentHydration()) return staleHydration();
+        if (!isCurrentHydration() || originalGetItem.call(localStorage, ACTIVE_OWNER_KEY) !== userId) return staleHydration();
         if (!adopted?.ok || canonicalStateStore.getOutbox(userId).length > 0) {
           showAccountBoundaryRecovery("Cloud records and the synchronization baseline could not be confirmed together. Local records remain protected; retry account recovery.");
           return Object.freeze({ ok: false, reason: "normalized-baseline-adoption-failed" });
