@@ -557,12 +557,13 @@
     const state=stateNow();
     const model=profileModel(state,animalId);
     if(!model)return false;
+    const requestedTab=currentTabs(model).includes(normalizeTab(tab))?normalizeTab(tab):(currentTabs(model)[0]||"overview");
+    const hash=profileHash(animalId,requestedTab);
+    if(root.HerdHarborApp?.beforeExternalRoute?.(hash)===false)return false;
     const wasProfile=Boolean(activeProfile?.animalId);
     const animalsActive=root.document?.querySelector("#view-animals")?.classList.contains("active");
     if(!wasProfile&&!animalsActive&&options.history!=="none")clickAnimalsRoute();
-    const requestedTab=currentTabs(model).includes(normalizeTab(tab))?normalizeTab(tab):(currentTabs(model)[0]||"overview");
     activeProfile={animalId:String(animalId),tab:requestedTab,pushed:options.history==="push",openedAt:Date.now()};
-    const hash=profileHash(animalId,requestedTab);
     if(options.history==="push"&&root.location?.hash!==hash)writeHistory(hash,"push");
     else writeHistory(hash,"replace");
     return renderProfile(options.label||"");
@@ -572,8 +573,10 @@
     if(!activeProfile?.animalId)return false;
     const state=stateNow(),model=profileModel(state,activeProfile.animalId);if(!model)return false;
     const next=currentTabs(model).includes(normalizeTab(tab))?normalizeTab(tab):"overview";
+    const hash=profileHash(activeProfile.animalId,next);
+    if(root.HerdHarborApp?.beforeExternalRoute?.(hash)===false)return false;
     activeProfile.tab=next;
-    writeHistory(profileHash(activeProfile.animalId,next),"replace");
+    writeHistory(hash,"replace");
     return renderProfile();
   }
 
@@ -615,7 +618,7 @@
     if(!animalId)return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    root.HerdHarborApp?.rememberAnimalListScroll?.();
+    if(viewButton.closest?.("#animal-results"))root.HerdHarborApp?.rememberAnimalListScroll?.();
     openAnimalProfile(animalId,"overview",{history:"push"});
   }
 

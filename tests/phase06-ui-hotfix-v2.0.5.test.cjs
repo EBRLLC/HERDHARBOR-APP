@@ -24,14 +24,17 @@ function routeHarness(){
  const views=routes.map(route=>({route,classList:cls(route==="dashboard"?"active":"")}));
  const navs=routes.map(route=>({dataset:{route},classList:cls(route==="dashboard"?"active":"")}));
  const renders=[],history=[],toasts=[],doc={documentElement:{classList:cls()}};
+ let visible=false,discard=true,closeAttempts=0;
  const location={hash:"#dashboard"};
  const window={location,history:{state:null,replaceState(_s,_t,h){history.push(["replace",h]);location.hash=h;}},HerdHarborMembership:{canAccessAdmin:()=>false}};
  const sidebar={classList:cls()},subtitle={};
  const ctx={document:doc,window,state:{profile:{}},invalidateDialogIntent:()=>{},toast:m=>toasts.push(m),
+ modalVisible:()=>visible,closeModal:()=>{closeAttempts++;if(!discard)return false;visible=false;return true;},
  $:selector=>selector==="#sidebar"?sidebar:selector==="#page-subtitle"?subtitle:views.find(v=>selector==="#view-"+v.route),
  $$:selector=>selector===".view"?views:navs};
  const api=vm.runInNewContext(classification+"let currentRoute='dashboard',lazyRenderRequest=0;function renderCurrentView(){renders.push(currentRoute);}\n"+navigation+"\n({navigate,reconcileLocation,route:()=>currentRoute,request:()=>lazyRenderRequest,classifyRoute})",{...ctx,renders});
- return {api,views,location,window,renders,history,toasts,doc};
+ return {api,views,location,window,renders,history,toasts,doc,
+ modal:(open,allow)=>{visible=open;discard=allow;},visible:()=>visible,closeAttempts:()=>closeAttempts};
 }
 test("F002 core routes, invalid fallback, and Back/Forward use one transition",()=>{
  const h=routeHarness();
@@ -58,6 +61,13 @@ test("F002 external routes and recovery fragments are preserved; locked history 
  assert.match(read("flow-phase2-v1.8.2.js"),/herdharbor:external-route/);
  assert.match(read("shows-v1.6.1.js"),/herdharbor:external-route/);
  assert.match(read("standards-ui-v1.7.0.js"),/herdharbor:external-route/);
+});
+test("F002 history transition closes a pristine modal or restores URL when dirty dismissal is rejected",()=>{
+ const h=routeHarness();h.modal(true,false);h.location.hash="#animals";h.api.reconcileLocation();
+ assert.equal(h.api.route(),"dashboard");assert.equal(h.location.hash,"#dashboard");assert.equal(h.visible(),true);
+ h.location.hash="#shows";h.api.reconcileLocation();assert.equal(h.location.hash,"#dashboard");assert.equal(h.visible(),true);
+ h.modal(true,true);h.location.hash="#animals";h.api.reconcileLocation();
+ assert.equal(h.api.route(),"animals");assert.equal(h.visible(),false);assert.equal(h.closeAttempts(),3);
 });
 function deferred(){let resolve,reject;const promise=new Promise((r,j)=>{resolve=r;reject=j});return {promise,resolve,reject};}
 test("F002 lazy completion cannot render after route leaves",async()=>{
@@ -91,19 +101,22 @@ test("F003 intent cancellation and account epoch prevent stale opens and stale f
   h.pending.p1.reject(Error("late"));await a;assert.deepEqual(h.opens,[]);assert.deepEqual(h.toasts,[]);
  }
  const h=pedigreeHarness(),a=h.api.openPedigreeRecord("p1");h.pending.p1.resolve(null);await a;assert.deepEqual(h.opens,["A"]);
+ const w=pedigreeHarness(),b=w.api.openPedigreeRecord("p1");w.api.invalidateDialogIntent("workspace");w.pending.p1.resolve(null);await b;
+ assert.deepEqual(w.opens,[]);assert.equal(w.toasts.length,1);assert.match(w.toasts[0],/Records changed/);
+ const later=pedigreeHarness(),c=later.api.openPedigreeRecord("p1");later.api.invalidateDialogIntent("workspace");later.api.invalidateDialogIntent();later.pending.p1.reject(Error("late"));await c;assert.deepEqual(later.toasts,[]);
 });
 test("F003 deferred feedback success or failure is silent after superseding intent",async()=>{
  const src=slice(app,"  function openFeedbackForm()","  let voiceAssistedEntryInstance");
  for(const failure of [false,true]){
    const d=deferred(),opens=[],toasts=[];
-   const api=vm.runInNewContext("let dialogIntent=0,accountEpoch=0,lastSavedRaw='raw';const state={};const beginDialogIntent=()=>++dialogIntent;const dialogIntentCurrent=t=>t===dialogIntent;"+src+";({openFeedbackForm,cancel:()=>++dialogIntent})",
+   const api=vm.runInNewContext(slice(app,"  let dialogIntent =","  let symptomView")+"let accountEpoch=0,lastSavedRaw='raw';const state={};"+src+";({openFeedbackForm,cancel:()=>invalidateDialogIntent()})",
    {window:{},ensureSettingsRuntimeLoaded:()=>d.promise,settingsRuntime:()=>({openFeedbackForm:()=>opens.push(1)}),toast:t=>toasts.push(t),console});
    api.openFeedbackForm();api.cancel();failure?d.reject(Error("late")):d.resolve();await d.promise.catch(()=>{});await Promise.resolve();await Promise.resolve();
    assert.equal(opens.length+toasts.length,0);
  }
  assert.match(app,/const intent=beginDialogIntent\(\);[\s\S]{0,1000}openedState/);
  const importer=slice(app,"  async function openPedigreeImport(","    let currentStep");
- assert.ok(importer.indexOf("if(!dialogIntentCurrent(intent))return;")>importer.indexOf("await getPedigreeAttachment"));
+ assert.ok(importer.indexOf("if(!dialogRequestCurrent(intent,sameWorkspace()))return;")>importer.indexOf("await getPedigreeAttachment"));
 });
 test("F004 shared avatar is an absolute print-safe URL and precached, bounded list stays small",()=>{
  const image=slice(app,"  function greatPyreneesOutline()","  function defaultHerdHarborLogo()");
@@ -176,6 +189,7 @@ test("F006 dirty cancel/Escape preserve editor if rejected; saved and forced acc
  h.api.openModal("Edit","secret draft");h.api.dirty();h.api.closeModal("account-boundary");assert.equal(h.prompts(),2);assert.equal(h.content.innerHTML,"");
  h.api.openModal("Read","read-only");h.api.closeModal("dismiss");assert.equal(h.prompts(),2);
  assert.equal(key(h,"Escape"),false);
- assert.match(read("shows-v1.6.1.js"),/closeSharedDialog\("cancel"\)/);
+ assert.match(read("shows-v1.6.1.js"),/closeSharedDialog\(reason\)/);
+ assert.match(read("shows-v1.6.1.js"),/addEventListener\('click',\(\)=>closeModal\("cancel"\)\)/);
  assert.match(app,/event.target.id === "modal-backdrop"\) closeModal\("dismiss"\)/);
 });

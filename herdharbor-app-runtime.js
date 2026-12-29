@@ -107,11 +107,22 @@
   const requestedRoute = classifyRoute(window.location.hash);
   let currentRoute = requestedRoute.external || requestedRoute.protected ? "dashboard" : requestedRoute.route;
   let dialogIntent = 0;
+  let lastUserDialogIntent = 0;
   let modalOwner = null;
   let modalFocusTimer = null;
-  const invalidateDialogIntent = () => ++dialogIntent;
+  function invalidateDialogIntent(reason = "ui") {
+    dialogIntent += 1;
+    if (reason !== "workspace") lastUserDialogIntent = dialogIntent;
+    return dialogIntent;
+  }
   const beginDialogIntent = () => invalidateDialogIntent();
   const dialogIntentCurrent = token => token === dialogIntent;
+  function dialogRequestCurrent(token, workspaceCurrent) {
+    if (token !== lastUserDialogIntent) return false; // a newer UI intent owns the screen
+    if (dialogIntentCurrent(token) && workspaceCurrent) return true;
+    toast("Records changed while opening this dialog. Please reopen it.", "error");
+    return false;
+  }
   let symptomView = {
     animalId: "",
     species: "",
@@ -371,7 +382,7 @@
       }
       const next = materializeWorkspace(JSON.parse(detail.rawValue));
       if (!next.profile || !String(next.profile.operationName || "").trim()) return false;
-      invalidateDialogIntent();
+      invalidateDialogIntent("workspace");
       state = next;
       lastSavedRaw = detail.rawValue;
       pendingSameTabCloudReplacement = null;
@@ -533,7 +544,7 @@
       });
       if (!result?.ok) throw result?.error || new Error("The local state commit failed.");
       durable=true;
-      if (nextState !== state) { invalidateDialogIntent(); state = nextState; }
+      if (nextState !== state) { invalidateDialogIntent("workspace"); state = nextState; }
       lastSavedRaw = result.rawValue || JSON.stringify(state);
       if (!inferenceFailed && window.HerdHarborRabbitInheritance?.reconcile &&
           window.HerdHarborBreedingIntelligenceCore?.possiblePairsForLocus &&
@@ -1143,16 +1154,7 @@
 
     $("#onboarding-form").addEventListener("submit", handleOnboarding);
     $("#menu-button").addEventListener("click", () => $("#sidebar").classList.toggle("open"));
-    $("#modal-close").addEventListener("click", () => closeModal("dismiss"));
-    $("#modal-backdrop").addEventListener("click", (event) => {
-      if (event.target.id === "modal-backdrop") closeModal("dismiss");
-    });
-    const markDialogDirty = event => {
-      if (modalOwner && event.target?.matches?.("input, select, textarea, [contenteditable=true]") &&
-          event.target.closest("#modal-content")) modalOwner.dirty = true;
-    };
-    $("#modal-content").addEventListener("input", markDialogDirty, true);
-    $("#modal-content").addEventListener("change", markDialogDirty, true);
+    bindSharedModalEvents();
     window.addEventListener("hashchange", reconcileLocation);
     window.addEventListener("popstate", reconcileLocation);
     document.addEventListener("herdharbor:external-route", reconcileLocation);
@@ -1185,8 +1187,6 @@
       });
     });
 
-    document.addEventListener("keydown", handleModalKeydown);
-
     window.matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => {
       if (state.settings.theme === "system") applyTheme("system", false);
     });
@@ -1207,7 +1207,7 @@
     const next = loadState();
     if (localStateLoadError) { showLocalStateRecovery(); return false; }
     if (!next?.profile || !String(next.profile.operationName || "").trim()) return false;
-    invalidateDialogIntent();
+    invalidateDialogIntent("workspace");
     state = next;
     lastSavedRaw = canonicalStateStore?.getRaw?.() || "";
     pendingSameTabCloudReplacement = null;
@@ -1328,18 +1328,39 @@
     }
   }
 
+  // Back/Forward already moved the browser before our hash listener runs.
+  // Declining a dirty-dialog dismissal restores the accepted URL in place,
+  // without adding history entries or calling navigate recursively.
+  function allowRouteTransition(route, fromLocation = false) {
+    if (route === currentRoute || !modalVisible()) return true;
+    if (closeModal("dismiss")) return true;
+    if (fromLocation && window.location.hash !== "#" + currentRoute) {
+      window.history.replaceState(window.history.state, "", "#" + currentRoute);
+    }
+    return false;
+  }
+
+  function beforeExternalRoute(route) {
+    const parsed = classifyRoute(route);
+    if (!parsed.external || document.documentElement.classList.contains("hh-auth-locked") || !state.profile) return false;
+    return allowRouteTransition(parsed.route, window.location.hash === "#" + parsed.route);
+  }
+
   function reconcileLocation() {
     const parsed = classifyRoute(window.location.hash);
     if (parsed.protected) { invalidateDialogIntent(); lazyRenderRequest += 1; return; }
     if (document.documentElement.classList.contains("hh-auth-locked") || !state.profile) return;
-    if (parsed.external) { observeExternalRoute(parsed.route); return; }
-    navigate(parsed.route, { history: parsed.invalid ? "replace" : "none" });
+    if (parsed.external) {
+      if (allowRouteTransition(parsed.route, true)) observeExternalRoute(parsed.route);
+      return;
+    }
+    navigate(parsed.route, { history: parsed.invalid ? "replace" : "none", fromLocation: true });
   }
 
   function navigate(route, options = {}) {
     const parsed = classifyRoute(route);
     if (parsed.protected) return false;
-    if (parsed.external) { observeExternalRoute(parsed.route); return false; }
+    if (parsed.external) return false;
     if (document.documentElement.classList.contains("hh-auth-locked") && !options.force) return false;
     route = parsed.route;
     let historyMode = parsed.invalid ? "replace" : (options.history || "push");
@@ -1351,6 +1372,7 @@
     const target = $(`#view-${route}`);
     if (!target) return false;
     const changed = currentRoute !== route || !target.classList.contains("active");
+    if (changed && !allowRouteTransition(route, options.fromLocation === true)) return false;
     if (changed || options.force) {
       invalidateDialogIntent();
       lazyRenderRequest += 1;
@@ -1970,8 +1992,7 @@
     if (storedDraft && sourceDocument?.attachmentStored && !sourceDocument.dataUrl) {
       sourceDocument = await getPedigreeAttachment(storedDraft.id).catch(() => sourceDocument);
     }
-    if(!dialogIntentCurrent(intent))return;
-    if(!sameWorkspace())return toast("Account or records changed. Reopen the pedigree builder.","error");
+    if(!dialogRequestCurrent(intent,sameWorkspace()))return;
     let currentStep = Math.min(5, Math.max(1, Number(storedDraft?.step || 1)));
     const selectedSubjectId = subjectAnimalId || initial.subjectAnimalId || "";
 
@@ -2727,7 +2748,7 @@
     const storedSource = record.sourceDataUrl || (record.attachmentStored
       ? (await getPedigreeAttachment(record.id).catch(() => null))?.dataUrl || ""
       : "");
-    if(!dialogIntentCurrent(intent)||state!==original||accountEpoch!==epoch||lastSavedRaw!==raw)return;
+    if(!dialogRequestCurrent(intent,state===original&&accountEpoch===epoch&&lastSavedRaw===raw))return;
     const sourcePreview = storedSource
       ? record.mimeType === "application/pdf"
         ? `<div class="pedigree-source-action panel-header"><div><strong>PDF source attached</strong><small>${esc(record.fileName || "Pedigree source.pdf")}</small></div><a class="button button-ghost" href="${storedSource}" download="${esc(record.fileName || "pedigree-source.pdf")}">Open or download PDF</a></div>`
@@ -3625,7 +3646,7 @@
     }
     productionReportingRuntimeInstance = create({
       getState: () => state,
-      replaceState: (nextState) => { invalidateDialogIntent(); state = nextState; },
+      replaceState: (nextState) => { invalidateDialogIntent("workspace"); state = nextState; },
       $,
       $$,
       esc,
@@ -3694,7 +3715,7 @@
     if (typeof create !== "function") throw new Error("The Sales/Customer runtime module did not load.");
     salesCustomerRuntimeInstance = create({
       getState: () => state,
-      replaceState: (nextState) => { invalidateDialogIntent(); state = nextState; },
+      replaceState: (nextState) => { invalidateDialogIntent("workspace"); state = nextState; },
       getCurrentRoute: () => currentRoute,
       getAppVersion: () => APP_VERSION,
       $,
@@ -3807,7 +3828,7 @@
 
   function openFeedbackForm() {
     const intent = beginDialogIntent(), openedState = state, epoch = accountEpoch, raw = lastSavedRaw;
-    const current = () => dialogIntentCurrent(intent) && state === openedState && accountEpoch === epoch && lastSavedRaw === raw;
+    const current = () => dialogRequestCurrent(intent, state === openedState && accountEpoch === epoch && lastSavedRaw === raw);
     if (typeof window.HerdHarborSettingsRuntime?.create === "function") {
       return settingsRuntime().openFeedbackForm();
     }
@@ -3897,6 +3918,24 @@
     </button>`;
   }
 
+  function bindSharedModalEvents() {
+    $("#modal-close").addEventListener("click", () => closeModal("dismiss"));
+    $("#modal-backdrop").addEventListener("click", (event) => {
+      if (event.target.id === "modal-backdrop") closeModal("dismiss");
+    });
+    const markDialogDirty = event => {
+      if (modalOwner && event.target?.matches?.("input, select, textarea, [contenteditable=true]") &&
+          event.target.closest("#modal-content")) modalOwner.dirty = true;
+    };
+    $("#modal-content").addEventListener("input", markDialogDirty, true);
+    $("#modal-content").addEventListener("change", markDialogDirty, true);
+    // This action modifies a pending photo without emitting a form event.
+    $("#modal-content").addEventListener("click", event => {
+      if (modalOwner && event.target?.closest?.("#use-default-animal-photo:not(:disabled)")) modalOwner.dirty = true;
+    }, true);
+    document.addEventListener("keydown", handleModalKeydown);
+  }
+
   function modalVisible() {
     const backdrop = $("#modal-backdrop");
     return Boolean(backdrop && !backdrop.classList.contains("hidden"));
@@ -3939,7 +3978,7 @@
   }
 
   function openModal(title, content, kicker = "HerdHarbor") {
-    const token = invalidateDialogIntent();
+    invalidateDialogIntent();
     clearModalFocusTimer();
     const modal = $(".modal"), backdrop = $("#modal-backdrop");
     if (!modal || !backdrop) return false;
@@ -3952,7 +3991,7 @@
         node.inert = true;
       }
     }
-    modalOwner = { opener, inert, dirty: false };
+    const owner = modalOwner = { opener, inert, dirty: false };
     modal.classList.remove("modal-wide");
     $("#modal-title").textContent = title;
     $("#modal-kicker").textContent = kicker;
@@ -3966,7 +4005,7 @@
     (close || modal).focus({ preventScroll: true });
     modalFocusTimer = window.setTimeout(() => {
       modalFocusTimer = null;
-      if (!dialogIntentCurrent(token) || !modalVisible() || anotherDialogOwnsFocus()) return;
+      if (modalOwner !== owner || !modalVisible() || anotherDialogOwnsFocus()) return;
       const firstInput = modalFocusable().find(node => node.matches("input, select, textarea") && !node.readOnly);
       if (firstInput && (document.activeElement === close || document.activeElement === modal)) firstInput.focus({ preventScroll: true });
     }, 30);
@@ -3982,7 +4021,7 @@
         !window.confirm("Discard unsaved changes?")) return false;
     invalidateDialogIntent();
     clearModalFocusTimer();
-    if (!visible && !modalOwner) return true;
+    if (!visible && !modalOwner && reason !== "account-boundary") return true;
     const owner = modalOwner;
     modalOwner = null;
     $(".modal")?.classList.remove("modal-wide");
@@ -4277,7 +4316,7 @@
 
   function commitReplacementState(next, message) {
     const previousState = state;
-    invalidateDialogIntent();
+    invalidateDialogIntent("workspace");
     state = next;
     try {
       if (saveState(message) === true) return true;
@@ -4404,6 +4443,7 @@
     openDashboardRecord,
     openSharedDialog: openModal,
     closeSharedDialog: closeModal,
+    beforeExternalRoute,
     rememberAnimalListScroll: () => animalProfileRuntime().rememberListScroll(),
     getAnimalById: animalById,
     getCurrentRoute: () => currentRoute,
