@@ -123,13 +123,52 @@ try {
   assert.match(summary, /data-status="pass"/, summary || result.html.slice(0,500));
   console.log("Phase 06 Chromium modal: " + summary);
   const assetFixture = join(temp,"asset.html");
+  // A dump-dom run advances virtual time; Image.decode() can wait for a
+  // compositor frame that never occurs in that mode. Inspect the actual
+  // printed image's completed load and intrinsic dimensions instead.
+  function verifyPrintAvatar() {
+    const out = document.querySelector("#result");
+    const frame = document.createElement("iframe");
+    const expected = new URL("great-pyrenees-avatar-v1.png", document.baseURI).href;
+    let deadline;
+    function finish(ok, message) {
+      if (out.dataset.status !== "pending") return;
+      clearTimeout(deadline);
+      out.dataset.status = ok ? "pass" : "fail";
+      out.textContent = message;
+    }
+    function check() {
+      try {
+        const image = frame.contentDocument?.querySelector("img");
+        if (!image) return;
+        if (image.src !== expected) return finish(false, "Wrong print avatar URL: " + image.src);
+        if (!image.complete) return;
+        finish(image.naturalWidth === 512 && image.naturalHeight === 512,
+          "Print avatar intrinsic size: " + image.naturalWidth + "x" + image.naturalHeight);
+      } catch (error) { finish(false, error.message); }
+    }
+    // Register before setting srcdoc or attaching the frame. Poll as well
+    // so cached resources and missed load events cannot strand the test.
+    frame.addEventListener("load", check);
+    const poll = setInterval(() => {
+      check();
+      if (out.dataset.status !== "pending") clearInterval(poll);
+    }, 25);
+    deadline = setTimeout(() => {
+      check();
+      finish(false, "Timed out waiting for the print iframe image to finish loading");
+    }, 3000);
+    frame.srcdoc = greatPyreneesOutline();
+    document.body.append(frame);
+    check();
+  }
   writeFileSync(assetFixture, '<!doctype html><meta charset="utf-8"><output id="result" data-status="pending"></output>' +
     '<script>' + escapeScript('const esc=String;\n' + slice(app,"  function greatPyreneesOutline()","  function defaultHerdHarborLogo()") +
-      '\n(async()=>{const out=document.querySelector("#result");try{const frame=document.createElement("iframe");frame.srcdoc=greatPyreneesOutline();document.body.append(frame);await new Promise(r=>frame.addEventListener("load",r,{once:true}));const image=frame.contentDocument.querySelector("img");await image.decode();if(!image.naturalWidth||!image.src.endsWith("/great-pyrenees-avatar-v1.png"))throw Error("shared print asset failed");out.dataset.status="pass";}catch(error){out.dataset.status="fail";out.textContent=error.message;}})();') + '</script>');
-  const asset = dumpChromiumFixture(assetFixture);
+      '\n(' + verifyPrintAvatar.toString() + ')();') + '</script>');
+  const asset = dumpChromiumFixture(assetFixture, { virtualTimeMs: 5000 });
   const assetResult = asset.html.match(/<output id="result"[^>]*>.*?<\/output>/s)?.[0] || "";
   assert.match(assetResult,/data-status="pass"/,assetResult || asset.html.slice(0,500));
-  console.log("Phase 06 Chromium shared avatar: decoded in print srcdoc");
+  console.log("Phase 06 Chromium shared avatar: " + assetResult);
 } finally {
   rmSync(temp,{recursive:true,force:true});
 }
