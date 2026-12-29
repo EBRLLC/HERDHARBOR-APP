@@ -226,7 +226,13 @@
       }
 
       const mapped = mapper.mapLegacySnapshot(snapshot);
-      if (stage !== "legacy" && manifestAlreadyTracksSnapshot(manifest, mapped)) {
+      // Equal normalized content does not imply the same legacy revision:
+      // an unchanged save can still advance the server revision. Record the
+      // exact source timestamp so final authority activation can verify it.
+      const sourceRevision = syncOptions.legacySnapshotUpdatedAt;
+      const trackedRevision = manifest?.legacy_snapshot_updated_at ?? manifest?.legacySnapshotUpdatedAt;
+      const revisionMatches = !sourceRevision || String(sourceRevision) === String(trackedRevision || "");
+      if (stage !== "legacy" && revisionMatches && manifestAlreadyTracksSnapshot(manifest, mapped)) {
         const result = {
           skipped: true,
           reason: "already-current",
