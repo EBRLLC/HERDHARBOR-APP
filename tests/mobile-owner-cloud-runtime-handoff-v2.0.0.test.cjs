@@ -13,8 +13,12 @@ test("the live runtime can adopt a verified persisted cloud operation after onbo
   assert.ok(start >= 0 && end > start);
   let persisted = { profile: null, animals: [] };
   const events = [];
+  const intentStart=app.indexOf("  let dialogIntent ="),intentEnd=app.indexOf("  let symptomView",intentStart);
+  assert.ok(intentStart>=0&&intentEnd>intentStart);
+  const intent=app.slice(intentStart,intentEnd);
   const factory = new Function("loadState", "showApp", "refreshSyncStatus", "stateHolder",
     `let state = null;
+    ${intent}
     ${app.slice(start, end)}
     return applyVerifiedCloudState;`);
   // The tested function has a closure-local state. For a simple proof of the
@@ -25,14 +29,16 @@ test("the live runtime can adopt a verified persisted cloud operation after onbo
      const canonicalStateStore = { getRaw: () => '' };
      const document = { getElementById: () => null, addEventListener() {} };
      const scheduleLoadedGenetics = () => {};
+     ${intent}
      ${app.slice(start, end)}
-     return { applyVerifiedCloudState, current: () => state };`);
+     return { applyVerifiedCloudState, current: () => state, intent:()=>dialogIntent };`);
   const harness = maker(() => persisted, () => events.push("dashboard"), () => events.push("sync-status"));
   assert.equal(harness.applyVerifiedCloudState(), false);
   assert.deepEqual(events, []);
   persisted = { profile: { operationName: "Existing operation", ownerName: "Owner" }, animals: [{ id: "a1" }] };
   assert.equal(harness.applyVerifiedCloudState(), true);
   assert.equal(harness.current().animals.length, 1);
+  assert.equal(harness.intent(),1,"cloud adoption invalidates pending opens");
   assert.deepEqual(events, ["dashboard", "sync-status"]);
   assert.match(app, /getState: \(\) => state,\s*applyVerifiedCloudState,/);
 });
