@@ -1365,6 +1365,12 @@
     return allowRouteTransition(parsed.route, window.location.hash === "#" + parsed.route);
   }
 
+  function beforeHistoryRoute() {
+    const parsed = classifyRoute(window.location.hash);
+    if (parsed.protected || document.documentElement.classList.contains("hh-auth-locked") || !state.profile) return false;
+    return allowRouteTransition(parsed.route, true);
+  }
+
   function reconcileLocation() {
     const parsed = classifyRoute(window.location.hash);
     if (parsed.protected) { invalidateDialogIntent(); lazyRenderRequest += 1; return; }
@@ -4040,7 +4046,12 @@
         !window.confirm("Discard unsaved changes?")) return false;
     invalidateDialogIntent();
     clearModalFocusTimer();
-    if (!visible && !modalOwner && reason !== "account-boundary") return true;
+    if (!visible && !modalOwner) {
+      // A different overlay may own the body scroll lock. Clear any hidden
+      // shared content at sign-out without touching its class or focus.
+      if (reason === "account-boundary" && $("#modal-content")) $("#modal-content").innerHTML = "";
+      return true;
+    }
     const owner = modalOwner;
     modalOwner = null;
     $(".modal")?.classList.remove("modal-wide");
@@ -4463,6 +4474,7 @@
     openSharedDialog: openModal,
     closeSharedDialog: closeModal,
     beforeExternalRoute,
+    beforeHistoryRoute,
     rememberAnimalListScroll: () => animalProfileRuntime().rememberListScroll(),
     getAnimalById: animalById,
     getCurrentRoute: () => currentRoute,

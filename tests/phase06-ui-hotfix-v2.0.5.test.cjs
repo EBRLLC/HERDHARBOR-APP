@@ -32,7 +32,7 @@ function routeHarness(){
  modalVisible:()=>visible,closeModal:()=>{closeAttempts++;if(!discard)return false;visible=false;return true;},
  $:selector=>selector==="#sidebar"?sidebar:selector==="#page-subtitle"?subtitle:views.find(v=>selector==="#view-"+v.route),
  $$:selector=>selector===".view"?views:navs};
- const api=vm.runInNewContext(classification+"let currentRoute='dashboard',lazyRenderRequest=0;function renderCurrentView(){renders.push(currentRoute);}\n"+navigation+"\n({navigate,reconcileLocation,route:()=>currentRoute,request:()=>lazyRenderRequest,classifyRoute})",{...ctx,renders});
+ const api=vm.runInNewContext(classification+"let currentRoute='dashboard',lazyRenderRequest=0;function renderCurrentView(){renders.push(currentRoute);}\n"+navigation+"\n({navigate,reconcileLocation,beforeHistoryRoute,route:()=>currentRoute,request:()=>lazyRenderRequest,classifyRoute})",{...ctx,renders});
  return {api,views,location,window,renders,history,toasts,doc,
  modal:(open,allow)=>{visible=open;discard=allow;},visible:()=>visible,closeAttempts:()=>closeAttempts};
 }
@@ -218,4 +218,23 @@ test("F003 draft resume preflight allows uncontested attachments and rejects obs
    const attachment={dataUrl:"data:image/png;base64,abc"};wait.resolve(attachment);
    assert.equal(await result,superseded?undefined:attachment);assert.deepEqual(toasts,[]);
  }
+});
+
+test("F002 profile history guard runs before deactivation even when extension listener runs first",()=>{
+ const h=routeHarness();h.location.hash="#animal/a1/overview";h.api.reconcileLocation();
+ h.modal(true,false);h.location.hash="#animals";
+ assert.equal(h.api.beforeHistoryRoute(),false);
+ assert.equal(h.location.hash,"#animal/a1/overview");assert.equal(h.api.route(),"animal/a1/overview");
+ assert.equal(h.visible(),true);
+ h.modal(true,true);h.location.hash="#animals";
+ assert.equal(h.api.beforeHistoryRoute(),true);assert.equal(h.visible(),false);
+ h.api.reconcileLocation();assert.equal(h.api.route(),"animals");
+ const profile=read("flow-phase2-v1.8.2.js");
+ assert.match(profile,/if\(activeProfile\)\{if\(root\.HerdHarborApp\?\.beforeHistoryRoute\?\.\(\)===false\)return;deactivateProfile\(\)/);
+});
+test("F006 hidden shared modal account close preserves another overlay's scroll lock",()=>{
+ const h=modalHarness();h.doc.body.classList.add("modal-open");h.content.innerHTML="old hidden content";
+ h.api.closeModal("account-boundary");
+ assert.equal(h.doc.body.classList.contains("modal-open"),true);
+ assert.equal(h.content.innerHTML,"");assert.equal(h.prompts(),0);
 });

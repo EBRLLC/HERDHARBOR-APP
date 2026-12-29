@@ -628,7 +628,7 @@
     try{
       const parsed=parseProfileHash(root.location.hash);
       if(parsed){openAnimalProfile(parsed.animalId,parsed.tab,{history:"none"});return;}
-      if(activeProfile){deactivateProfile();const route=clean(root.location.hash).replace(/^#/,"");const nav=/^(dashboard|analytics|animals|pedigrees|breeding|litters|health|symptoms|tasks|budget|sales|settings|admin)$/.test(route)?root.document?.querySelector(`.nav-item[data-route="${cssEscape(route)}"]`):null;if(nav&&!nav.classList.contains("active"))nav.click();}
+      if(activeProfile){if(root.HerdHarborApp?.beforeHistoryRoute?.()===false)return;deactivateProfile();const route=clean(root.location.hash).replace(/^#/,"");const nav=/^(dashboard|analytics|animals|pedigrees|breeding|litters|health|symptoms|tasks|budget|sales|settings|admin)$/.test(route)?root.document?.querySelector(`.nav-item[data-route="${cssEscape(route)}"]`):null;if(nav&&!nav.classList.contains("active"))nav.click();}
     }finally{syncingLocation=false;}
   }
 
