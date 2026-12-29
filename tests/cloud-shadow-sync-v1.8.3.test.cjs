@@ -101,7 +101,7 @@ function fakeAtomicStore(initialRows = [], initialManifest = null) {
       }
       if (manifestPatch.lastBackfillAt !== undefined) stagedManifest.last_backfill_at = manifestPatch.lastBackfillAt;
       if (manifestPatch.metadata !== undefined) stagedManifest.metadata = deepClone(manifestPatch.metadata);
-      if (mutationCount > 0) {
+      if (mutationCount > 0 || manifestPatch.normalizedVerifiedAt === null) {
         stagedManifest.normalized_verified_at = null;
         stagedManifest.metadata.verified_checksum = null;
         stagedManifest.metadata.last_shadow_verified_at = null;
@@ -457,4 +457,28 @@ test("first shadow bootstrap can create the manifest from an empty normalized ac
   assert.equal(result.generation, 1);
   assert.ok(result.puts > 0);
   assert.equal(createdManifest.cutover_stage, "shadow");
+});
+
+
+test("Phase 05: equal shadow content with a newer server legacy revision refreshes the checkpoint source", async () => {
+  const mapped=normalizer.mapLegacySnapshot(fixture);
+  const oldRevision="2026-12-28T01:00:00.123456+00:00";
+  const newRevision="2026-12-28T01:00:00.123457+00:00";
+  const store=fakeAtomicStore(versionedRows(mapped),{
+    cutover_stage:"dual_write",sync_generation:7,legacy_snapshot_updated_at:oldRevision,
+    normalized_verified_at:oldRevision,
+    metadata:{normalized_namespace:normalizer.namespace,normalized_format_version:normalizer.formatVersion,
+      source_checksum:mapped.checksum,normalized_record_count:mapped.records.length,
+      verified_checksum:mapped.checksum,verification_record_count:mapped.records.length}
+  });
+  const controller=shadow.createShadowSyncController({recordStore:store,normalizer,enabled:true});
+  const refreshed=await controller.sync(fixture,{legacySnapshotUpdatedAt:newRevision});
+  assert.equal(refreshed.skipped,false);
+  assert.equal(refreshed.puts,0);
+  assert.equal(refreshed.tombstones,0);
+  assert.equal(store._manifest().legacy_snapshot_updated_at,newRevision);
+  assert.equal(refreshed.generation,8);
+  assert.equal(store._manifest().normalized_verified_at,null);
+  assert.equal((await controller.verifyAndRecord(fixture)).ok,true);
+  assert.equal((await controller.sync(fixture,{legacySnapshotUpdatedAt:newRevision})).reason,"already-current");
 });

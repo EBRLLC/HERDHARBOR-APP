@@ -1145,6 +1145,34 @@
       return result;
     }
 
+    // Materialize only the exact generation returned by the verified read.
+    // Fetching a fresh generation and attaching it to an older snapshot is
+    // not a CAS check; it can authorize a rollback that loses remote edits.
+    async function materializeVerifiedLegacyRecovery(ctx, read, revision) {
+      assertContextCurrent(ctx);
+      if (read?.source !== "normalized" || read?.fallback === true ||
+          !Number.isSafeInteger(read.generation) || read.generation < 0) {
+        throw Object.assign(new Error("Rollback requires a verified normalized snapshot and generation."), { code: "HH_SYNC_ROLLBACK_READ_REQUIRED" });
+      }
+      const manifest = await ctx.recordStore.getManifest();
+      assertContextCurrent(ctx);
+      if (manifest?.metadata?.s20_signup_normalized_only === true) {
+        throw Object.assign(new Error("Normalized-only accounts cannot roll back to legacy storage."), { code: "HH_S20_NORMALIZED_ONLY_ROLLBACK_FORBIDDEN" });
+      }
+      if (stageOf(manifest) !== "normalized" ||
+          Number(manifest?.sync_generation ?? manifest?.syncGeneration) !== read.generation) {
+        throw Object.assign(new Error("Cloud records changed during recovery verification; retry with a fresh snapshot."), { code: "HH_SYNC_ROLLBACK_GENERATION_CHANGED" });
+      }
+      if (stateStore.getOutbox(ctx.userId).length ||
+          Number(stateStore.getRevision?.(ctx.userId) || 0) !== revision) {
+        throw Object.assign(new Error("Local records changed during recovery verification."), { code: "HH_SYNC_ROLLBACK_PENDING_MUTATIONS" });
+      }
+      return ctx.recordStore.materializeLegacyRecovery({
+        snapshot: read.snapshot,
+        expectedGeneration: read.generation
+      });
+    }
+
     async function promoteToNormalized() {
       const ctx = await ensureContext();
       if (!ctx) throw Object.assign(new Error("This account is not in the internal rollout cohort."), { code: "HH_SYNC_NOT_IN_COHORT" });
@@ -1202,23 +1230,18 @@
         if (error?.code === "HH_SYNC_ACCOUNT_CHANGED") throw error;
         try {
           assertContextCurrent(ctx);
-          const manifest = await ctx.recordStore.getManifest();
+          // Even immediately after activation another device may have
+          // written records. Never recover from the pre-cutover preview.
+          const revision = Number(stateStore.getRevision?.(ctx.userId) || 0);
+          const recoveryRead = await ctx.readResolver.read();
+          await materializeVerifiedLegacyRecovery(ctx, recoveryRead, revision);
           assertContextCurrent(ctx);
-          const generation = Number(manifest?.sync_generation ?? manifest?.syncGeneration);
-          if (stageOf(manifest) === "normalized" && Number.isSafeInteger(generation) && generation >= 0) {
+          await refreshContextStage(ctx);
+          while (ctx.stage !== "legacy") {
             assertContextCurrent(ctx);
-            await ctx.recordStore.materializeLegacyRecovery({
-              snapshot: preview.snapshot,
-              expectedGeneration: generation
-            });
+            await ctx.rolloutControl.rollback();
             assertContextCurrent(ctx);
             await refreshContextStage(ctx);
-            while (ctx.stage !== "legacy") {
-              assertContextCurrent(ctx);
-              await ctx.rolloutControl.rollback();
-              assertContextCurrent(ctx);
-              await refreshContextStage(ctx);
-            }
           }
         } catch {}
         assertContextCurrent(ctx);
@@ -1311,10 +1334,13 @@
       const ctx = await ensureContext();
       if (!ctx) return Object.freeze({ ok: true, skipped: true, reason: "not-eligible" });
       assertContextCurrent(ctx);
-      await refreshContextStage(ctx);
+      const { manifest: initialManifest } = await refreshContextStage(ctx);
       let recovery = null;
 
       if (ctx.stage === "normalized") {
+        if (initialManifest?.metadata?.s20_signup_normalized_only === true) {
+          throw Object.assign(new Error("Normalized-only accounts cannot roll back to legacy storage."), { code: "HH_S20_NORMALIZED_ONLY_ROLLBACK_FORBIDDEN" });
+        }
         assertContextCurrent(ctx);
         const sync = await syncNormalizedNow();
         assertContextCurrent(ctx);
@@ -1324,27 +1350,9 @@
           });
         }
         assertContextCurrent(ctx);
+        const revision = Number(stateStore.getRevision?.(ctx.userId) || 0);
         const read = await ctx.readResolver.read();
-        assertContextCurrent(ctx);
-        if (read?.source !== "normalized" || read?.fallback === true) {
-          throw Object.assign(new Error("Rollback blocked because normalized authority could not be read safely."), {
-            code: "HH_SYNC_ROLLBACK_READ_REQUIRED"
-          });
-        }
-        assertContextCurrent(ctx);
-        const manifest = await ctx.recordStore.getManifest();
-        assertContextCurrent(ctx);
-        const generation = Number(manifest?.sync_generation ?? manifest?.syncGeneration);
-        if (!Number.isSafeInteger(generation) || generation < 0) {
-          throw Object.assign(new Error("Rollback blocked because manifest generation is missing."), {
-            code: "HH_SYNC_ROLLBACK_BLOCKED"
-          });
-        }
-        assertContextCurrent(ctx);
-        recovery = await ctx.recordStore.materializeLegacyRecovery({
-          snapshot: read.snapshot,
-          expectedGeneration: generation
-        });
+        recovery = await materializeVerifiedLegacyRecovery(ctx, read, revision);
         assertContextCurrent(ctx);
       }
 
