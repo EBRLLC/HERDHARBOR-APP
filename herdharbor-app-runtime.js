@@ -868,9 +868,10 @@
   }
 
   function speciesIcon(species = "") {
+    if (species === "Dog") return greatPyreneesOutline();
     const icons = {
       Rabbit: "🐇", Chicken: "🐔", Duck: "🦆", Turkey: "🦃",
-      Dog: greatPyreneesOutline(), Horse: "🐎", Goat: "🐐", Sheep: "🐑",
+      Horse: "🐎", Goat: "🐐", Sheep: "🐑",
       Cattle: "🐄", Pig: "🐖", Other: "◈"
     };
     return icons[species] || "◈";
@@ -1273,7 +1274,11 @@
     if (locationRoute.external || locationRoute.protected) {
       // External modules render their own view; auth callbacks retain the URL.
       if (!$(".view.active")) navigate("dashboard", { history: "none", force: true });
-      if (locationRoute.external) observeExternalRoute(locationRoute.route);
+      if (locationRoute.external) {
+        observeExternalRoute(locationRoute.route);
+        // Hydration can finish after an extension's initial locked-state check.
+        window.dispatchEvent(new Event("hashchange"));
+      }
     } else {
       navigate(locationRoute.route, { history: "replace", force: true });
     }
@@ -2148,7 +2153,7 @@
         renderSource();
         toast(sourceDocument.compressed ? "Large photo compressed and attached." : "Pedigree source attached.", "success");
       } catch (error) {
-        toast(error.message || "The pedigree document could not be prepared.", "error");
+        if(current()&&attempt===fileSequence)toast(error.message || "The pedigree document could not be prepared.", "error");
       } finally {
         if(current()&&attempt===fileSequence){
           dropZone.classList.remove("busy", "dragging");
@@ -2276,7 +2281,7 @@
         if(accountEpoch===openedEpoch&&session()===openedAccount&&form.isConnected){closeModal("saved");navigate("pedigrees");}
       }catch(error){
         if(stored)await deletePedigreeAttachment(draft.id).catch(cleanup=>console.warn("Uncommitted draft attachment cleanup failed.",cleanup));
-        toast(error.message||"The pedigree draft could not be saved.","error");
+        if(form.isConnected&&accountEpoch===openedEpoch&&session()===openedAccount)toast(error.message||"The pedigree draft could not be saved.","error");
       }finally{if(form.isConnected)busy(false);}
     });
 
@@ -2602,6 +2607,7 @@
   }
 
   async function savePedigreeImport({ fd, subject, draft, sourceDocument, draftId = "" }) {
+    const dialogForm = $("#pedigree-import-form");
     const original = state, epoch = accountEpoch, raw = lastSavedRaw;
     const session = () => String(window.HerdHarborCloud?.getSession?.()?.user?.id || "");
     const account = session();
@@ -2700,10 +2706,10 @@
       // Do not restore an old account snapshot or save again on failure.
       // The candidate was never active unless its durable commit succeeded.
       if(attachmentWritten)try{await deletePedigreeAttachment(pedigreeId);}catch(cleanupError){console.warn("Uncommitted pedigree attachment cleanup failed.",cleanupError);}
-      toast(error.message||"The pedigree could not be saved.","error");
+      if(dialogForm?.isConnected&&accountEpoch===epoch&&session()===account)toast(error.message||"The pedigree could not be saved.","error");
       return false;
     }
-    if(accountEpoch===epoch&&session()===account){closeModal("saved");navigate("pedigrees");}
+    if(dialogForm?.isConnected&&accountEpoch===epoch&&session()===account){closeModal("saved");navigate("pedigrees");}
     return true;
   }
 
@@ -4398,6 +4404,7 @@
     openDashboardRecord,
     openSharedDialog: openModal,
     closeSharedDialog: closeModal,
+    rememberAnimalListScroll: () => animalProfileRuntime().rememberListScroll(),
     getAnimalById: animalById,
     getCurrentRoute: () => currentRoute,
     openAnimalEditor: (animalId) => animalProfileRuntime().openEditor(animalId),

@@ -615,11 +615,12 @@
     if(!animalId)return;
     event.preventDefault();
     event.stopImmediatePropagation();
+    root.HerdHarborApp?.rememberAnimalListScroll?.();
     openAnimalProfile(animalId,"overview",{history:"push"});
   }
 
   function syncFromLocation(){
-    if(syncingLocation||!root.location)return;
+    if(syncingLocation||!root.location||root.document?.documentElement?.classList.contains("hh-auth-locked"))return;
     syncingLocation=true;
     try{
       const parsed=parseProfileHash(root.location.hash);

@@ -43,6 +43,10 @@
     let animalPage = 1;
     let resultScroll = 0;
     let rememberScroll = false;
+    function rememberListScroll() {
+      resultScroll = Number(root.scrollY || 0);
+      rememberScroll = true;
+    }
     let qrToolActionPending = false;
 
     const stateNow = () => deps.getState() || {};
@@ -107,8 +111,7 @@
           $("#animal-results-count")?.focus?.({preventScroll:true});
           return;
         }
-        resultScroll = Number(root.scrollY || 0);
-        rememberScroll = true;
+        rememberListScroll();
         if (button.dataset.viewAnimal) openAnimalDetail(button.dataset.viewAnimal);
         else if (button.dataset.editAnimal) openAnimalForm(button.dataset.editAnimal);
       });
@@ -857,6 +860,7 @@
       openEditor,
       openPedigreePrint,
       filterAnimals,
+      rememberListScroll,
       getFilterState: () => ({ ...animalView })
     });
   }
