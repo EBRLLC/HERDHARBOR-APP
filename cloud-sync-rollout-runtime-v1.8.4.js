@@ -291,6 +291,7 @@
           indexedDB
         });
         const worker = m.workerApi.create({
+          ownerId: userId,
           assertCurrent: () => assertAccountCurrent(userId,epoch),
           preserveReview: options.preserveReview,
           commitReview: next => {

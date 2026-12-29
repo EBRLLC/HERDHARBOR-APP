@@ -179,6 +179,10 @@
     const recordStore = options.recordStore;
     const normalizer = options.normalizer;
     const baselineStore = options.baselineStore;
+    // The baseline and record store are constructed for one authenticated
+    // account. Never infer their identity again from a mutable browser marker.
+    const workerOwnerId = String(options.ownerId || stateStore?.activeOwnerId?.() || "");
+    if (!workerOwnerId) throw new TypeError("A normalized worker owner is required.");
     const namespace = String(options.namespace || normalizer?.namespace || DEFAULT_NAMESPACE);
     const writerVersion = String(options.writerVersion || DEFAULT_WRITER_VERSION);
     const online = typeof options.online === "function"
@@ -209,7 +213,8 @@
       const identity = logicalIdentity(normalizer, row);
       const version = rowVersion(row);
       if (!identity || !version) return false;
-      return Boolean(stateStore.setRecordVersion?.(identity.domain, identity.recordId, version));
+      checkReviewOwner(workerOwnerId);
+      return Boolean(stateStore.setRecordVersion?.(identity.domain, identity.recordId, version, workerOwnerId));
     }
 
     // Serialize baseline mutation and record drains for the same account.
@@ -217,7 +222,7 @@
     // fallback on browsers without that API.
     let workerTail = Promise.resolve();
     function exclusive(operation) {
-      const owner = stateStore.activeOwnerId();
+      const owner = workerOwnerId;
       const run = async () => {
         checkReviewOwner(owner);
         const execute = () => { checkReviewOwner(owner); return operation(); };
@@ -243,7 +248,7 @@
     // been adopted on the device. In particular, an interrupted IDB replace
     // must never enable record CAS against an unadopted remote generation.
     async function confirmBaselineAdoption({ generation, checksum, adopt = null } = {}) {
-      const owner = stateStore.activeOwnerId();
+      const owner = workerOwnerId;
       checkReviewOwner(owner);
       const meta = await baselineStore.getMeta(namespace);
       checkReviewOwner(owner);
@@ -295,7 +300,7 @@
     }
 
     async function primeBaseline({ force = false, verifiedRead = null } = {}) {
-      const owner = stateStore.activeOwnerId();
+      const owner = workerOwnerId;
       checkReviewOwner(owner);
       const meta = await baselineStore.getMeta(namespace);
       checkReviewOwner(owner);
@@ -1017,7 +1022,7 @@
 
     function checkReviewOwner(ownerId) {
       options.assertCurrent?.();
-      if (!ownerId || stateStore.activeOwnerId() !== ownerId) throw new Error("Account changed. Reopen sync review.");
+      if (!ownerId || ownerId !== workerOwnerId || stateStore.activeOwnerId() !== workerOwnerId) throw Object.assign(new Error("Account changed. Complete verified account activation before synchronization."), { code: "HH_SYNC_ACCOUNT_CHANGED" });
     }
 
     // Reconstruct only the affected collection. A manifest is an ordering
@@ -1163,7 +1168,7 @@
         return { ok: true, skipped: true, reason: "offline", processed: 0, succeeded: 0, failed: 0, conflicts: 0 };
       }
 
-      const owner = options.ownerId || stateStore.activeOwnerId();
+      const owner = options.ownerId || workerOwnerId;
       checkReviewOwner(owner);
       // A clean read needs no mutation baseline. This allows a verified
       // refresh to recover an abandoned staged baseline without authorizing
@@ -1197,7 +1202,8 @@
       }
 
       const nowMs = Date.parse(now());
-      const pendingOutbox = stateStore.getOutbox(options.ownerId);
+      checkReviewOwner(owner);
+      const pendingOutbox = stateStore.getOutbox(owner);
       // Older clients could queue cloud deletes from the device-only reset.
       // A blank snapshot plus deletes cannot be safely drained automatically.
       // Preserve the queue and require explicit recovery instead.
@@ -1313,7 +1319,8 @@
         }
       }
 
-      summary.pending = stateStore.getOutbox(options.ownerId).length;
+      checkReviewOwner(owner);
+      summary.pending = stateStore.getOutbox(owner).length;
       summary.ok = summary.failed === 0;
       return summary;
     }

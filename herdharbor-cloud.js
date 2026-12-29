@@ -1385,6 +1385,13 @@
 
   function setActiveUserData(userId, rawValue, reason = "legacy-cloud-state-replace") {
     const authenticatedUserId = String(session?.user?.id || "");
+    const normalizedInstall = reason === "normalized-authority-hydration" || reason === "normalized-cloud-state-replace";
+    const normalizedOwnerCurrent = () => String(session?.user?.id || "") === userId &&
+      originalGetItem.call(localStorage, ACTIVE_OWNER_KEY) === userId;
+    // Account activation belongs to the verified boundary, not a cloud
+    // snapshot installer. In particular, never relabel an unowned or foreign
+    // workspace after replacing its contents.
+    if (normalizedInstall && (!authenticatedUserId || !normalizedOwnerCurrent())) return false;
     if (authenticatedUserId && String(userId || "") !== authenticatedUserId) {
       console.warn("HerdHarbor blocked stale cross-account state activation.");
       return false;
@@ -1395,10 +1402,13 @@
       // A previous duplicate cache can consume the final mobile quota needed
       // to refresh the active copy. The caller still holds rawValue in memory,
       // so release only that redundant copy and retry once.
+      if (normalizedInstall && !normalizedOwnerCurrent()) return false;
       removeRedundantStateCache(userId);
+      if (normalizedInstall && !normalizedOwnerCurrent()) return false;
       setInternalStorage(STORAGE_KEY, rawValue, reason);
     }
     removeRedundantStateCache(userId);
+    if (normalizedInstall) return normalizedOwnerCurrent();
     setInternalStorage(ACTIVE_OWNER_KEY, userId);
     return true;
   }
@@ -2703,6 +2713,10 @@
         return false;
       }
       return null; // Server confirmed that a legacy-authoritative refresh is safe.
+    }
+    if (originalGetItem.call(localStorage, ACTIVE_OWNER_KEY) !== userIdAtStart) {
+      setSyncState("Cloud refresh paused until the signed-in workspace owner is verified.", "error");
+      return false;
     }
     if (normalizedRefreshInFlight) return normalizedRefreshInFlight;
 
@@ -4165,7 +4179,7 @@
 
   async function hydrateUserDataOnce(activeSession) {
     const userId = String(activeSession?.user?.id || "");
-    const token = accountBoundaryFence?.capture?.(userId);
+    let token = accountBoundaryFence?.capture?.(userId);
     const isCurrentHydration = () => Boolean(
       accountBoundaryFence?.isCurrent?.(token, session?.user?.id)
     );
@@ -4189,6 +4203,21 @@
       return;
     }
 
+    // Initial login and account switching must establish the authenticated
+    // owner before the normalized reader stages a baseline. Retry the normal
+    // boundary if its marker is absent; never adopt ownership in the worker.
+    if (originalGetItem.call(localStorage, ACTIVE_OWNER_KEY) !== userId) {
+      if (!isCurrentHydration()) return staleHydration();
+      const boundary = await ensureAuthenticatedAccountBoundary(activeSession, {
+        reason: "Local copy retained before verified cloud hydration"
+      });
+      if (!boundary?.ok || String(session?.user?.id || "") !== userId ||
+          originalGetItem.call(localStorage, ACTIVE_OWNER_KEY) !== userId) {
+        return Object.freeze({ ok: false, reason: "hydration-account-owner-unverified" });
+      }
+      token = boundary.token;
+      if (!isCurrentHydration()) return staleHydration();
+    }
     const storedActiveRaw = activeStateRaw();
     const activeOwner = originalGetItem.call(localStorage, ACTIVE_OWNER_KEY);
     const activeRaw =
