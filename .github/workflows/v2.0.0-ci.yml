@@ -123,6 +123,8 @@ jobs:
         run: node scripts/variant-genetics-browser-smoke.mjs
       - name: Real Chromium signup, confirmation and onboarding transactions
         run: node scripts/signup-browser-smoke.mjs
+      - name: Real Chromium Phase 06 modal and print asset smoke
+        run: node scripts/phase06-ui-browser-smoke.mjs
       - name: Build production monitoring bundle
         run: NODE_ENV=production npm run build:monitoring
       - name: Verify bundled monitoring architecture
