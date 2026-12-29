@@ -801,6 +801,7 @@
       clear,
       replaceRaw,
       compatibilitySnapshot: getRaw,
+      cloudComparableState,
       subscribe,
       getOutbox,
       assertRecoveryReady,

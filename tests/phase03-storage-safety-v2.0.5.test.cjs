@@ -63,12 +63,17 @@ test("settings clear is disabled at UI and runtime; normal account deletion rema
 });
 test("normalized worker refuses legacy local reset deletes before processing any group",async()=>{
   const worker=fs.readFileSync("cloud-record-outbox-worker-v1.8.4.js","utf8");
-  const start=worker.indexOf("      const pendingOutbox = stateStore.getOutbox(options.ownerId);");
+  const start=worker.indexOf("      const pendingOutbox = stateStore.getOutbox(owner);");
   const end=worker.indexOf("      const groupLimit",start);
-  const guard=new Function("stateStore","options","currentState","stage",worker.slice(start,end)+"\nreturn null;");
-  const stateStore={getOutbox:()=>[{domain:"animals",operation:"delete"},{domain:"profile",operation:"delete"}]};
-  assert.equal(guard(stateStore,{},{},"normalized").reason,"local-reset-recovery-required");
-  assert.equal(guard(stateStore,{},{profile:{operationName:"Test"}},"normalized"),null);
+  assert.ok(start>=0 && end>start,"owner-scoped reset guard must be extractable");
+  const guard=new Function("stateStore","owner","currentState","stage",worker.slice(start,end)+"\nreturn null;");
+  const stateStore={getOutbox:owner=>{assert.equal(owner,"test");return [{domain:"animals",operation:"delete"},{domain:"profile",operation:"delete"}];}};
+  const blocked=guard(stateStore,"test",{},"normalized");
+  assert.equal(blocked.reason,"local-reset-recovery-required");
+  assert.equal(blocked.ok,false);
+  assert.equal(blocked.pending,2);
+  assert.equal(blocked.processed,0);
+  assert.equal(guard(stateStore,"test",{profile:{operationName:"Test"}},"normalized"),null);
 });
 
 

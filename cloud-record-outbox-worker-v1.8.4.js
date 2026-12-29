@@ -179,6 +179,10 @@
     const recordStore = options.recordStore;
     const normalizer = options.normalizer;
     const baselineStore = options.baselineStore;
+    // The baseline and record store are constructed for one authenticated
+    // account. Never infer their identity again from a mutable browser marker.
+    const workerOwnerId = String(options.ownerId || stateStore?.activeOwnerId?.() || "");
+    if (!workerOwnerId) throw new TypeError("A normalized worker owner is required.");
     const namespace = String(options.namespace || normalizer?.namespace || DEFAULT_NAMESPACE);
     const writerVersion = String(options.writerVersion || DEFAULT_WRITER_VERSION);
     const online = typeof options.online === "function"
@@ -209,28 +213,144 @@
       const identity = logicalIdentity(normalizer, row);
       const version = rowVersion(row);
       if (!identity || !version) return false;
-      return Boolean(stateStore.setRecordVersion?.(identity.domain, identity.recordId, version));
+      checkReviewOwner(workerOwnerId);
+      return Boolean(stateStore.setRecordVersion?.(identity.domain, identity.recordId, version, workerOwnerId));
     }
 
-    async function primeBaseline({ force = false } = {}) {
+    // Serialize baseline mutation and record drains for the same account.
+    // Web Locks also coordinate supported same-origin tabs; the queue is the
+    // fallback on browsers without that API.
+    let workerTail = Promise.resolve();
+    function exclusive(operation) {
+      const owner = workerOwnerId;
+      const run = async () => {
+        checkReviewOwner(owner);
+        const execute = () => { checkReviewOwner(owner); return operation(); };
+        if (typeof navigator !== "undefined" && navigator.locks?.request) {
+          return navigator.locks.request("herdharbor-normalized-worker:" + owner, execute);
+        }
+        return execute();
+      };
+      const result = workerTail.then(run, run);
+      workerTail = result.catch(() => {});
+      return result;
+    }
+
+    const manifestGeneration = manifest => {
+      const value = manifest?.sync_generation ?? manifest?.syncGeneration;
+      return value !== null && value !== undefined && Number.isSafeInteger(Number(value)) && Number(value) >= 0 ? Number(value) : null;
+    };
+    const manifestStage = manifest => String(manifest?.cutover_stage ?? manifest?.cutoverStage ?? "");
+    const comparableChecksum = snapshot => normalizer.checksumValue(stateStore.cloudComparableState(snapshot || {}));
+    const baselineBlocked = (reason, pending = 0) => ({ ok: false, skipped: true, reason, pending });
+
+    // A new baseline is not an ancestor until this exact cloud snapshot has
+    // been adopted on the device. In particular, an interrupted IDB replace
+    // must never enable record CAS against an unadopted remote generation.
+    async function confirmBaselineAdoption({ generation, checksum, adopt = null } = {}) {
+      const owner = workerOwnerId;
+      checkReviewOwner(owner);
       const meta = await baselineStore.getMeta(namespace);
-      if (meta?.primed && !force) return { ok: true, skipped: true, reason: "already-primed", meta };
-      if (force && stateStore.getOutbox().length > 0) {
-        return { ok: false, skipped: true, reason: "pending-local-mutations" };
+      checkReviewOwner(owner);
+      if (!meta || meta.generation !== generation || meta.checksum !== checksum ||
+          (!meta.primed && !meta.adoptionChecksum))
+        return baselineBlocked("baseline-adoption-mismatch");
+      const pending = stateStore.getOutbox(owner);
+      const revision = stateStore.getRevision(owner);
+      if (pending.length || (!meta.primed && revision !== meta.adoptionRevision))
+        return baselineBlocked("baseline-adoption-pending", pending.length);
+      let raw = stateStore.getRaw();
+      const current = () => {
+        checkReviewOwner(owner);
+        return stateStore.getRevision(owner) === revision && stateStore.getRaw() === raw && stateStore.getOutbox(owner).length === 0;
+      };
+      if (!current()) return baselineBlocked("baseline-adoption-pending", stateStore.getOutbox(owner).length);
+      const rows = await baselineStore.list(namespace);
+      if (!current()) return baselineBlocked("baseline-local-state-changed", stateStore.getOutbox(owner).length);
+      // Validate the actual rows BEFORE invoking the installer. A completed
+      // record drain can advance rows while the old checkpoint metadata still
+      // exists. Its old read must not overwrite the newer device snapshot.
+      const reconstructed = normalizer.reassembleAuthoritativeSnapshotWithMetadata(rows);
+      const adoptedChecksum = comparableChecksum(reconstructed.snapshot);
+      if (reconstructed.checksum !== meta.checksum ||
+          (!meta.primed && adoptedChecksum !== meta.adoptionChecksum))
+        return baselineBlocked("baseline-adoption-mismatch");
+      if (adopt !== null) {
+        if (typeof adopt !== "function" || adopt() !== true) return baselineBlocked("baseline-adoption-deferred");
+        checkReviewOwner(owner);
+        raw = stateStore.getRaw();
       }
+      if (!current() || comparableChecksum(stateStore.getState()) !== adoptedChecksum)
+        return baselineBlocked("baseline-adoption-pending", stateStore.getOutbox(owner).length);
+      if (meta.primed && !meta.adoptionChecksum) return { ok: true, skipped: true, reason: "already-primed" };
+      for (const row of rows) {
+        const identity = logicalIdentity(normalizer, row);
+        const version = rowVersion(row);
+        if (identity && version) stateStore.setRecordVersion?.(identity.domain, identity.recordId, version, owner);
+      }
+      if (!current()) return baselineBlocked("baseline-local-state-changed", stateStore.getOutbox(owner).length);
+      await baselineStore.setMeta(namespace, { ...meta, primed: true, adoptionChecksum: "", adoptionRevision: null });
+      // If storage changed during the asynchronous metadata transaction,
+      // quarantine the candidate instead of blessing unknown local edits.
+      if (!current()) {
+        await baselineStore.setMeta(namespace, { ...meta, primed: false });
+        return baselineBlocked("baseline-local-state-changed", stateStore.getOutbox(owner).length);
+      }
+      return { ok: true, skipped: false, reason: "baseline-adopted" };
+    }
+
+    async function primeBaseline({ force = false, verifiedRead = null } = {}) {
+      const owner = workerOwnerId;
+      checkReviewOwner(owner);
+      const meta = await baselineStore.getMeta(namespace);
+      checkReviewOwner(owner);
+      if (meta?.primed && !meta.adoptionChecksum && !force) return { ok: true, skipped: true, reason: "already-primed", meta };
+      const pending = stateStore.getOutbox(owner);
+      if (pending.length) return baselineBlocked(force ? "pending-local-mutations" : "baseline-recovery-required", pending.length);
+      if (!force && meta?.adoptionChecksum) return confirmBaselineAdoption({ generation: meta.generation, checksum: meta.checksum });
+      const revision = stateStore.getRevision(owner);
+      const raw = stateStore.getRaw();
+      const current = () => {
+        checkReviewOwner(owner);
+        return stateStore.getRevision(owner) === revision && stateStore.getRaw() === raw && stateStore.getOutbox(owner).length === 0;
+      };
 
       const manifest = await recordStore.getManifest();
-      if (!manifest) return { ok: false, skipped: true, reason: "manifest-missing" };
-
+      if (!current()) return baselineBlocked("baseline-local-state-changed", stateStore.getOutbox(owner).length);
+      const generation = manifestGeneration(manifest);
+      if (!manifest || generation === null) return baselineBlocked("manifest-missing");
       const rows = await recordStore.list(namespace, { includeDeleted: true });
+      if (!current()) return baselineBlocked("baseline-local-state-changed", stateStore.getOutbox(owner).length);
+      const finalManifest = await recordStore.getManifest();
+      if (!current()) return baselineBlocked("baseline-local-state-changed", stateStore.getOutbox(owner).length);
+      if (manifestGeneration(finalManifest) !== generation || manifestStage(finalManifest) !== manifestStage(manifest))
+        return baselineBlocked("baseline-generation-changed");
+
+      const reconstructed = normalizer.reassembleAuthoritativeSnapshotWithMetadata(rows);
+      const checksum = reconstructed.checksum;
+      const adoptionChecksum = comparableChecksum(reconstructed.snapshot);
+      if (verifiedRead && (verifiedRead.source !== "normalized" || verifiedRead.fallback === true ||
+          verifiedRead.generation !== generation || verifiedRead.checksum !== checksum))
+        return baselineBlocked("baseline-verified-read-changed");
+      const localMatches = comparableChecksum(stateStore.getState()) === adoptionChecksum;
+      // Only a verified read destined for hydration/refresh may stage an
+      // unmatched snapshot. Ordinary writes cannot manufacture a new ancestor.
+      if (!localMatches && !verifiedRead) return baselineBlocked("baseline-local-mismatch");
+      if (!current()) return baselineBlocked("baseline-local-state-changed", stateStore.getOutbox(owner).length);
       await baselineStore.replace(namespace, rows, {
-        primed: true,
-        generation: manifest.sync_generation ?? manifest.syncGeneration ?? null,
-        stage: manifest.cutover_stage ?? manifest.cutoverStage ?? "",
+        primed: false,
+        generation,
+        stage: manifestStage(manifest),
+        checksum,
+        adoptionChecksum,
+        adoptionRevision: revision,
         updatedAt: now()
       });
-      for (const row of rows) await rememberLogicalVersion(row);
-      return { ok: true, skipped: false, rows: rows.length, manifest };
+      if (!current()) return baselineBlocked("baseline-local-state-changed", stateStore.getOutbox(owner).length);
+      if (!localMatches) return { ok: true, skipped: false, adoptionPending: true, rows: rows.length, manifest, generation, checksum };
+      const adopted = await confirmBaselineAdoption({ generation, checksum });
+      if (!adopted.ok) return adopted;
+      return { ok: true, skipped: false, rows: rows.length, manifest, generation, checksum };
     }
 
     function normalizedResultRow(operation, result, at) {
@@ -262,18 +382,28 @@
       return { ok: true, idempotent: true, remote };
     }
 
-    async function updateLocalAfterCompatibleMerge(operation, mutation, processedRevision) {
+    async function updateLocalAfterCompatibleMerge(operation, mutation, processedRevision, submittedOperation) {
       if (operation.role !== "primary" || operation.row?.payload?.kind === "array_manifest") return false;
       checkReviewOwner(mutation.ownerId);
       const newer = stateStore.getOutbox(mutation.ownerId).some((entry) =>
-        sameLogicalRecord(entry, mutation) && mutationRevision(entry) > processedRevision
+        entry.domain === mutation.domain && mutationRevision(entry) > processedRevision &&
+        (sameLogicalRecord(entry, mutation) || entry.recordId === "$section" || mutation.recordId === "$section")
       );
-      if (newer) return false;
       const expectedRaw = stateStore.getRaw?.();
       const current = stateStore.getState?.();
-      if (!current) return false;
+      if (!current) throw new Error("Local workspace is unavailable after compatible merge.");
       const recordId = rowId(operation.row);
-      const next = normalizer.applyNormalizedPayloadToSnapshot(current, recordId, operation.row.payload);
+      let adoptedPayload = operation.row.payload;
+      const currentRow = normalizer.mapLegacySnapshot(current).records.find(row => row.record_id === recordId);
+      if (!currentRow || !submittedOperation?.row?.payload) throw Object.assign(new Error("Compatible merge predecessor is unavailable locally."), { code: "HH_SYNC_CONFLICT_RETRY" });
+      if (newer || rowChecksum(currentRow) !== rowChecksum(submittedOperation.row)) {
+        // A newer edit is based on the submitted local value, not the
+        // merged remote value. Rebase it before advancing the CAS baseline.
+        const rebased = normalizer.mergeNormalizedPayload(submittedOperation.row.payload, currentRow.payload, adoptedPayload);
+        if (!rebased?.ok) throw Object.assign(new Error("Newer local edits require conflict reconciliation before the merge baseline can advance."), { code: "HH_SYNC_CONFLICT_RETRY" });
+        adoptedPayload = rebased.value;
+      }
+      const next = normalizer.applyNormalizedPayloadToSnapshot(current, recordId, adoptedPayload);
       const replacement = stateStore.replaceRaw?.(JSON.stringify(next), {
         source: "cloud",
         reason: "record-cas-compatible-merge",
@@ -391,7 +521,7 @@
       // Keep the pre-merge baseline until the device can adopt the merged
       // payload. If the local write fails after remote commit, a later CAS
       // retry must still reconcile against that original common ancestor.
-      await updateLocalAfterCompatibleMerge(mergedOperation, mutation, processedRevision);
+      await updateLocalAfterCompatibleMerge(mergedOperation, mutation, processedRevision, operation);
       const confirmedRow = await persistConfirmed(mergedOperation, retry);
       return { ok: true, merged: true, row: confirmedRow };
     }
@@ -516,6 +646,7 @@
       return {
         ok: true,
         operation: mergedOperation,
+        submittedOperation: operation,
         input: atomicInput(mergedOperation, rowVersion(remote)),
         merged: true
       };
@@ -568,7 +699,7 @@
         }
         for (const entry of retryEntries) {
           if (entry.merged) {
-            await updateLocalAfterCompatibleMerge(entry.operation, mutation, processedRevision);
+            await updateLocalAfterCompatibleMerge(entry.operation, mutation, processedRevision, entry.submittedOperation);
           }
         }
         await persistAtomicResults(retryEntries, response);
@@ -891,7 +1022,7 @@
 
     function checkReviewOwner(ownerId) {
       options.assertCurrent?.();
-      if (!ownerId || stateStore.activeOwnerId() !== ownerId) throw new Error("Account changed. Reopen sync review.");
+      if (!ownerId || ownerId !== workerOwnerId || stateStore.activeOwnerId() !== workerOwnerId) throw Object.assign(new Error("Account changed. Complete verified account activation before synchronization."), { code: "HH_SYNC_ACCOUNT_CHANGED" });
     }
 
     // Reconstruct only the affected collection. A manifest is an ordering
@@ -1037,6 +1168,25 @@
         return { ok: true, skipped: true, reason: "offline", processed: 0, succeeded: 0, failed: 0, conflicts: 0 };
       }
 
+      const owner = options.ownerId || workerOwnerId;
+      checkReviewOwner(owner);
+      // A clean read needs no mutation baseline. This allows a verified
+      // refresh to recover an abandoned staged baseline without authorizing
+      // a write. Any pending edit still requires a trustworthy ancestor.
+      if (!stateStore.getOutbox(owner).length) {
+        // Preserve normal shadow/dual-write initialization on an unchanged
+        // workspace. A failed clean prime does not authorize any mutation,
+        // but can be followed by a verified authoritative read.
+        await primeBaseline();
+        checkReviewOwner(owner);
+        const manifest = await recordStore.getManifest();
+        checkReviewOwner(owner);
+        if (!stateStore.getOutbox(owner).length) {
+          const stage = manifestStage(manifest);
+          const enabled = ["shadow", "dual_write", "normalized"].includes(stage);
+          return { ok: enabled, skipped: !enabled, reason: enabled ? null : "stage-disabled", stage, processed: 0, succeeded: 0, failed: 0, conflicts: 0, pending: 0 };
+        }
+      }
       const primed = await primeBaseline();
       if (!primed.ok) return { ...primed, processed: 0, succeeded: 0, failed: 0, conflicts: 0 };
 
@@ -1052,7 +1202,8 @@
       }
 
       const nowMs = Date.parse(now());
-      const pendingOutbox = stateStore.getOutbox(options.ownerId);
+      checkReviewOwner(owner);
+      const pendingOutbox = stateStore.getOutbox(owner);
       // Older clients could queue cloud deletes from the device-only reset.
       // A blank snapshot plus deletes cannot be safely drained automatically.
       // Preserve the queue and require explicit recovery instead.
@@ -1168,7 +1319,8 @@
         }
       }
 
-      summary.pending = stateStore.getOutbox(options.ownerId).length;
+      checkReviewOwner(owner);
+      summary.pending = stateStore.getOutbox(owner).length;
       summary.ok = summary.failed === 0;
       return summary;
     }
@@ -1178,10 +1330,11 @@
       release: RELEASE,
       writerVersion,
       namespace,
-      primeBaseline,
+      primeBaseline: options => exclusive(() => primeBaseline(options)),
+      confirmBaselineAdoption: options => exclusive(() => confirmBaselineAdoption(options)),
       reviewConflict,
-      resolveConflict,
-      drain,
+      resolveConflict: (review, choice) => exclusive(() => resolveConflict(review, choice)),
+      drain: options => exclusive(() => drain(options)),
       classifyFailure,
       retryDelayMs
     });

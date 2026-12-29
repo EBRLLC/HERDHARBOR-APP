@@ -1151,12 +1151,14 @@
     safeStorageRemove(cacheKey(userId));
   }
 
-  function setInternalStorage(key, value, reason = "legacy-cloud-state-replace") {
+  function setInternalStorage(key, value, reason = "legacy-cloud-state-replace", replacementFence = {}) {
     if (key === STORAGE_KEY) {
       if (!canonicalStateStore?.replaceRaw) throw new Error("Canonical state store is unavailable.");
       const result = canonicalStateStore.replaceRaw(value, {
         source: "cloud",
         reason,
+        ownerId: replacementFence.ownerId,
+        expectedRaw: replacementFence.expectedRaw,
         notify: ["legacy-auto-merge", "legacy-rebased-merge"].includes(reason)
       });
       if (!result?.ok) throw result?.error || new Error("Canonical state replacement failed.");
@@ -1383,22 +1385,35 @@
     return result.ok === true;
   }
 
-  function setActiveUserData(userId, rawValue, reason = "legacy-cloud-state-replace") {
+  function setActiveUserData(userId, rawValue, reason = "legacy-cloud-state-replace", expectedRaw) {
     const authenticatedUserId = String(session?.user?.id || "");
+    const normalizedInstall = reason.startsWith("normalized-");
+    const normalizedOwnerCurrent = () => String(session?.user?.id || "") === userId &&
+      originalGetItem.call(localStorage, ACTIVE_OWNER_KEY) === userId;
+    // Account activation belongs to the verified boundary, not a cloud
+    // snapshot installer. In particular, never relabel an unowned or foreign
+    // workspace after replacing its contents.
+    const normalizedInputCurrent = () => normalizedOwnerCurrent() &&
+      typeof expectedRaw === "string" && (originalGetItem.call(localStorage, STORAGE_KEY) || "") === expectedRaw;
+    if (normalizedInstall && (!authenticatedUserId || !normalizedInputCurrent())) return false;
+    const replacementFence = normalizedInstall ? { ownerId: userId, expectedRaw } : {};
     if (authenticatedUserId && String(userId || "") !== authenticatedUserId) {
       console.warn("HerdHarbor blocked stale cross-account state activation.");
       return false;
     }
     try {
-      setInternalStorage(STORAGE_KEY, rawValue, reason);
+      setInternalStorage(STORAGE_KEY, rawValue, reason, replacementFence);
     } catch (error) {
-      // A previous duplicate cache can consume the final mobile quota needed
-      // to refresh the active copy. The caller still holds rawValue in memory,
-      // so release only that redundant copy and retry once.
+      // Retry quota recovery only while the same predecessor is still active.
+      // A failed owner/raw fence is not permission to retry against new data.
+      if (normalizedInstall && !normalizedInputCurrent()) return false;
       removeRedundantStateCache(userId);
-      setInternalStorage(STORAGE_KEY, rawValue, reason);
+      if (normalizedInstall && !normalizedInputCurrent()) return false;
+      setInternalStorage(STORAGE_KEY, rawValue, reason, replacementFence);
     }
+    if (normalizedInstall && !normalizedOwnerCurrent()) return false;
     removeRedundantStateCache(userId);
+    if (normalizedInstall) return normalizedOwnerCurrent();
     setInternalStorage(ACTIVE_OWNER_KEY, userId);
     return true;
   }
@@ -2519,7 +2534,10 @@
           setSyncState("Saved to cloud", "success");
           return true;
         }
-        setSyncState("Normalized cloud save is pending; local changes remain protected.", "error");
+        const baselineBlocked = /baseline-(recovery|required|adoption|local|generation|verified)/.test(String(result?.reason || ""));
+        setSyncState(baselineBlocked
+          ? "Cloud save paused: a trustworthy record baseline is missing or unconfirmed. Export a safety backup and recover before syncing; pending edits were retained."
+          : "Normalized cloud save is pending; local changes remain protected.", "error");
         return false;
       } catch (error) {
         if (!syncAccountCurrent()) return false;
@@ -2701,6 +2719,10 @@
       }
       return null; // Server confirmed that a legacy-authoritative refresh is safe.
     }
+    if (originalGetItem.call(localStorage, ACTIVE_OWNER_KEY) !== userIdAtStart) {
+      setSyncState("Cloud refresh paused until the signed-in workspace owner is verified.", "error");
+      return false;
+    }
     if (normalizedRefreshInFlight) return normalizedRefreshInFlight;
 
     const run = (async () => {
@@ -2726,7 +2748,7 @@
         const userId = userIdAtStart;
         const remoteRaw = JSON.stringify(result.snapshot);
         const activeRaw = activeStateRaw();
-        if (!stillCurrent()) return false;
+        if (!stillCurrent() || originalGetItem.call(localStorage, ACTIVE_OWNER_KEY) !== userId) return false;
         // Matching JSON is not proof that this device's outbox/dirty marker
         // was acknowledged. A queued mutation must never be advertised as
         // "Saved to cloud" simply because the two snapshots compare equal.
@@ -2737,6 +2759,11 @@
           return false;
         }
         if (activeRaw && sameState(activeRaw, remoteRaw)) {
+          if (result.baselineAdoptionRequired || result.baselineAdoptionPending) {
+            const adopted = await normalizedRollout.confirmBaselineAdoption(result);
+            if (!stillCurrent() || originalGetItem.call(localStorage, ACTIVE_OWNER_KEY) !== userId ||
+                activeStateRaw() !== activeRaw || !adopted?.ok || hasPendingCloudMutations(userId)) return false;
+          }
           recordVerifiedNormalizedSync(userId);
           setSyncState("Saved to cloud", "success");
           return false;
@@ -2772,7 +2799,16 @@
         }
         if (!stillCurrent()) return false;
 
-        if (setActiveUserData(userId, deviceCloudRaw, "normalized-cloud-state-replace") !== true) {
+        const installVerifiedRefresh = () => stillCurrent() && !hasPendingCloudMutations(userId) &&
+          activeStateRaw() === activeRaw && setActiveUserData(userId, deviceCloudRaw, "normalized-cloud-state-replace", activeRaw || "") === true;
+        if (result.baselineAdoptionRequired || result.baselineAdoptionPending) {
+          const adopted = await normalizedRollout.confirmBaselineAdoption(result, installVerifiedRefresh);
+          if (!stillCurrent() || originalGetItem.call(localStorage, ACTIVE_OWNER_KEY) !== userId) return false;
+          if (!adopted?.ok || hasPendingCloudMutations(userId)) {
+            setSyncState("Cloud refresh could not confirm the matching synchronization baseline. Pending local records remain protected.", "error");
+            return false;
+          }
+        } else if (!installVerifiedRefresh()) {
           setSyncState("Normalized cloud refresh could not store the verified device copy.", "error");
           return false;
         }
@@ -4173,6 +4209,14 @@
       return;
     }
 
+    // All hydration entry points establish the account boundary first.
+    // Never run a second boundary transition inside a tracked hydration: a
+    // switch resets its single-flight state. A changed owner is a stale
+    // workspace, not permission to activate the session again.
+    if (originalGetItem.call(localStorage, ACTIVE_OWNER_KEY) !== userId) {
+      showAccountBoundaryRecovery("Cloud loading paused until the signed-in workspace owner is verified.");
+      return Object.freeze({ ok: false, reason: "hydration-account-owner-unverified" });
+    }
     const storedActiveRaw = activeStateRaw();
     const activeOwner = originalGetItem.call(localStorage, ACTIVE_OWNER_KEY);
     const activeRaw =
@@ -4232,10 +4276,10 @@
       console.error("HerdHarbor normalized authority check failed:", error);
       const offlineRaw = activeRaw || cachedRaw;
       if (offlineRaw && safeParse(offlineRaw)) {
-        if (!activeRaw) {
-          if (!isCurrentHydration()) return staleHydration();
-          setActiveUserData(userId, offlineRaw, "normalized-authority-offline-copy");
-        }
+        if (!hydrationInputCurrent()) return deferHydrationForNewEdit();
+        if (!activeRaw && !setActiveUserData(userId, offlineRaw, "normalized-authority-offline-copy", storedActiveRaw || ""))
+          return deferHydrationForNewEdit();
+        if (!isCurrentHydration() || originalGetItem.call(localStorage, ACTIVE_OWNER_KEY) !== userId) return staleHydration();
         unlockApp();
         setSyncState("Cloud authority could not be verified; this device copy was preserved.", "error");
         return;
@@ -4266,10 +4310,10 @@
       if (!rolloutDecision.ok || !rolloutDecision.snapshot) {
         const protectedRaw = activeRaw || cachedRaw;
         if (protectedRaw && safeParse(protectedRaw)) {
-          if (!activeRaw) {
-            if (!isCurrentHydration()) return staleHydration();
-            setActiveUserData(userId, protectedRaw, "normalized-authority-protected-local");
-          }
+          if (!hydrationInputCurrent()) return deferHydrationForNewEdit();
+          if (!activeRaw && !setActiveUserData(userId, protectedRaw, "normalized-authority-protected-local", storedActiveRaw || ""))
+            return deferHydrationForNewEdit();
+          if (!isCurrentHydration() || originalGetItem.call(localStorage, ACTIVE_OWNER_KEY) !== userId) return staleHydration();
           unlockApp();
           setSyncState(
             rolloutDecision?.reason === "legacy-dirty-without-record-outbox"
@@ -4319,7 +4363,16 @@
       }
 
       if (!hydrationInputCurrent()) return deferHydrationForNewEdit();
-      setActiveUserData(userId, deviceCloudRaw, "normalized-authority-hydration");
+      const installVerifiedHydration = () => hydrationInputCurrent() &&
+        setActiveUserData(userId, deviceCloudRaw, "normalized-authority-hydration", storedActiveRaw || "") === true;
+      if (rolloutDecision.baselineAdoptionRequired || rolloutDecision.baselineAdoptionPending) {
+        const adopted = await normalizedRollout.confirmBaselineAdoption(rolloutDecision, installVerifiedHydration);
+        if (!isCurrentHydration() || originalGetItem.call(localStorage, ACTIVE_OWNER_KEY) !== userId) return staleHydration();
+        if (!adopted?.ok || canonicalStateStore.getOutbox(userId).length > 0) {
+          showAccountBoundaryRecovery("Cloud records and the synchronization baseline could not be confirmed together. Local records remain protected; retry account recovery.");
+          return Object.freeze({ ok: false, reason: "normalized-baseline-adoption-failed" });
+        }
+      } else if (!installVerifiedHydration()) return deferHydrationForNewEdit();
       safeStorageRemove(dirtyKey(userId));
       recordVerifiedNormalizedSync(userId);
       pendingSync = null;

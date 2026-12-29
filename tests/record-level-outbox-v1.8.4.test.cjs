@@ -8,6 +8,7 @@ const StateStore = require("../herdharbor-state-store-v1.8.4.js");
 const Normalizer = require("../cloud-state-normalizer-v1.8.3.js");
 const Baseline = require("../cloud-record-baseline-v1.8.4.js");
 const Worker = require("../cloud-record-outbox-worker-v1.8.4.js");
+const AccountBoundary = require("../account-boundary-core-v1.8.4.js");
 
 const OWNER_KEY = "herdharbor_active_user_v1";
 const STATE_KEY = "herdharbor_pre_alpha_v1";
@@ -225,6 +226,8 @@ async function createHarness(initialState, options = {}) {
   });
   let online = options.online !== false;
   const worker = Worker.create({
+    ownerId: USER_ID,
+    assertCurrent: options.assertCurrent,
     stateStore,
     recordStore,
     normalizer: Normalizer,
@@ -1196,4 +1199,279 @@ test("compatible merge retries after local replacement failure without losing th
   assert.equal(h.state().animals[0].weight, 4.4);
   assert.equal(h.recordStore.rowForLogical("animals", "a1").payload.value.name, "Local name");
   assert.equal(h.recordStore.rowForLogical("animals", "a1").payload.value.weight, 4.4);
+});
+
+
+test("Phase 04: a newer local revision is rebased on the compatible merged value before CAS baseline advancement", async () => {
+  const h = await createHarness(animalState());
+  h.recordStore.manifest.cutover_stage = "normalized";
+  const local = h.state();
+  local.animals[0].name = "Local Judy";
+  h.save(local);
+  h.recordStore.remoteEdit("animals", "a1", payload => { payload.value.weight = 4.4; });
+  h.recordStore.beforeApply = () => {
+    h.recordStore.beforeApply = () => {
+      const newer = h.state();
+      newer.animals[0].name = "Later Judy";
+      h.save(newer);
+    };
+  };
+  const first = await h.worker.drain();
+  assert.equal(first.ok, true);
+  assert.equal(h.outbox().length, 1);
+  assert.equal(h.state().animals[0].name, "Later Judy");
+  assert.equal(h.state().animals[0].weight, 4.4);
+  const second = await h.worker.drain();
+  assert.equal(second.ok, true);
+  assert.equal(h.outbox().length, 0);
+  assert.equal(h.recordStore.rowForLogical("animals", "a1").payload.value.name, "Later Judy");
+  assert.equal(h.recordStore.rowForLogical("animals", "a1").payload.value.weight, 4.4);
+});
+
+test("Phase 04: missing baseline with queued offline edits never primes from newer remote state", async () => {
+  const h = await createHarness(animalState(), { prime: false });
+  h.recordStore.manifest.cutover_stage = "normalized";
+  const local = h.state();
+  local.animals[0].name = "Offline Judy";
+  h.save(local);
+  h.recordStore.remoteEdit("animals", "a1", payload => { payload.value.weight = 4.4; });
+  const result = await h.worker.drain();
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, "baseline-recovery-required");
+  assert.equal(h.outbox().length, 1);
+  assert.equal(h.recordStore.calls.length, 0);
+  assert.equal(h.recordStore.rowForLogical("animals", "a1").payload.value.weight, 4.4);
+  assert.equal(h.state().animals[0].name, "Offline Judy");
+  assert.equal(await h.baselineStore.getMeta(Normalizer.namespace), null);
+});
+
+test("Phase 04: a local edit during forced baseline download preserves the historical ancestor", async () => {
+  const h = await createHarness(animalState());
+  h.recordStore.manifest.cutover_stage = "normalized";
+  const list = h.recordStore.list.bind(h.recordStore);
+  let intercepted = false;
+  h.recordStore.list = async (...args) => {
+    if (!intercepted) {
+      intercepted = true;
+      const local = h.state();
+      local.animals[0].name = "Offline Judy";
+      h.save(local);
+      h.recordStore.remoteEdit("animals", "a1", payload => { payload.value.weight = 4.4; });
+    }
+    return list(...args);
+  };
+  const prime = await h.worker.primeBaseline({ force: true });
+  assert.equal(prime.ok, false);
+  assert.equal(prime.reason, "baseline-local-state-changed");
+  const historical = await h.baselineStore.get(Normalizer.namespace,h.recordStore.rowForLogical("animals","a1").record_id);
+  assert.equal(historical.record_version, 1);
+  const result = await h.worker.drain();
+  assert.equal(result.ok, true);
+  assert.equal(h.outbox().length, 0);
+  assert.equal(h.recordStore.rowForLogical("animals", "a1").payload.value.name, "Offline Judy");
+  assert.equal(h.recordStore.rowForLogical("animals", "a1").payload.value.weight, 4.4);
+});
+
+test("Phase 04: a verified remote refresh stages but cannot use an unadopted baseline", async () => {
+  const h = await createHarness(animalState());
+  h.recordStore.manifest.cutover_stage = "normalized";
+  h.recordStore.remoteEdit("animals", "a1", payload => { payload.value.weight = 4.4; });
+  const rows = await h.recordStore.list(Normalizer.namespace, { includeDeleted: true });
+  const read = { ...Normalizer.reassembleAuthoritativeSnapshotWithMetadata(rows), source: "normalized", generation: h.recordStore.manifest.sync_generation };
+  const prime = await h.worker.primeBaseline({ force: true, verifiedRead: read });
+  assert.equal(prime.ok, true);
+  assert.equal(prime.adoptionPending, true);
+  assert.equal((await h.baselineStore.getMeta(Normalizer.namespace)).primed, false);
+  const failed = await h.worker.confirmBaselineAdoption(read);
+  assert.equal(failed.ok, false);
+  const local = h.state();
+  local.animals[0].name = "Edited before adoption";
+  h.save(local);
+  const result = await h.worker.drain();
+  assert.equal(result.ok, false);
+  assert.equal(h.outbox().length, 1);
+  assert.equal(h.recordStore.calls.length, 0);
+  assert.equal(h.recordStore.rowForLogical("animals", "a1").payload.value.weight, 4.4);
+});
+
+test("Phase 04: verified snapshot adoption activates the matching baseline and permits subsequent local edits", async () => {
+  const h = await createHarness(animalState());
+  h.recordStore.manifest.cutover_stage = "normalized";
+  h.recordStore.remoteEdit("animals", "a1", payload => { payload.value.weight = 4.4; });
+  const read = { ...Normalizer.reassembleAuthoritativeSnapshotWithMetadata(await h.recordStore.list(Normalizer.namespace)), source: "normalized", generation: h.recordStore.manifest.sync_generation };
+  assert.equal((await h.worker.primeBaseline({ force: true, verifiedRead: read })).adoptionPending, true);
+  assert.equal(h.stateStore.replaceRaw(JSON.stringify(read.snapshot)).ok, true);
+  assert.equal((await h.worker.confirmBaselineAdoption(read)).ok, true);
+  assert.equal((await h.baselineStore.getMeta(Normalizer.namespace)).primed, true);
+  const local = h.state();
+  local.animals[0].name = "After adoption";
+  h.save(local);
+  assert.equal((await h.worker.drain()).ok, true);
+  assert.equal(h.recordStore.rowForLogical("animals", "a1").payload.value.weight, 4.4);
+  assert.equal(h.recordStore.rowForLogical("animals", "a1").payload.value.name, "After adoption");
+});
+
+test("Phase 04: remote generation change between read and baseline fetch blocks activation", async () => {
+  const h = await createHarness(animalState());
+  h.recordStore.manifest.cutover_stage = "normalized";
+  const read = { ...Normalizer.reassembleAuthoritativeSnapshotWithMetadata(await h.recordStore.list(Normalizer.namespace)), source: "normalized", generation: h.recordStore.manifest.sync_generation };
+  h.recordStore.remoteEdit("animals", "a1", payload => { payload.value.weight = 4.4; });
+  const prime = await h.worker.primeBaseline({ force: true, verifiedRead: read });
+  assert.equal(prime.ok, false);
+  assert.equal(prime.reason, "baseline-verified-read-changed");
+  assert.equal((await h.baselineStore.getMeta(Normalizer.namespace)).generation, 0);
+});
+
+
+test("Phase 04: superseded staged candidate cannot install an older local snapshot", async () => {
+  const h = await createHarness(animalState());
+  h.recordStore.manifest.cutover_stage = "normalized";
+  const read = async () => ({ ...Normalizer.reassembleAuthoritativeSnapshotWithMetadata(await h.recordStore.list(Normalizer.namespace)), source: "normalized", generation: h.recordStore.manifest.sync_generation });
+  h.recordStore.remoteEdit("animals", "a1", payload => { payload.value.weight = 4.4; });
+  const older = await read();
+  assert.equal((await h.worker.primeBaseline({ force: true, verifiedRead: older })).adoptionPending, true);
+  h.recordStore.remoteEdit("animals", "a1", payload => { payload.value.weight = 5.1; });
+  const newer = await read();
+  assert.equal((await h.worker.primeBaseline({ force: true, verifiedRead: newer })).adoptionPending, true);
+  let installs = 0;
+  const install = candidate => () => { installs++; return h.stateStore.replaceRaw(JSON.stringify(candidate.snapshot)).ok; };
+  assert.equal((await h.worker.confirmBaselineAdoption({ ...older, adopt: install(older) })).ok, false);
+  assert.equal(installs, 0);
+  assert.equal((await h.worker.confirmBaselineAdoption({ ...newer, adopt: install(newer) })).ok, true);
+  assert.equal(installs, 1);
+  assert.equal(h.state().animals[0].weight, 5.1);
+  assert.equal((await h.worker.confirmBaselineAdoption({ ...older, adopt: install(older) })).ok, false);
+  assert.equal(installs, 1);
+  assert.equal(h.state().animals[0].weight, 5.1);
+});
+test("Phase 04: clean shadow initialization primes a matching baseline before subsequent edits", async () => {
+  const h = await createHarness(animalState(), { prime: false });
+  assert.equal((await h.worker.drain()).ok,true);
+  assert.equal((await h.baselineStore.getMeta(Normalizer.namespace)).primed,true);
+  const next=h.state();next.animals[0].weight=3.7;h.save(next);
+  const result=await h.worker.drain();
+  assert.equal(result.ok,true);assert.equal(h.outbox().length,0);
+  assert.equal(h.recordStore.rowForLogical("animals","a1").payload.value.weight,3.7);
+});
+
+
+test("Phase 04: a stale verified read cannot install after a later successful drain changes baseline rows", async () => {
+  const h = await createHarness(animalState());
+  h.recordStore.manifest.cutover_stage = "normalized";
+  const read = { ...Normalizer.reassembleAuthoritativeSnapshotWithMetadata(await h.recordStore.list(Normalizer.namespace)), source: "normalized", generation: h.recordStore.manifest.sync_generation };
+  assert.equal((await h.worker.primeBaseline({ force: true, verifiedRead: read })).ok, true);
+  const edit = h.state();
+  edit.animals[0].name = "Saved after read";
+  h.save(edit);
+  assert.equal((await h.worker.drain()).ok, true);
+  assert.equal(h.outbox().length, 0);
+  let installs=0;
+  const oldAdoption=await h.worker.confirmBaselineAdoption({...read,adopt:()=>{installs++;return h.stateStore.replaceRaw(JSON.stringify(read.snapshot)).ok;}});
+  assert.equal(oldAdoption.ok,false);
+  assert.equal(installs,0);
+  assert.equal(h.state().animals[0].name,"Saved after read");
+  assert.equal(h.recordStore.rowForLogical("animals","a1").payload.value.name,"Saved after read");
+});
+
+
+test("Phase 04: normalized hydration requires verified activation on first login", async () => {
+  const storage = new MemoryStorage();
+  const h = await createHarness(animalState(), { storage, prime: false });
+  h.recordStore.manifest.cutover_stage = "normalized";
+  const read = { ...Normalizer.reassembleAuthoritativeSnapshotWithMetadata(await h.recordStore.list(Normalizer.namespace)), source: "normalized", generation: h.recordStore.manifest.sync_generation };
+  await assert.rejects(() => h.worker.primeBaseline({ force: true, verifiedRead: read }), /Account changed/);
+  assert.equal(await h.baselineStore.getMeta(Normalizer.namespace), null);
+  assert.equal(h.stateStore.getRaw(), "");
+  const boundary = await AccountBoundary.applyPlan({authenticatedUserId: USER_ID, hasActiveState: false}, {
+    lock: () => true, isCurrent: () => true,
+    setOwner: id => { storage.setItem(OWNER_KEY,id); return true; },
+    verifyOwner: id => storage.getItem(OWNER_KEY) === id
+  });
+  assert.equal(boundary.ok,true);
+  const prime = await h.worker.primeBaseline({force:true,verifiedRead:read});
+  assert.equal(prime.adoptionPending,true);
+  assert.equal((await h.worker.confirmBaselineAdoption({...read,adopt:()=>h.stateStore.replaceRaw(JSON.stringify(read.snapshot),{ownerId:USER_ID}).ok})).ok,true);
+  assert.equal(h.stateStore.activeOwnerId(),USER_ID);
+  assert.equal(h.state().animals[0].name,"Judy");
+});
+
+test("Phase 04: account switch archives the former workspace before normalized adoption and stale workers cannot follow the owner", async () => {
+  const previous = JSON.stringify({animals:[{id:"old",name:"Previous account"}]});
+  const storage = new MemoryStorage({[OWNER_KEY]:"former-account",[STATE_KEY]:previous});
+  const h = await createHarness(animalState(),{storage,prime:false});
+  h.recordStore.manifest.cutover_stage="normalized";
+  const read = {...Normalizer.reassembleAuthoritativeSnapshotWithMetadata(await h.recordStore.list(Normalizer.namespace)),source:"normalized",generation:h.recordStore.manifest.sync_generation};
+  let installations=0;
+  await assert.rejects(()=>h.worker.confirmBaselineAdoption({...read,adopt:()=>{installations++;return true;}}),/Account changed/);
+  assert.equal(installations,0);
+  assert.equal(storage.getItem(STATE_KEY),previous);
+  let archived;
+  const switched=await AccountBoundary.applyPlan({authenticatedUserId:USER_ID,activeOwnerId:"former-account",hasActiveState:true},{
+    lock:()=>true,isCurrent:()=>true,preserve:owner=>{assert.equal(owner,"former-account");archived=storage.getItem(STATE_KEY);return true;},
+    clearActive:()=>{storage.removeItem(STATE_KEY);return true;},
+    setOwner:id=>{storage.setItem(OWNER_KEY,id);return true;},verifyOwner:id=>storage.getItem(OWNER_KEY)===id
+  });
+  assert.equal(switched.ok,true);assert.equal(archived,previous);
+  assert.equal((await h.worker.primeBaseline({force:true,verifiedRead:read})).adoptionPending,true);
+  assert.equal((await h.worker.confirmBaselineAdoption({...read,adopt:()=>h.stateStore.replaceRaw(JSON.stringify(read.snapshot),{ownerId:USER_ID}).ok})).ok,true);
+  storage.setItem(OWNER_KEY,"third-account");storage.setItem(STATE_KEY,previous);
+  await assert.rejects(()=>h.worker.drain(),/Account changed/);
+  await assert.rejects(()=>h.worker.confirmBaselineAdoption({...read,adopt:()=>{installations++;return true;}}),/Account changed/);
+  assert.equal(installations,0);assert.equal(storage.getItem(STATE_KEY),previous);assert.equal(h.recordStore.calls.length,0);
+});
+
+test("Phase 04: normalized snapshot installer cannot relabel an unowned or foreign workspace",()=>{
+  const source=require("node:fs").readFileSync(path.join(__dirname,"..","herdharbor-cloud.js"),"utf8");
+  const start=source.indexOf("  function setActiveUserData("),end=source.indexOf("  function clearActiveUserData(",start);
+  const create=new Function("session","originalGetItem","localStorage","ACTIVE_OWNER_KEY","STORAGE_KEY","setInternalStorage","removeRedundantStateCache",source.slice(start,end)+"\nreturn setActiveUserData;");
+  const storage=new MemoryStorage({[STATE_KEY]:"previous"});
+  const writes=[];
+  const install=create({user:{id:USER_ID}},{call:(_,key)=>storage.getItem(key)},storage,OWNER_KEY,STATE_KEY,(key,value)=>{writes.push(key);storage.setItem(key,value);},()=>{});
+  for(const owner of [null,"other-account"]){
+    if(owner===null)storage.removeItem(OWNER_KEY);else storage.setItem(OWNER_KEY,owner);
+    for(const reason of ["normalized-authority-hydration","normalized-cloud-state-replace","normalized-authority-offline-copy","normalized-authority-protected-local"])
+      assert.equal(install(USER_ID,'{"animals":[]}',reason,"previous"),false);
+    assert.equal(storage.getItem(STATE_KEY),"previous");
+  }
+  assert.equal(writes.length,0);
+  storage.setItem(OWNER_KEY,USER_ID);
+  assert.equal(install(USER_ID,'{"animals":[]}',"normalized-authority-hydration","stale"),false);
+  assert.equal(install(USER_ID,'{"animals":[]}',"normalized-authority-hydration","previous"),true);
+  assert.deepEqual(writes,[STATE_KEY]);
+  assert.equal(storage.getItem(OWNER_KEY),USER_ID);
+});
+
+
+test("Phase 04: normalized installer carries the authenticated owner and original predecessor into canonical replacement",()=>{
+  const source=require("node:fs").readFileSync(path.join(__dirname,"..","herdharbor-cloud.js"),"utf8");
+  const extract=(a,b)=>source.slice(source.indexOf(a),source.indexOf(b,source.indexOf(a)));
+  const create=new Function("session","originalGetItem","localStorage","ACTIVE_OWNER_KEY","STORAGE_KEY","canonicalStateStore","removeRedundantStateCache",
+    extract("  function setInternalStorage(","  function removeInternalStorage(")+extract("  function setActiveUserData(","  function clearActiveUserData(")+"\nreturn setActiveUserData;");
+  const original=JSON.stringify({animals:[{id:"a"}]});
+  const incoming=JSON.stringify({animals:[{id:"remote"}]});
+  const foreign=JSON.stringify({animals:[{id:"foreign"}]});
+  for(const reason of ["normalized-authority-hydration","normalized-cloud-state-replace","normalized-authority-offline-copy","normalized-authority-protected-local"]){
+    for(const changeOwner of [false,true]){
+      const storage=new MemoryStorage({[OWNER_KEY]:USER_ID,[STATE_KEY]:original});
+      const canonical=StateStore.create({storage,indexedDB:null});
+      let calls=0;
+      const wrapped={replaceRaw:(raw,opts)=>{
+        calls++;assert.equal(opts.ownerId,USER_ID);assert.equal(opts.expectedRaw,original);
+        if(changeOwner)storage.setItem(OWNER_KEY,"other");
+        storage.setItem(STATE_KEY,foreign);
+        return canonical.replaceRaw(raw,opts);
+      }};
+      const install=create({user:{id:USER_ID}},{call:(_,key)=>storage.getItem(key)},storage,OWNER_KEY,STATE_KEY,wrapped,()=>{});
+      assert.equal(install(USER_ID,incoming,reason,original),false);
+      assert.equal(calls,1);assert.equal(storage.getItem(STATE_KEY),foreign);
+      assert.equal(storage.getItem(OWNER_KEY),changeOwner?"other":USER_ID);
+    }
+  }
+});
+
+test("Phase 04: hydration cannot reset its own single-flight tracking by retrying an account switch",()=>{
+  const source=require("node:fs").readFileSync(path.join(__dirname,"..","herdharbor-cloud.js"),"utf8");
+  const hydration=source.slice(source.indexOf("  async function hydrateUserDataOnce("),source.indexOf("  async function hydrateUserData(activeSession)"));
+  assert.doesNotMatch(hydration,/ensureAuthenticatedAccountBoundary\s*\(/);
+  assert.match(hydration,/hydration-account-owner-unverified/);
 });

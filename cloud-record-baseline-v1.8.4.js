@@ -58,6 +58,8 @@
       generation: safeGeneration,
       stage: String(meta.stage ?? meta.cutover_stage ?? meta.cutoverStage ?? ""),
       checksum: String(meta.checksum ?? ""),
+      adoptionChecksum: String(meta.adoptionChecksum ?? ""),
+      adoptionRevision: Number.isSafeInteger(meta.adoptionRevision) && meta.adoptionRevision >= 0 ? meta.adoptionRevision : null,
       updatedAt: String(meta.updatedAt ?? meta.updated_at ?? new Date().toISOString())
     };
   }
@@ -112,7 +114,7 @@
         if (safe.namespace !== safeNamespace) throw new TypeError("baseline row namespace mismatch.");
         await put(safe);
       }
-      await setMeta(safeNamespace, { ...meta, primed: true });
+      await setMeta(safeNamespace, { ...meta, primed: meta.primed !== false });
       return true;
     }
 
@@ -235,7 +237,7 @@
       for (const row of safeRows) {
         if (row.namespace !== safeNamespace) throw new TypeError("baseline row namespace mismatch.");
       }
-      const safeMeta = normalizeMeta({ ...meta, primed: true });
+      const safeMeta = normalizeMeta({ ...meta, primed: meta.primed !== false });
 
       const database = await open();
       try {
