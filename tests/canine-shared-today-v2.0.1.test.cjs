@@ -52,7 +52,8 @@ test("an archived dog retains a previously active health reminder without genera
 });
 test("manual canine tasks are retained and task UI identifies dog species without new persistence",()=>{
   const file=fs.readFileSync(path.join(__dirname,"../task-runtime-v1.8.3.js"),"utf8");
-  assert.match(file,/taskAnimalLabel\(task\.animalId\)/);
+  assert.match(file,/taskAnimalLabel\(task\.animalId, animalIndex\)/);
+  assert.match(file,/const animalIndex = new Map\(\(renderedState\.animals/);
   assert.match(file,/name\+" · Dog"/);
   assert.match(file,/stateNow\(\)\.tasks/);
   assert.match(file,/syncDerivedAutomation/);

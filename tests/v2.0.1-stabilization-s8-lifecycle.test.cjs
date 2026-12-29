@@ -13,7 +13,11 @@ function commitApp(initial,saveState){
  const helperEnd=appText.indexOf("  async function importData(",helperStart);
  assert.ok(helperStart>=0&&helperEnd>helperStart);
  const helper=appText.slice(helperStart,helperEnd);
- return new Function("initial","saveState","window","toast","let state=initial;"+helper+"const app={"+method+"};return {app,get:()=>state};")(initial,saveState,{HerdHarborBreedingIntegrity203:integrity},()=>{});
+ const intentStart=appText.indexOf("  let dialogIntent =");
+ const intentEnd=appText.indexOf("  let symptomView",intentStart);
+ assert.ok(intentStart>=0&&intentEnd>intentStart);
+ const intent=appText.slice(intentStart,intentEnd);
+ return new Function("initial","saveState","window","toast","let state=initial;"+intent+helper+"const app={"+method+"};return {app,get:()=>state,intent:()=>dialogIntent};")(initial,saveState,{HerdHarborBreedingIntegrity203:integrity},()=>{});
 }
 function fixture(options={}){
  let user="A",dialog=null;
@@ -124,7 +128,7 @@ test("shared commitState restores old state after false or thrown durable commit
   const x=commitApp(old,saver);
   assert.equal(x.app.commitState(next,"write"),false);assert.equal(x.get(),old);
  }
- const pass=commitApp(old,()=>true);assert.equal(pass.app.commitState(next,"write"),true);assert.equal(pass.get(),next);
+ const pass=commitApp(old,()=>true);assert.equal(pass.app.commitState(next,"write"),true);assert.equal(pass.get(),next);assert.ok(pass.intent()>0,"replacement invalidates pending dialog intents");
 });
 test("consent withdrawal during paper photo preparation stops the transmission",async()=>{
  const x=fixture();x.open();await x.select("A.jpg");x.optIn(true);
