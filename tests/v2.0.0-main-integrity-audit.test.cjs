@@ -295,7 +295,7 @@ test("canonical runtime ownership remains singular for state, cloud, PWA and adm
   }
 });
 
-test("destructive browser storage APIs are restricted to the explicit user Clear Data workflow", () => {
+test("destructive browser storage APIs are forbidden while device reset is disabled", () => {
   const hits = [];
   for (const file of activeNonVendorPaths) {
     const source = read(file);
@@ -303,12 +303,15 @@ test("destructive browser storage APIs are restricted to the explicit user Clear
     if (/indexedDB\.deleteDatabase\s*\(/.test(source)) hits.push(file + ":indexedDB.deleteDatabase");
   }
 
-  assert.deepEqual(hits, ["herdharbor-app-runtime.js:indexedDB.deleteDatabase"]);
+  assert.deepEqual(hits, []);
   const runtime = read("herdharbor-app-runtime.js");
   const clearAt = runtime.indexOf("async function clearData()");
-  const deleteAt = runtime.indexOf("indexedDB.deleteDatabase", clearAt);
-  assert.ok(clearAt >= 0 && deleteAt > clearAt);
-  assert.match(runtime.slice(clearAt, deleteAt), /confirm\("Clear every local HerdHarbor record on this device\?"\)[\s\S]*confirm\("This cannot be undone unless you exported a backup\. Continue\?"\)/);
+  const endAt = runtime.indexOf("window.HerdHarborApp = Object.freeze(", clearAt);
+  assert.ok(clearAt >= 0 && endAt > clearAt);
+  const clear = runtime.slice(clearAt, endAt);
+  assert.match(clear, /return false/);
+  assert.doesNotMatch(clear, /canonicalStateStore|deleteDatabase|saveState\(/);
+  assert.match(read("settings-runtime-v1.8.3.js"), /id="clear-data" disabled/);
 });
 
 test("background timers are bounded, gated, or tied to an active visible feature", () => {

@@ -264,19 +264,24 @@
 
     async function updateLocalAfterCompatibleMerge(operation, mutation, processedRevision) {
       if (operation.role !== "primary" || operation.row?.payload?.kind === "array_manifest") return false;
-      const newer = stateStore.getOutbox().some((entry) =>
+      checkReviewOwner(mutation.ownerId);
+      const newer = stateStore.getOutbox(mutation.ownerId).some((entry) =>
         sameLogicalRecord(entry, mutation) && mutationRevision(entry) > processedRevision
       );
       if (newer) return false;
+      const expectedRaw = stateStore.getRaw?.();
       const current = stateStore.getState?.();
       if (!current) return false;
       const recordId = rowId(operation.row);
       const next = normalizer.applyNormalizedPayloadToSnapshot(current, recordId, operation.row.payload);
-      stateStore.replaceRaw?.(JSON.stringify(next), {
+      const replacement = stateStore.replaceRaw?.(JSON.stringify(next), {
         source: "cloud",
         reason: "record-cas-compatible-merge",
+        ownerId: mutation.ownerId,
+        expectedRaw,
         notify: true
       });
+      if (!replacement?.ok) throw replacement?.error || new Error("Compatible merge could not update the local workspace.");
       return true;
     }
 
@@ -383,8 +388,11 @@
           payload_checksum: mergedChecksum
         }
       };
-      const confirmedRow = await persistConfirmed(mergedOperation, retry);
+      // Keep the pre-merge baseline until the device can adopt the merged
+      // payload. If the local write fails after remote commit, a later CAS
+      // retry must still reconcile against that original common ancestor.
       await updateLocalAfterCompatibleMerge(mergedOperation, mutation, processedRevision);
+      const confirmedRow = await persistConfirmed(mergedOperation, retry);
       return { ok: true, merged: true, row: confirmedRow };
     }
 
@@ -558,12 +566,12 @@
           }
           throw error;
         }
-        await persistAtomicResults(retryEntries, response);
         for (const entry of retryEntries) {
           if (entry.merged) {
             await updateLocalAfterCompatibleMerge(entry.operation, mutation, processedRevision);
           }
         }
+        await persistAtomicResults(retryEntries, response);
       }
 
       return { ok: true, atomic: true, reconciled: true };
@@ -1045,6 +1053,14 @@
 
       const nowMs = Date.parse(now());
       const pendingOutbox = stateStore.getOutbox(options.ownerId);
+      // Older clients could queue cloud deletes from the device-only reset.
+      // A blank snapshot plus deletes cannot be safely drained automatically.
+      // Preserve the queue and require explicit recovery instead.
+      if ((!currentState.profile || !String(currentState.profile.operationName || "").trim()) &&
+          (pendingOutbox.some(entry => entry.domain === "profile" && entry.operation === "delete") ||
+           (Object.keys(currentState).length === 0 && pendingOutbox.some(entry => entry.operation === "delete")))) {
+        return { ok: false, skipped: true, reason: "local-reset-recovery-required", stage, processed: 0, succeeded: 0, failed: 0, conflicts: 0, pending: pendingOutbox.length };
+      }
       const groupLimit = options.maxGroups || maxGroups;
       const repairGroups = repairableOrderConflictGroups(pendingOutbox, stage, groupLimit);
       const plannedGroups = [

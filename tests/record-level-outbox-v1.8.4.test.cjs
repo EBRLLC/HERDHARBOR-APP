@@ -1150,3 +1150,50 @@ test("order-only plan cannot reference an orphan, tombstone, or not-yet-uploaded
     assert.deepEqual(plan.conflictFields, ["$order.pending_members"]);
   }
 });
+
+
+test("legacy blank local reset deletes remain quarantined without remote writes", async () => {
+  const h = await createHarness(animalState({ profile: { operationName: "Synthetic operation" } }));
+  const generation = h.recordStore.manifest.sync_generation;
+  h.save({});
+  const pending = h.outbox().map(entry => entry.mutationId);
+  assert.ok(pending.length > 0);
+  const result = await h.worker.drain();
+  assert.equal(result.reason, "local-reset-recovery-required");
+  assert.equal(result.ok, false);
+  assert.equal(result.processed, 0);
+  assert.deepEqual(h.outbox().map(entry => entry.mutationId), pending);
+  assert.equal(h.recordStore.manifest.sync_generation, generation);
+  assert.equal(h.recordStore.rowForLogical("animals", "a1").deleted_at, null);
+  assert.equal(h.recordStore.rowForLogical("profile", "$section").deleted_at, null);
+});
+
+
+test("compatible merge retries after local replacement failure without losing the remote edit", async () => {
+  const initial = animalState();
+  const h = await createHarness(initial);
+  const next = clone(initial);
+  next.animals[0].name = "Local name";
+  h.save(next);
+  h.recordStore.remoteEdit("animals", "a1", payload => { payload.value.weight = 4.4; });
+  const set = h.storage.setItem.bind(h.storage);
+  let blocked = true;
+  h.storage.setItem = (key, value) => {
+    if (blocked && key === STATE_KEY) throw new Error("synthetic local storage write failure");
+    set(key, value);
+  };
+  const first = await h.worker.drain();
+  assert.equal(first.ok, false);
+  assert.equal(h.outbox().length, 1);
+  assert.equal(h.recordStore.rowForLogical("animals", "a1").payload.value.weight, 4.4);
+  assert.equal(h.state().animals[0].weight, 3.1);
+  blocked = false;
+  h.clock.advance(2000);
+  const second = await h.worker.drain();
+  assert.equal(second.ok, true);
+  assert.equal(h.outbox().length, 0);
+  assert.equal(h.state().animals[0].name, "Local name");
+  assert.equal(h.state().animals[0].weight, 4.4);
+  assert.equal(h.recordStore.rowForLogical("animals", "a1").payload.value.name, "Local name");
+  assert.equal(h.recordStore.rowForLogical("animals", "a1").payload.value.weight, 4.4);
+});

@@ -154,7 +154,7 @@
   const lazyScriptPromises = new Map();
   let accountEpoch = 0;
   let lazyRenderRequest = 0;
-  document.addEventListener("herdharbor:auth-boundary", () => { accountEpoch += 1; });
+  document.addEventListener("herdharbor:auth-boundary", () => { accountEpoch += 1; pendingSameTabCloudReplacement = null; });
 
   function loadScriptOnce(src, ready = () => false) {
     if (ready()) return Promise.resolve(true);
@@ -274,14 +274,23 @@
       const parsed = storedState && typeof storedState === "object"
         ? storedState
         : JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
-      if (parsed === null) { localStateLoadError = null; return structuredClone(defaultState); }
+      const next = materializeWorkspace(parsed);
+      localStateLoadError = null;
+      return next;
+    } catch (error) {
+      localStateLoadError = error;
+      return structuredClone(defaultState);
+    }
+  }
+
+  function materializeWorkspace(parsed) {
+      if (parsed === null) return structuredClone(defaultState);
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("The saved workspace is invalid.");
       for (const key of Object.keys(defaultState)) {
         if (Array.isArray(defaultState[key]) && parsed[key] !== undefined && !Array.isArray(parsed[key])) {
           throw new Error("A saved record collection requires recovery.");
         }
       }
-      localStateLoadError = null;
       return {
         ...structuredClone(defaultState),
         ...parsed,
@@ -303,11 +312,71 @@
           }
         }
       };
-    } catch (error) {
-      localStateLoadError = error;
-      return structuredClone(defaultState);
+  }
+
+  // Compare JSON values, not insertion order. Initialization, theme settings
+  // and canonical cloud payloads can reorder object keys without editing a
+  // record. Array order remains significant, including record membership.
+  function sameWorkspaceJson(left, right) {
+    if (left === right) return true;
+    if (left === null || right === null || typeof left !== "object" || typeof right !== "object") return false;
+    if (Array.isArray(left) !== Array.isArray(right)) return false;
+    if (Array.isArray(left)) return left.length === right.length &&
+      left.every((value, index) => sameWorkspaceJson(value, right[index]));
+    const keys = Object.keys(left);
+    return keys.length === Object.keys(right).length && keys.every(key =>
+      Object.prototype.hasOwnProperty.call(right, key) && sameWorkspaceJson(left[key], right[key]));
+  }
+
+  // Only a verified same-tab replacement can advance the in-memory baseline.
+  // External-tab writes and account changes must still fail the save fence.
+  let pendingSameTabCloudReplacement = null;
+  function adoptSameTabCloudReplacement() {
+    const detail = pendingSameTabCloudReplacement;
+    if (!detail) return false;
+    const owner = window.HerdHarborCloud?.getSession?.()?.user?.id;
+    if (!owner || owner !== detail.ownerId || canonicalStateStore?.activeOwnerId?.() !== owner) {
+      pendingSameTabCloudReplacement = null;
+      return false;
+    }
+    if (localStateLoadError || lastSavedRaw !== detail.previousRaw ||
+        canonicalStateStore.getRaw() !== detail.rawValue ||
+        document.body?.classList.contains("modal-open")) return false;
+    try {
+      const previousRawState = JSON.parse(detail.previousRaw);
+      const previous = materializeWorkspace(previousRawState);
+      // Compare the JSON representation (the same values the store persists)
+      // without letting object-key order masquerade as an unsaved edit.
+      const currentRaw = JSON.stringify(state);
+      if (currentRaw !== detail.previousRaw && currentRaw !== JSON.stringify(previous)) {
+        const current = JSON.parse(currentRaw);
+        if (!sameWorkspaceJson(current, previous) && !sameWorkspaceJson(current, previousRawState)) return false;
+      }
+      const next = materializeWorkspace(JSON.parse(detail.rawValue));
+      if (!next.profile || !String(next.profile.operationName || "").trim()) return false;
+      state = next;
+      lastSavedRaw = detail.rawValue;
+      pendingSameTabCloudReplacement = null;
+      return true;
+    } catch { return false; }
+  }
+
+  function onSameTabCloudReplacement(detail) {
+    if (detail?.source !== "cloud" || !["record-cas-compatible-merge", "legacy-auto-merge", "legacy-rebased-merge"].includes(detail.reason)) return;
+    const owner = window.HerdHarborCloud?.getSession?.()?.user?.id;
+    if (!owner || owner !== detail.ownerId || canonicalStateStore?.activeOwnerId?.() !== owner) return;
+    if (pendingSameTabCloudReplacement?.ownerId === owner && pendingSameTabCloudReplacement.rawValue === detail.previousRaw) {
+      pendingSameTabCloudReplacement = {...detail, previousRaw: pendingSameTabCloudReplacement.previousRaw};
+    } else if (detail.previousRaw === lastSavedRaw) {
+      pendingSameTabCloudReplacement = detail;
+    } else return;
+    if (adoptSameTabCloudReplacement()) {
+      // Keep active inline inputs intact; the next navigation renders the
+      // adopted data. Never replace an open editor's unsaved form.
+      if (runtimeInitialized && !document.activeElement?.matches?.("input, textarea, select, [contenteditable=true]")) renderCurrentView();
     }
   }
+
 
   let lastInheritanceInput = null;
   let lastInheritanceEngine = null;
@@ -404,6 +473,10 @@
       if (!canonicalStateStore?.commit) {
         throw new Error("The canonical HerdHarbor state store is unavailable.");
       }
+      if (canonicalStateStore.getRaw?.() !== lastSavedRaw) {
+        toast("The workspace changed while you were editing. Close this editor and reopen the record before saving.", "error");
+        return false;
+      }
       // Recalculate only reversible, evidence-backed rabbit genetics in a
       // private candidate. Never mutate the live in-memory state if storage fails.
       let nextState = state;
@@ -436,6 +509,8 @@
       catch (error) { felineInferenceFailed = true; console.warn("Feline genetic inference was skipped for this save.", error); }
       const result = canonicalStateStore.commit(nextState, {
         source: "local",
+        expectedRaw: lastSavedRaw,
+        ownerId: window.HerdHarborCloud?.getSession?.()?.user?.id || undefined,
         reason: message || "state-save"
       });
       if (!result?.ok) throw result?.error || new Error("The local state commit failed.");
@@ -461,7 +536,9 @@
         lastCatInput = felineInheritanceInput(state);
         lastCatEngine = window.HerdHarborFelineGenetics;
       }
-      if (message) toast(message, "success");
+      if (result.outboxRecoveryPending) {
+        toast("Saved on this device, but pending cloud edits require recovery. Export a safety backup before continuing.", "error");
+      } else if (message) toast(message, "success");
       return true;
     } catch (error) {
       // The canonical transaction is authoritative. A post-commit cache
@@ -1103,6 +1180,7 @@
     if (!next?.profile || !String(next.profile.operationName || "").trim()) return false;
     state = next;
     lastSavedRaw = canonicalStateStore?.getRaw?.() || "";
+    pendingSameTabCloudReplacement = null;
     document.getElementById("hh-local-state-recovery")?.remove();
     if (!runtimeInitialized) initialize();
     showApp();
@@ -3757,6 +3835,7 @@
     $("#modal-backdrop").setAttribute("aria-hidden", "true");
     document.body.classList.remove("modal-open");
     $("#modal-content").innerHTML = "";
+    if (adoptSameTabCloudReplacement() && runtimeInitialized) renderCurrentView();
   }
 
   function field(label, name, value = "", required = false, type = "text") {
@@ -4127,23 +4206,9 @@
   }
 
   async function clearData() {
-    if (!confirm("Clear every local HerdHarbor record on this device?")) return;
-    if (!confirm("This cannot be undone unless you exported a backup. Continue?")) return;
-    const cleared = canonicalStateStore?.clear?.({ source: "local", reason: "user-cleared-local-data" });
-    if (!cleared?.ok) {
-      toast("HerdHarbor could not durably record the clear operation on this device.", "error");
-      return;
-    }
-    lastSavedRaw = cleared.rawValue || "{}";
-    await new Promise((resolve) => {
-      if (!window.indexedDB) return resolve();
-      const request = indexedDB.deleteDatabase(ATTACHMENT_DB);
-      request.onsuccess = request.onerror = request.onblocked = () => resolve();
-    });
-    state = structuredClone(defaultState);
-    currentRoute = "dashboard";
-    showOnboarding();
-    toast("Local data cleared.");
+    // No local or cloud writes, no attachment deletion, and no account change.
+    toast("Clear local data is temporarily disabled to protect your cloud records and pedigree documents.", "error");
+    return false;
   }
 
   window.HerdHarborApp = Object.freeze({
@@ -4180,6 +4245,7 @@
     prepareDocumentImage: (file) => prepareProfileImage(file, { maxDimension: 900, targetBytes: 140000 }),
     openRecordBirth: (breedingId) => openRecordBirth(breedingId)
   });
+  canonicalStateStore?.subscribe?.(onSameTabCloudReplacement);
   try { window.dispatchEvent(new CustomEvent("herdharbor:app-ready")); } catch {}
 
   initialize();

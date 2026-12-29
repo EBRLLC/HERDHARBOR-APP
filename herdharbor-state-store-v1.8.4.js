@@ -358,13 +358,46 @@
       return writeRecordVersions(ownerId, versions);
     }
 
+    function validateMutations(value, ownerId) {
+      const seen = new Set();
+      if (!Array.isArray(value) || value.some(entry => {
+        if (!isPlainObject(entry) || typeof entry.mutationId !== "string" ||
+            !entry.mutationId.trim() || seen.has(entry.mutationId) ||
+            entry.ownerId !== ownerId || typeof entry.domain !== "string" || !entry.domain.trim() ||
+            typeof entry.recordId !== "string" || !entry.recordId.trim() ||
+            !["create", "update", "delete"].includes(entry.operation) ||
+            !Number.isSafeInteger(entry.localRevision) || entry.localRevision < 1) return true;
+        seen.add(entry.mutationId);
+        return false;
+      })) throw new Error("Pending edits require recovery. Original queue retained.");
+      return value;
+    }
+
     function readOutbox(ownerId = activeOwnerId()) {
-      try {
-        const value = JSON.parse(storage.getItem(outboxKey(ownerId)) || "[]");
-        return Array.isArray(value) ? value.filter((entry) => entry && entry.mutationId) : [];
-      } catch {
-        return [];
+      const raw = storage.getItem(outboxKey(ownerId));
+      return validateMutations(raw === null ? [] : JSON.parse(raw), ownerId);
+    }
+
+    function assertRecoveryReady(ownerId = activeOwnerId()) {
+      recoverPreparedTransaction();
+      if (storage.getItem(PREPARED_TXN_KEY) !== null) {
+        throw new Error("A previous save requires recovery. Original records and pending edits retained.");
       }
+      readOutbox(ownerId);
+      return true;
+    }
+
+    function hasRecoveryBlock(ownerId = activeOwnerId()) {
+      try {
+        if (storage.getItem(PREPARED_TXN_KEY) !== null) return true;
+        readOutbox(ownerId);
+        return false;
+      } catch { return true; }
+    }
+
+    function getOutbox(ownerId = activeOwnerId()) {
+      assertRecoveryReady(ownerId);
+      return readOutbox(ownerId);
     }
 
     function writeOutbox(ownerId, mutations) {
@@ -377,7 +410,7 @@
       const current = readOutbox(ownerId);
       const byId = new Map(current.map((entry) => [entry.mutationId, entry]));
       mutations.forEach((entry) => {
-        if (entry?.mutationId) byId.set(entry.mutationId, cloneJson(entry, entry));
+        if (entry?.mutationId && !byId.has(entry.mutationId)) byId.set(entry.mutationId, cloneJson(entry, entry));
       });
       const next = [...byId.values()].sort((left, right) =>
         Number(left.localRevision || 0) - Number(right.localRevision || 0) ||
@@ -471,33 +504,39 @@
     }
 
     function recoverPreparedTransaction() {
-      let transaction;
       try {
-        transaction = JSON.parse(storage.getItem(PREPARED_TXN_KEY) || "null");
-      } catch {
-        transaction = null;
-      }
-      if (!transaction || !transaction.nextChecksum) return false;
-
-      const currentRaw = getRaw();
-      if (currentRaw && checksumText(currentRaw) === transaction.nextChecksum) {
-        const ownerId = String(transaction.ownerId || "local");
-        const revision = Math.max(getRevision(ownerId), Number(transaction.revision || 0));
-        try {
-          storage.setItem(revisionKey(ownerId), String(revision));
-          appendOutbox(ownerId, Array.isArray(transaction.mutations) ? transaction.mutations : []);
-          storage.removeItem(PREPARED_TXN_KEY);
-          void mirrorOutboxEntries(transaction.mutations || []);
-          return true;
-        } catch {
+        const preparedRaw = storage.getItem(PREPARED_TXN_KEY);
+        if (preparedRaw === null) return false;
+        const transaction = JSON.parse(preparedRaw);
+        if (!isPlainObject(transaction) || transaction.schemaVersion !== 1 ||
+            typeof transaction.ownerId !== "string" || transaction.ownerId !== activeOwnerId() ||
+            !Number.isSafeInteger(transaction.revision) || transaction.revision < 1 ||
+            typeof transaction.nextChecksum !== "string") return false;
+        const ownerId = transaction.ownerId;
+        validateMutations(transaction.mutations, ownerId);
+        const currentRaw = storage.getItem(STATE_KEY) || "";
+        const checksum = checksumText(currentRaw);
+        if (checksum !== transaction.nextChecksum) {
+          // Even a matching predecessor could belong to a writer in another
+          // tab between its journal and snapshot writes. Recovery may not
+          // discard that preparation without exclusive writer ownership.
+          // The originating commit still cleans up its own failed preparation.
           return false;
         }
-      }
-
-      try {
+        const revision = Math.max(getRevision(ownerId), transaction.revision);
+        storage.setItem(revisionKey(ownerId), String(revision));
+        appendOutbox(ownerId, transaction.mutations);
+        if (storage.getItem(PREPARED_TXN_KEY) !== preparedRaw ||
+            (storage.getItem(STATE_KEY) || "") !== currentRaw ||
+            activeOwnerId() !== ownerId) return false;
         storage.removeItem(PREPARED_TXN_KEY);
-      } catch {}
-      return false;
+        void mirrorOutboxEntries(transaction.mutations);
+        return true;
+      } catch {
+        // The caller must check whether the journal still exists before any
+        // subsequent commit, replacement, acknowledgement or cloud drain.
+        return false;
+      }
     }
 
     function commit(nextState, commitOptions = {}) {
@@ -509,13 +548,15 @@
         previousRaw = storage.getItem(STATE_KEY) || "";
         previousState = previousRaw ? safeParse(previousRaw) : {};
         if (!isPlainObject(previousState)) throw new Error("The saved workspace requires recovery.");
-        const pending = storage.getItem(outboxKey(String(commitOptions.ownerId || activeOwnerId())));
-        if (pending && !Array.isArray(JSON.parse(pending))) throw new Error("The pending edits require recovery.");
+        const owner = activeOwnerId();
+        if (commitOptions.ownerId && String(commitOptions.ownerId) !== owner) throw new Error("The workspace owner changed. Reload before saving.");
+        if (commitOptions.expectedRaw !== undefined && commitOptions.expectedRaw !== previousRaw) throw new Error("The workspace changed on another tab. Reload before saving.");
+        if (!isPlainObject(nextState)) throw new Error("The replacement workspace is invalid.");
+        assertRecoveryReady(owner);
       } catch (error) {
         return { ok: false, changed: false, error, mutations: [] };
       }
-      recoverPreparedTransaction();
-      const rawValue = JSON.stringify(nextState && typeof nextState === "object" ? nextState : {});
+      const rawValue = JSON.stringify(nextState);
       if (previousRaw === rawValue) {
         return {
           ok: true,
@@ -531,6 +572,7 @@
       const source = String(commitOptions.source || "local");
       const reason = String(commitOptions.reason || "state-save").slice(0, 160);
       const ownerId = String(commitOptions.ownerId || activeOwnerId());
+      const initialOwnerMarker = storage.getItem(ACTIVE_OWNER_KEY);
       const revision = getRevision(ownerId) + 1;
       const createdAt = now();
       // nextState is already the canonical in-memory object that produced
@@ -548,26 +590,61 @@
         ownerId,
         revision,
         createdAt,
+        previousChecksum: checksumText(previousRaw),
         nextChecksum: checksumText(rawValue),
         mutations
       };
 
+      const preparedRaw = JSON.stringify(transaction);
       try {
-        storage.setItem(PREPARED_TXN_KEY, JSON.stringify(transaction));
+        if (storage.getItem(PREPARED_TXN_KEY) !== null ||
+            (storage.getItem(STATE_KEY) || "") !== previousRaw || activeOwnerId() !== ownerId) {
+          throw new Error("The workspace changed during save. Reload before saving.");
+        }
+        storage.setItem(PREPARED_TXN_KEY, preparedRaw);
+        if (storage.getItem(PREPARED_TXN_KEY) !== preparedRaw ||
+            (storage.getItem(STATE_KEY) || "") !== previousRaw || activeOwnerId() !== ownerId) {
+          throw new Error("Another workspace save is in progress.");
+        }
         storage.setItem(STATE_KEY, rawValue);
       } catch (error) {
-        try { storage.removeItem(PREPARED_TXN_KEY); } catch {}
+        try {
+          if (storage.getItem(PREPARED_TXN_KEY) === preparedRaw &&
+              (storage.getItem(STATE_KEY) || "") === previousRaw && activeOwnerId() === ownerId) {
+            storage.removeItem(PREPARED_TXN_KEY);
+          }
+        } catch {}
         return { ok: false, changed: false, error, rawValue: previousRaw, previousRaw, revision: getRevision(ownerId), mutations: [] };
       }
 
       let outboxRecoveryPending = false;
+      let journalRemoved = false;
+      const sameWorkspace = () => (storage.getItem(STATE_KEY) || "") === rawValue &&
+        storage.getItem(ACTIVE_OWNER_KEY) === (ownerId === "local" ? initialOwnerMarker : ownerId);
+      const samePreparation = () => sameWorkspace() && storage.getItem(PREPARED_TXN_KEY) === preparedRaw;
+      const uncertainSave = () => ({
+        ok: false, changed: false, error: new Error("The workspace changed before save confirmation. Reload and recover before saving."),
+        outboxRecoveryPending: true, mutations: []
+      });
       try {
+        if (!samePreparation()) return uncertainSave();
         storage.setItem(revisionKey(ownerId), String(revision));
+        if (!samePreparation()) return uncertainSave();
         appendOutbox(ownerId, mutations);
+        if (!samePreparation()) return uncertainSave();
         storage.removeItem(PREPARED_TXN_KEY);
+        journalRemoved = true;
       } catch {
         outboxRecoveryPending = true;
       }
+
+      // A metadata failure is recoverable success only while our snapshot,
+      // owner and recovery journal still match. A concurrent replacement is
+      // not a successful save: do not notify or mirror a stale mutation.
+      try {
+        if (!sameWorkspace() ||
+            storage.getItem(PREPARED_TXN_KEY) !== (journalRemoved ? null : preparedRaw)) return uncertainSave();
+      } catch { return uncertainSave(); }
 
       void mirrorOutboxEntries(mutations);
       const detail = Object.freeze({
@@ -586,16 +663,29 @@
     }
 
     function replaceRaw(rawValue, replaceOptions = {}) {
-      recoverPreparedTransaction();
       const source = String(replaceOptions.source || "cloud");
       const reason = String(replaceOptions.reason || "compatibility-replace").slice(0, 160);
-      const previousRaw = getRaw();
+      let previousRaw;
+      let ownerId;
       try {
+        ownerId = activeOwnerId();
+        const ownerMarker = storage.getItem(ACTIVE_OWNER_KEY);
+        previousRaw = storage.getItem(STATE_KEY) || "";
+        assertRecoveryReady(ownerId);
+        if ((replaceOptions.ownerId !== undefined && replaceOptions.ownerId !== ownerId) ||
+            (replaceOptions.expectedRaw !== undefined && replaceOptions.expectedRaw !== previousRaw) ||
+            (storage.getItem(STATE_KEY) || "") !== previousRaw || storage.getItem(ACTIVE_OWNER_KEY) !== ownerMarker) {
+          throw new Error("The workspace changed before cloud replacement.");
+        }
         if (rawValue === null || rawValue === undefined || rawValue === "") {
           storage.removeItem(STATE_KEY);
         } else {
-          if (!safeParse(String(rawValue))) throw new Error("Compatibility snapshot must be valid JSON state.");
+          if (!isPlainObject(safeParse(String(rawValue)))) throw new Error("Compatibility snapshot must be a valid JSON object.");
           storage.setItem(STATE_KEY, String(rawValue));
+        }
+        if (storage.getItem(ACTIVE_OWNER_KEY) !== ownerMarker ||
+            (storage.getItem(STATE_KEY) || "") !== (rawValue == null || rawValue === "" ? "" : String(rawValue))) {
+          throw new Error("The workspace changed during cloud replacement.");
         }
       } catch (error) {
         return { ok: false, changed: false, error, rawValue: previousRaw, previousRaw };
@@ -605,8 +695,8 @@
         notify(Object.freeze({
           source,
           reason,
-          ownerId: activeOwnerId(),
-          revision: getRevision(),
+          ownerId,
+          revision: getRevision(ownerId),
           rawValue: nextRaw,
           previousRaw,
           mutations: Object.freeze([]),
@@ -617,12 +707,10 @@
       return { ok: true, changed: nextRaw !== previousRaw, rawValue: nextRaw, previousRaw };
     }
 
-    function clear(clearOptions = {}) {
-      return commit({}, {
-        ...clearOptions,
-        source: clearOptions.source || "local",
-        reason: clearOptions.reason || "state-clear"
-      });
+    function clear() {
+      // Device eviction must never be modeled as record deletion. Keep this
+      // API disabled until a verified account-scoped reset is implemented.
+      return { ok: false, changed: false, error: new Error("Local reset is disabled to protect cloud records and attachments."), mutations: [] };
     }
 
     function subscribe(listener) {
@@ -634,6 +722,7 @@
     function acknowledgeMutations(mutationIds, ownerId = activeOwnerId()) {
       const ids = new Set((Array.isArray(mutationIds) ? mutationIds : [mutationIds]).filter(Boolean).map(String));
       if (!ids.size) return false;
+      assertRecoveryReady(ownerId);
       const current = readOutbox(ownerId);
       const next = current.filter((entry) => !ids.has(String(entry.mutationId)));
       if (next.length === current.length) return false;
@@ -650,6 +739,7 @@
     // the mutations until the worker confirms a CAS write or matching read.
     function resumeConflict(mutationId, ownerId, restoreVersion = null) {
       if (activeOwnerId() !== ownerId) return false;
+      assertRecoveryReady(ownerId);
       const rows = readOutbox(ownerId);
       const target = rows.find(m => m.mutationId === mutationId && m.retryState === "conflict");
       if (!target) return false;
@@ -667,6 +757,7 @@
     }
 
     function markMutationRetry(mutationId, retry = {}, ownerId = activeOwnerId()) {
+      assertRecoveryReady(ownerId);
       const current = readOutbox(ownerId);
       let changed = false;
       const next = current.map((entry) => {
@@ -691,7 +782,7 @@
     }
 
     function load() {
-      recoverPreparedTransaction();
+      assertRecoveryReady();
       return getState();
     }
 
@@ -711,7 +802,9 @@
       replaceRaw,
       compatibilitySnapshot: getRaw,
       subscribe,
-      getOutbox: readOutbox,
+      getOutbox,
+      assertRecoveryReady,
+      hasRecoveryBlock,
       acknowledgeMutation,
       acknowledgeMutations,
       markMutationRetry,
