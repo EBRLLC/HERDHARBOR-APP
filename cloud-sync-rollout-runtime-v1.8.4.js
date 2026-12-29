@@ -934,7 +934,7 @@
       }
 
       assertContextCurrent(ctx);
-      const primed = await ctx.worker.primeBaseline({ force: true });
+      const primed = await ctx.worker.primeBaseline({ force: true, verifiedRead: read });
       assertContextCurrent(ctx);
       if (!primed?.ok) {
         const result = Object.freeze({
@@ -958,6 +958,7 @@
         snapshot: read.snapshot,
         generation: read.generation,
         checksum: read.checksum,
+        baselineAdoptionPending: primed.adoptionPending === true,
         checkpointStale: read.checkpointStale === true
       });
     }
@@ -1112,8 +1113,12 @@
       }
 
       assertContextCurrent(ctx);
-      await ctx.worker.primeBaseline({ force: true });
+      const primed = await ctx.worker.primeBaseline({ force: true, verifiedRead: read });
       assertContextCurrent(ctx);
+      if (!primed?.ok || beforeRevision !== Number(stateStore.getRevision?.(ctx.userId) || 0) ||
+          stateStore.getOutbox(ctx.userId).length > 0) {
+        return Object.freeze({ ok: false, skipped: true, stage, reason: primed?.reason || "local-change-during-normalized-refresh", source: null });
+      }
       emit("normalized-refresh-ready", { stage, ok: true });
       return Object.freeze({
         ok: true,
@@ -1123,8 +1128,18 @@
         snapshot: read.snapshot,
         generation: read.generation,
         checksum: read.checksum,
+        baselineAdoptionPending: primed.adoptionPending === true,
         checkpointStale: read.checkpointStale === true
       });
+    }
+
+    async function confirmBaselineAdoption(read) {
+      const ctx = await ensureContext();
+      if (!ctx) return { ok: false, reason: "not-eligible" };
+      assertContextCurrent(ctx);
+      const result = await ctx.worker.confirmBaselineAdoption({ generation: read?.generation, checksum: read?.checksum });
+      assertContextCurrent(ctx);
+      return result;
     }
 
     async function promoteToNormalized() {
@@ -1537,6 +1552,7 @@
       syncNormalizedNow,
       reviewRecord,
       refreshAuthoritative,
+      confirmBaselineAdoption,
       isNormalizedAuthority,
       validateNow,
       promoteToDualWrite,

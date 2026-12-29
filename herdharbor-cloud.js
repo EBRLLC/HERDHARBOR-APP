@@ -2519,7 +2519,10 @@
           setSyncState("Saved to cloud", "success");
           return true;
         }
-        setSyncState("Normalized cloud save is pending; local changes remain protected.", "error");
+        const baselineBlocked = /baseline-(recovery|required|adoption|local|generation|verified)/.test(String(result?.reason || ""));
+        setSyncState(baselineBlocked
+          ? "Cloud save paused: a trustworthy record baseline is missing or unconfirmed. Export a safety backup and recover before syncing; pending edits were retained."
+          : "Normalized cloud save is pending; local changes remain protected.", "error");
         return false;
       } catch (error) {
         if (!syncAccountCurrent()) return false;
@@ -2737,6 +2740,10 @@
           return false;
         }
         if (activeRaw && sameState(activeRaw, remoteRaw)) {
+          if (result.baselineAdoptionPending) {
+            const adopted = await normalizedRollout.confirmBaselineAdoption(result);
+            if (!stillCurrent() || !adopted?.ok || hasPendingCloudMutations(userId)) return false;
+          }
           recordVerifiedNormalizedSync(userId);
           setSyncState("Saved to cloud", "success");
           return false;
@@ -2775,6 +2782,14 @@
         if (setActiveUserData(userId, deviceCloudRaw, "normalized-cloud-state-replace") !== true) {
           setSyncState("Normalized cloud refresh could not store the verified device copy.", "error");
           return false;
+        }
+        if (result.baselineAdoptionPending) {
+          const adopted = await normalizedRollout.confirmBaselineAdoption(result);
+          if (!stillCurrent()) return false;
+          if (!adopted?.ok || hasPendingCloudMutations(userId)) {
+            setSyncState("Cloud records were loaded, but the synchronization baseline requires recovery. Pending local records remain protected.", "error");
+            return false;
+          }
         }
         safeStorageRemove(dirtyKey(userId));
         recordVerifiedNormalizedSync(userId);
@@ -4319,7 +4334,15 @@
       }
 
       if (!hydrationInputCurrent()) return deferHydrationForNewEdit();
-      setActiveUserData(userId, deviceCloudRaw, "normalized-authority-hydration");
+      if (setActiveUserData(userId, deviceCloudRaw, "normalized-authority-hydration") !== true) return deferHydrationForNewEdit();
+      if (rolloutDecision.baselineAdoptionPending) {
+        const adopted = await normalizedRollout.confirmBaselineAdoption(rolloutDecision);
+        if (!isCurrentHydration()) return staleHydration();
+        if (!adopted?.ok || canonicalStateStore.getOutbox(userId).length > 0) {
+          showAccountBoundaryRecovery("Cloud records were loaded but the synchronization baseline could not be confirmed. Local records remain protected; retry account recovery.");
+          return Object.freeze({ ok: false, reason: "normalized-baseline-adoption-failed" });
+        }
+      }
       safeStorageRemove(dirtyKey(userId));
       recordVerifiedNormalizedSync(userId);
       pendingSync = null;

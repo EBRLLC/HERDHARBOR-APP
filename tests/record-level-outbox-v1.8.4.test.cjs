@@ -1197,3 +1197,124 @@ test("compatible merge retries after local replacement failure without losing th
   assert.equal(h.recordStore.rowForLogical("animals", "a1").payload.value.name, "Local name");
   assert.equal(h.recordStore.rowForLogical("animals", "a1").payload.value.weight, 4.4);
 });
+
+
+test("Phase 04: a newer local revision is rebased on the compatible merged value before CAS baseline advancement", async () => {
+  const h = await createHarness(animalState());
+  h.recordStore.manifest.cutover_stage = "normalized";
+  const local = h.state();
+  local.animals[0].name = "Local Judy";
+  h.save(local);
+  h.recordStore.remoteEdit("animals", "a1", payload => { payload.value.weight = 4.4; });
+  h.recordStore.beforeApply = () => {
+    h.recordStore.beforeApply = () => {
+      const newer = h.state();
+      newer.animals[0].name = "Later Judy";
+      h.save(newer);
+    };
+  };
+  const first = await h.worker.drain();
+  assert.equal(first.ok, true);
+  assert.equal(h.outbox().length, 1);
+  assert.equal(h.state().animals[0].name, "Later Judy");
+  assert.equal(h.state().animals[0].weight, 4.4);
+  const second = await h.worker.drain();
+  assert.equal(second.ok, true);
+  assert.equal(h.outbox().length, 0);
+  assert.equal(h.recordStore.rowForLogical("animals", "a1").payload.value.name, "Later Judy");
+  assert.equal(h.recordStore.rowForLogical("animals", "a1").payload.value.weight, 4.4);
+});
+
+test("Phase 04: missing baseline with queued offline edits never primes from newer remote state", async () => {
+  const h = await createHarness(animalState(), { prime: false });
+  h.recordStore.manifest.cutover_stage = "normalized";
+  const local = h.state();
+  local.animals[0].name = "Offline Judy";
+  h.save(local);
+  h.recordStore.remoteEdit("animals", "a1", payload => { payload.value.weight = 4.4; });
+  const result = await h.worker.drain();
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, "baseline-recovery-required");
+  assert.equal(h.outbox().length, 1);
+  assert.equal(h.recordStore.calls.length, 0);
+  assert.equal(h.recordStore.rowForLogical("animals", "a1").payload.value.weight, 4.4);
+  assert.equal(h.state().animals[0].name, "Offline Judy");
+  assert.equal(await h.baselineStore.getMeta(Normalizer.namespace), null);
+});
+
+test("Phase 04: a local edit during forced baseline download preserves the historical ancestor", async () => {
+  const h = await createHarness(animalState());
+  h.recordStore.manifest.cutover_stage = "normalized";
+  const list = h.recordStore.list.bind(h.recordStore);
+  let intercepted = false;
+  h.recordStore.list = async (...args) => {
+    if (!intercepted) {
+      intercepted = true;
+      const local = h.state();
+      local.animals[0].name = "Offline Judy";
+      h.save(local);
+      h.recordStore.remoteEdit("animals", "a1", payload => { payload.value.weight = 4.4; });
+    }
+    return list(...args);
+  };
+  const prime = await h.worker.primeBaseline({ force: true });
+  assert.equal(prime.ok, false);
+  assert.equal(prime.reason, "baseline-local-state-changed");
+  const historical = await h.baselineStore.get(Normalizer.namespace,h.recordStore.rowForLogical("animals","a1").record_id);
+  assert.equal(historical.record_version, 1);
+  const result = await h.worker.drain();
+  assert.equal(result.ok, true);
+  assert.equal(h.outbox().length, 0);
+  assert.equal(h.recordStore.rowForLogical("animals", "a1").payload.value.name, "Offline Judy");
+  assert.equal(h.recordStore.rowForLogical("animals", "a1").payload.value.weight, 4.4);
+});
+
+test("Phase 04: a verified remote refresh stages but cannot use an unadopted baseline", async () => {
+  const h = await createHarness(animalState());
+  h.recordStore.manifest.cutover_stage = "normalized";
+  h.recordStore.remoteEdit("animals", "a1", payload => { payload.value.weight = 4.4; });
+  const rows = await h.recordStore.list(Normalizer.namespace, { includeDeleted: true });
+  const read = { ...Normalizer.reassembleAuthoritativeSnapshotWithMetadata(rows), source: "normalized", generation: h.recordStore.manifest.sync_generation };
+  const prime = await h.worker.primeBaseline({ force: true, verifiedRead: read });
+  assert.equal(prime.ok, true);
+  assert.equal(prime.adoptionPending, true);
+  assert.equal((await h.baselineStore.getMeta(Normalizer.namespace)).primed, false);
+  const failed = await h.worker.confirmBaselineAdoption(read);
+  assert.equal(failed.ok, false);
+  const local = h.state();
+  local.animals[0].name = "Edited before adoption";
+  h.save(local);
+  const result = await h.worker.drain();
+  assert.equal(result.ok, false);
+  assert.equal(h.outbox().length, 1);
+  assert.equal(h.recordStore.calls.length, 0);
+  assert.equal(h.recordStore.rowForLogical("animals", "a1").payload.value.weight, 4.4);
+});
+
+test("Phase 04: verified snapshot adoption activates the matching baseline and permits subsequent local edits", async () => {
+  const h = await createHarness(animalState());
+  h.recordStore.manifest.cutover_stage = "normalized";
+  h.recordStore.remoteEdit("animals", "a1", payload => { payload.value.weight = 4.4; });
+  const read = { ...Normalizer.reassembleAuthoritativeSnapshotWithMetadata(await h.recordStore.list(Normalizer.namespace)), source: "normalized", generation: h.recordStore.manifest.sync_generation };
+  assert.equal((await h.worker.primeBaseline({ force: true, verifiedRead: read })).adoptionPending, true);
+  assert.equal(h.stateStore.replaceRaw(JSON.stringify(read.snapshot)).ok, true);
+  assert.equal((await h.worker.confirmBaselineAdoption(read)).ok, true);
+  assert.equal((await h.baselineStore.getMeta(Normalizer.namespace)).primed, true);
+  const local = h.state();
+  local.animals[0].name = "After adoption";
+  h.save(local);
+  assert.equal((await h.worker.drain()).ok, true);
+  assert.equal(h.recordStore.rowForLogical("animals", "a1").payload.value.weight, 4.4);
+  assert.equal(h.recordStore.rowForLogical("animals", "a1").payload.value.name, "After adoption");
+});
+
+test("Phase 04: remote generation change between read and baseline fetch blocks activation", async () => {
+  const h = await createHarness(animalState());
+  h.recordStore.manifest.cutover_stage = "normalized";
+  const read = { ...Normalizer.reassembleAuthoritativeSnapshotWithMetadata(await h.recordStore.list(Normalizer.namespace)), source: "normalized", generation: h.recordStore.manifest.sync_generation };
+  h.recordStore.remoteEdit("animals", "a1", payload => { payload.value.weight = 4.4; });
+  const prime = await h.worker.primeBaseline({ force: true, verifiedRead: read });
+  assert.equal(prime.ok, false);
+  assert.equal(prime.reason, "baseline-verified-read-changed");
+  assert.equal((await h.baselineStore.getMeta(Normalizer.namespace)).generation, 0);
+});
