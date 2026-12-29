@@ -9,7 +9,7 @@ const read=p=>readFileSync(join(dir,p),"utf8");
 const cloud=read("herdharbor-cloud.js"),app=read("herdharbor-app-runtime.js"),index=read("index.html");
 const slice=(s,a,b)=>{const i=s.indexOf(a),j=s.indexOf(b,i);assert.ok(i>=0&&j>i);return s.slice(i,j);};
 const auth=slice(cloud,"  function buildAuthRoot()","  let authOnlyRecoveryOwner");
-const onboarding=slice(app,"  function handleOnboarding(event)","  function observeExternalRoute(");
+const onboarding=slice(app,"  function handleOnboarding(event)","  function bindRouteHistory(");
 const form=slice(index,'<form id="onboarding-form"','    </div>\n  </section>');
 const js=`
 let session=null,recoveryMode=false,ready=false,throwSignup=false,signupCount=0,resendCount=0,signupArgs=null,signInError=null,wait=null,release=null,mode="";

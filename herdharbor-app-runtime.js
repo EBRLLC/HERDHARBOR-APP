@@ -100,8 +100,8 @@
     const route = String(value || "").replace(/^#/, "");
     if (/^(?:animal\/[^/]+(?:\/[^/]+)?|shows|standards)$/.test(route)) return { route, external: true };
     // GoTrue / OAuth owns callback and recovery fragments. Never rewrite them.
-    if (/(?:^|[?&])(?:access_token|refresh_token|token_hash|error|error_description|code|type|provider_token|provider_refresh_token)=/i.test(route) ||
-        /^(?:recovery|reset-password|auth\/|callback)(?:$|[/?&])/i.test(route)) return { route, protected: true };
+    if (/(?:^|[?&])(?:access_token|refresh_token|token_hash|token|token_type|expires_at|expires_in|error|error_code|error_description|code|type|provider_token|provider_refresh_token)=/i.test(route) ||
+        /^(?:recovery|reset-password|auth|callback)(?:$|[/?&])/i.test(route)) return { route, protected: true };
     return { route: coreRoutes.has(route) ? route : "dashboard", invalid: !coreRoutes.has(route) };
   }
   const requestedRoute = classifyRoute(window.location.hash);
@@ -1155,9 +1155,7 @@
     $("#onboarding-form").addEventListener("submit", handleOnboarding);
     $("#menu-button").addEventListener("click", () => $("#sidebar").classList.toggle("open"));
     bindSharedModalEvents();
-    window.addEventListener("hashchange", reconcileLocation);
-    window.addEventListener("popstate", reconcileLocation);
-    document.addEventListener("herdharbor:external-route", reconcileLocation);
+    bindRouteHistory();
     $("#theme-toggle").addEventListener("click", toggleTheme);
     $("#sidebar-collapse").addEventListener("click", toggleSidebarCollapse);
     $("#feedback-button").addEventListener("click", openFeedbackForm);
@@ -1273,7 +1271,7 @@
     const locationRoute = classifyRoute(window.location.hash);
     if (locationRoute.external || locationRoute.protected) {
       // External modules render their own view; auth callbacks retain the URL.
-      if (!$(".view.active")) navigate("dashboard", { history: "none", force: true });
+      if (locationRoute.protected || !$(".view.active")?.innerHTML?.trim()) navigate("dashboard", { history: "none", force: true });
       if (locationRoute.external) {
         observeExternalRoute(locationRoute.route);
         // Hydration can finish after an extension's initial locked-state check.
@@ -1318,6 +1316,27 @@
     if(window.HerdHarborApp.commitState(candidate,"Workspace created.")!==true)return false;
     showApp();
     return true;
+  }
+
+  function bindRouteHistory() {
+    window.addEventListener("hashchange", reconcileLocation);
+    window.addEventListener("popstate", reconcileLocation);
+    document.addEventListener("herdharbor:external-route", reconcileLocation);
+    // Cloud hydration can show the shell before removing the auth lock.
+    // Give the extension route owners another opportunity after unlock.
+    if (typeof window.MutationObserver === "function") {
+      const element = document.documentElement;
+      let wasLocked = element.classList.contains("hh-auth-locked");
+      const observer = new window.MutationObserver(() => {
+        const locked = element.classList.contains("hh-auth-locked");
+        const unlocked = wasLocked && !locked;
+        wasLocked = locked;
+        if (unlocked && state.profile && classifyRoute(window.location.hash).external) {
+          window.dispatchEvent(new Event("hashchange"));
+        }
+      });
+      observer.observe(element, { attributes: true, attributeFilter: ["class"] });
+    }
   }
 
   function observeExternalRoute(route) {

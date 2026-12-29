@@ -193,3 +193,29 @@ test("F006 dirty cancel/Escape preserve editor if rejected; saved and forced acc
  assert.match(read("shows-v1.6.1.js"),/addEventListener\('click',\(\)=>closeModal\("cancel"\)\)/);
  assert.match(app,/event.target.id === "modal-backdrop"\) closeModal\("dismiss"\)/);
 });
+
+test("F002 extension deep link is re-dispatched after hydration unlock",()=>{
+ const classes=cls("hh-auth-locked"),events=[];
+ let callback,options;
+ const doc={documentElement:{classList:classes},addEventListener(){}};
+ const win={location:{hash:"#shows"},addEventListener(){},dispatchEvent:e=>events.push(e.type),
+   MutationObserver:class {constructor(fn){callback=fn;}observe(_element,opts){options=opts;}}};
+ const code=classification+slice(app,"  function bindRouteHistory()","  function observeExternalRoute(");
+ vm.runInNewContext(code+";bindRouteHistory();",{document:doc,window:win,state:{profile:{}},reconcileLocation(){},Event:class{constructor(type){this.type=type;}}});
+ assert.deepEqual(Array.from(options.attributeFilter),["class"]);
+ callback(); assert.deepEqual(events,[]);
+ classes.remove("hh-auth-locked");callback();assert.deepEqual(events,["hashchange"]);
+ callback();assert.deepEqual(events,["hashchange"]);
+});
+test("F003 draft resume preflight allows uncontested attachments and rejects obsolete intent",async()=>{
+ const code=slice(app,"  let dialogIntent =","  let symptomView")+slice(app,"  async function openPedigreeImport(","    let currentStep")+"return sourceDocument; }";
+ for (const superseded of [false,true]) {
+   const wait=deferred(),toasts=[];
+   const state={animals:[{id:"a"}],pedigreeDrafts:[{id:"draft",sourceDocument:{attachmentStored:true}}]};
+   const api=vm.runInNewContext(code+";({openPedigreeImport,invalidateDialogIntent})",{state,accountEpoch:0,lastSavedRaw:"saved",window:{},toast:m=>toasts.push(m),getPedigreeAttachment:()=>wait.promise});
+   const result=api.openPedigreeImport("a","draft");
+   if(superseded)api.invalidateDialogIntent();
+   const attachment={dataUrl:"data:image/png;base64,abc"};wait.resolve(attachment);
+   assert.equal(await result,superseded?undefined:attachment);assert.deepEqual(toasts,[]);
+ }
+});

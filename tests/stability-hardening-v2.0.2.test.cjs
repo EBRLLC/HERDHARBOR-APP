@@ -33,7 +33,7 @@ function environment(initial = {}) {
   const document = emitter({ baseURI: "https://app.herdharbor.com/", readyState: "loading", scripts,
     createElement: node, getElementById: id => elements.get(id) || null,
     querySelector: selector => elements.get(selector.replace(/^#/, "")) || null, querySelectorAll: () => [] });
-  document.head = document.body = { appendChild(value) { if (value.tagName === "SCRIPT") scripts.push(value); if (value.id) elements.set(value.id, value); } };
+  document.head = document.body = { classList: { add() {}, remove() {}, contains() { return false; } }, appendChild(value) { if (value.tagName === "SCRIPT") scripts.push(value); if (value.id) elements.set(value.id, value); } };
   document.documentElement = { dataset: {} };
   const window = emitter({ location: { href: document.baseURI, hash: "", reload() {} }, localStorage: storage,
     setTimeout(fn, delay) { timers.set(++timerId, { fn, delay }); return timerId; }, clearTimeout: id => timers.delete(id),
