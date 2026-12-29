@@ -129,3 +129,14 @@ test("Phase 05 concurrent grouped CAS and legacy writes use the manifest fence",
    assert.equal(clean.status,0,clean.stderr);
  }
 });
+
+test("Phase 05 single CAS and revision-only shadow batch use the same manifest-first contract",()=>{
+ const single=definition("herdharbor_sync_apply_record_internal_v184");
+ assert.ok(single.indexOf("for update;")>single.indexOf("from public.herdharbor_sync_manifest"));
+ assert.ok(single.indexOf("for update;")<single.indexOf("update public.herdharbor_sync_records"));
+ const batch=definition("herdharbor_sync_apply_batch");
+ assert.match(batch,/for update nowait;[\s\S]*v_source_revision is distinct from v_live_revision/);
+ assert.match(batch,/v_stage_changed or v_source_changed then 1/);
+ const verify=definition("herdharbor_sync_mark_verified");
+ assert.ok(verify.indexOf("for update nowait;")<verify.indexOf("v_verified_at := greatest(pg_catalog.clock_timestamp(), v_live_revision)"));
+});

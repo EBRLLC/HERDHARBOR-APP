@@ -1,8 +1,9 @@
 -- Synthetic fixture only. The runner relocates the actual migration into pg_temp.
 -- No auth.users, hosted accounts, or public application rows are used.
 create temp table herdharbor_sync_manifest(
- user_id uuid primary key, cutover_stage text not null, sync_generation bigint not null,
- metadata jsonb not null, normalized_verified_at timestamptz, legacy_snapshot_updated_at timestamptz);
+ user_id uuid primary key, cutover_stage text not null default 'legacy', sync_generation bigint not null default 0,
+ metadata jsonb not null default '{}', normalized_verified_at timestamptz, legacy_snapshot_updated_at timestamptz,
+ schema_version integer not null default 2,last_backfill_at timestamptz);
 create temp table herdharbor_sync_records(
  user_id uuid, namespace text, record_id text, payload jsonb, payload_checksum text,
  record_version bigint not null default 1, deleted_at timestamptz,
@@ -73,8 +74,24 @@ begin
  end;
  if (select cutover_stage from pg_temp.herdharbor_sync_manifest where user_id=v)<>'dual_write'
  then raise exception 'TEST_STALE_ACTIVATION_SIDE_EFFECT'; end if;
- update pg_temp.herdharbor_sync_manifest set legacy_snapshot_updated_at=next_rev,normalized_verified_at=clock_timestamp() where user_id=v;
- result:=pg_temp.herdharbor_sync_activate_normalized_authority(3,'record-cas-v1','legacy-state',2,'record-authority-v1');
+ begin
+   perform pg_temp.herdharbor_sync_apply_batch('[]','[]',jsonb_build_object('expected_generation',3,'legacy_snapshot_updated_at',rev));
+   raise exception 'TEST_STALE_BATCH_ALLOWED';
+ exception when sqlstate '40001' then
+   if SQLERRM<>'HH_SYNC_LEGACY_REVISION_CHANGED' then raise; end if;
+ end;
+ begin
+   perform pg_temp.herdharbor_sync_mark_verified(3,'verified',1);
+   raise exception 'TEST_STALE_VERIFICATION_ALLOWED';
+ exception when sqlstate '40001' then
+   if SQLERRM<>'HH_SYNC_LEGACY_REVISION_CHANGED' then raise; end if;
+ end;
+ result:=pg_temp.herdharbor_sync_apply_batch('[]','[]',jsonb_build_object('expected_generation',3,'legacy_snapshot_updated_at',next_rev));
+ if (result->>'generation')::bigint<>4 or (select normalized_verified_at from pg_temp.herdharbor_sync_manifest where user_id=v) is not null
+ then raise exception 'TEST_REVISION_ONLY_BATCH_FAILED'; end if;
+ result:=pg_temp.herdharbor_sync_mark_verified(4,'verified',1);
+ if (result->>'verified_at')::timestamptz<next_rev then raise exception 'TEST_VERIFICATION_CLOCK_STALE'; end if;
+ result:=pg_temp.herdharbor_sync_activate_normalized_authority(4,'record-cas-v1','legacy-state',2,'record-authority-v1');
  if not (result->>'ok')::boolean then raise exception 'TEST_FRESH_ACTIVATION_FAILED'; end if;
  begin
    update pg_temp.herdharbor_user_data set app_state='{}' where user_id=v;
@@ -82,7 +99,7 @@ begin
  exception when sqlstate '55000' then
    if SQLERRM<>'HH_SYNC_LEGACY_WRITE_BLOCKED_AFTER_CUTOVER' then raise; end if;
  end;
- result:=pg_temp.herdharbor_sync_materialize_legacy_recovery('{"animals":[{"id":"later"}]}',4);
+ result:=pg_temp.herdharbor_sync_materialize_legacy_recovery('{"animals":[{"id":"later"}]}',5);
  if not (result->>'ok')::boolean or not (select (metadata->>'legacy_recovery_lock')::boolean from pg_temp.herdharbor_sync_manifest where user_id=v)
  then raise exception 'TEST_MIGRATED_RECOVERY_FAILED'; end if;
 end $phase05$;

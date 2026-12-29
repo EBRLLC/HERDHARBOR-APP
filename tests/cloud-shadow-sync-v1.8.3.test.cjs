@@ -101,7 +101,7 @@ function fakeAtomicStore(initialRows = [], initialManifest = null) {
       }
       if (manifestPatch.lastBackfillAt !== undefined) stagedManifest.last_backfill_at = manifestPatch.lastBackfillAt;
       if (manifestPatch.metadata !== undefined) stagedManifest.metadata = deepClone(manifestPatch.metadata);
-      if (mutationCount > 0) {
+      if (mutationCount > 0 || manifestPatch.normalizedVerifiedAt === null) {
         stagedManifest.normalized_verified_at = null;
         stagedManifest.metadata.verified_checksum = null;
         stagedManifest.metadata.last_shadow_verified_at = null;
@@ -477,6 +477,8 @@ test("Phase 05: equal shadow content with a newer server legacy revision refresh
   assert.equal(refreshed.puts,0);
   assert.equal(refreshed.tombstones,0);
   assert.equal(store._manifest().legacy_snapshot_updated_at,newRevision);
+  assert.equal(refreshed.generation,8);
+  assert.equal(store._manifest().normalized_verified_at,null);
   assert.equal((await controller.verifyAndRecord(fixture)).ok,true);
   assert.equal((await controller.sync(fixture,{legacySnapshotUpdatedAt:newRevision})).reason,"already-current");
 });

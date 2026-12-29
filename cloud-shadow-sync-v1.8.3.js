@@ -298,7 +298,8 @@
         last_shadow_puts: puts.length,
         last_shadow_tombstones: tombstones.length
       };
-      if (mutationCount > 0) {
+      const sourceChanged = Boolean(sourceRevision) && !revisionMatches;
+      if (mutationCount > 0 || sourceChanged) {
         nextMetadata.verified_checksum = null;
         nextMetadata.last_shadow_verified_at = null;
         nextMetadata.verification_record_count = null;
@@ -312,11 +313,11 @@
         lastBackfillAt: completedAt,
         metadata: nextMetadata
       };
-      if (mutationCount > 0) manifestPatch.normalizedVerifiedAt = null;
+      if (mutationCount > 0 || sourceChanged) manifestPatch.normalizedVerifiedAt = null;
 
       const batch = await store.applyBatch({ puts, tombstones, manifestPatch });
       const nextGeneration = strictNonNegativeInteger(batch?.generation);
-      const generationAdvanced = mutationCount > 0 || nextStage !== stage;
+      const generationAdvanced = mutationCount > 0 || nextStage !== stage || sourceChanged;
       const result = {
         skipped: false,
         stage: nextStage,
