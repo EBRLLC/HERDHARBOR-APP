@@ -54,6 +54,7 @@ function buildHarness({ remoteChecksum = "base-checksum", mergeResult = null } =
   let mergeCalls = 0;
 
   const stateStore = {
+    activeOwnerId() { return ownerId; },
     getOutbox() { return outbox; },
     getState() { return { tasks: [{ id: "task-1", title: "local-change" }] }; },
     acknowledgeMutations(ids) {

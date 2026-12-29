@@ -242,33 +242,42 @@
     // A new baseline is not an ancestor until this exact cloud snapshot has
     // been adopted on the device. In particular, an interrupted IDB replace
     // must never enable record CAS against an unadopted remote generation.
-    async function confirmBaselineAdoption({ generation, checksum } = {}) {
+    async function confirmBaselineAdoption({ generation, checksum, adopt = null } = {}) {
       const owner = stateStore.activeOwnerId();
       checkReviewOwner(owner);
       const meta = await baselineStore.getMeta(namespace);
       checkReviewOwner(owner);
-      if (meta?.primed && !meta.adoptionChecksum) {
-        return { ok: true, skipped: true, reason: "already-primed" };
-      }
-      if (!meta?.adoptionChecksum || meta.generation !== generation || meta.checksum !== checksum)
+      if (!meta || meta.generation !== generation || meta.checksum !== checksum ||
+          (!meta.primed && !meta.adoptionChecksum))
         return baselineBlocked("baseline-adoption-mismatch");
       const pending = stateStore.getOutbox(owner);
       const revision = stateStore.getRevision(owner);
+      if (pending.length || (!meta.primed && revision !== meta.adoptionRevision))
+        return baselineBlocked("baseline-adoption-pending", pending.length);
+      // Installation must be synchronous and fenced by the verified generation.
+      // A superseded read must not replace a newer adopted device snapshot.
+      if (adopt !== null) {
+        if (typeof adopt !== "function" || adopt() !== true) return baselineBlocked("baseline-adoption-deferred");
+        checkReviewOwner(owner);
+      }
       const raw = stateStore.getRaw();
       const current = () => {
         checkReviewOwner(owner);
         return stateStore.getRevision(owner) === revision && stateStore.getRaw() === raw && stateStore.getOutbox(owner).length === 0;
       };
-      if (pending.length || revision !== meta.adoptionRevision ||
-          comparableChecksum(stateStore.getState()) !== meta.adoptionChecksum)
-        return baselineBlocked("baseline-adoption-pending", pending.length);
+      if (!current() || (!meta.primed && comparableChecksum(stateStore.getState()) !== meta.adoptionChecksum))
+        return baselineBlocked("baseline-adoption-pending", stateStore.getOutbox(owner).length);
       const rows = await baselineStore.list(namespace);
       if (!current()) return baselineBlocked("baseline-local-state-changed", stateStore.getOutbox(owner).length);
       // Validate the rows and bind their confirmed versions to the adopted
       // snapshot. A different or damaged candidate cannot be activated.
       const reconstructed = normalizer.reassembleAuthoritativeSnapshotWithMetadata(rows);
-      if (reconstructed.checksum !== meta.checksum || comparableChecksum(reconstructed.snapshot) !== meta.adoptionChecksum)
+      const adoptedChecksum = comparableChecksum(reconstructed.snapshot);
+      if (reconstructed.checksum !== meta.checksum ||
+          (!meta.primed && adoptedChecksum !== meta.adoptionChecksum) ||
+          comparableChecksum(stateStore.getState()) !== adoptedChecksum)
         return baselineBlocked("baseline-adoption-mismatch");
+      if (meta.primed && !meta.adoptionChecksum) return { ok: true, skipped: true, reason: "already-primed" };
       for (const row of rows) {
         const identity = logicalIdentity(normalizer, row);
         const version = rowVersion(row);
@@ -372,19 +381,20 @@
       if (operation.role !== "primary" || operation.row?.payload?.kind === "array_manifest") return false;
       checkReviewOwner(mutation.ownerId);
       const newer = stateStore.getOutbox(mutation.ownerId).some((entry) =>
-        sameLogicalRecord(entry, mutation) && mutationRevision(entry) > processedRevision
+        entry.domain === mutation.domain && mutationRevision(entry) > processedRevision &&
+        (sameLogicalRecord(entry, mutation) || entry.recordId === "$section" || mutation.recordId === "$section")
       );
       const expectedRaw = stateStore.getRaw?.();
       const current = stateStore.getState?.();
       if (!current) throw new Error("Local workspace is unavailable after compatible merge.");
       const recordId = rowId(operation.row);
       let adoptedPayload = operation.row.payload;
-      if (newer) {
+      const currentRow = normalizer.mapLegacySnapshot(current).records.find(row => row.record_id === recordId);
+      if (!currentRow || !submittedOperation?.row?.payload) throw Object.assign(new Error("Compatible merge predecessor is unavailable locally."), { code: "HH_SYNC_CONFLICT_RETRY" });
+      if (newer || rowChecksum(currentRow) !== rowChecksum(submittedOperation.row)) {
         // A newer edit is based on the submitted local value, not the
         // merged remote value. Rebase it before advancing the CAS baseline.
-        const currentRow = normalizer.mapLegacySnapshot(current).records.find(row => row.record_id === recordId);
-        const rebased = currentRow && submittedOperation?.row?.payload &&
-          normalizer.mergeNormalizedPayload(submittedOperation.row.payload, currentRow.payload, adoptedPayload);
+        const rebased = normalizer.mergeNormalizedPayload(submittedOperation.row.payload, currentRow.payload, adoptedPayload);
         if (!rebased?.ok) throw Object.assign(new Error("Newer local edits require conflict reconciliation before the merge baseline can advance."), { code: "HH_SYNC_CONFLICT_RETRY" });
         adoptedPayload = rebased.value;
       }
@@ -1159,6 +1169,11 @@
       // refresh to recover an abandoned staged baseline without authorizing
       // a write. Any pending edit still requires a trustworthy ancestor.
       if (!stateStore.getOutbox(owner).length) {
+        // Preserve normal shadow/dual-write initialization on an unchanged
+        // workspace. A failed clean prime does not authorize any mutation,
+        // but can be followed by a verified authoritative read.
+        await primeBaseline();
+        checkReviewOwner(owner);
         const manifest = await recordStore.getManifest();
         checkReviewOwner(owner);
         if (!stateStore.getOutbox(owner).length) {

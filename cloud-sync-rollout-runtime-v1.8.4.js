@@ -958,6 +958,7 @@
         snapshot: read.snapshot,
         generation: read.generation,
         checksum: read.checksum,
+        baselineAdoptionRequired: true,
         baselineAdoptionPending: primed.adoptionPending === true,
         checkpointStale: read.checkpointStale === true
       });
@@ -1128,16 +1129,17 @@
         snapshot: read.snapshot,
         generation: read.generation,
         checksum: read.checksum,
+        baselineAdoptionRequired: true,
         baselineAdoptionPending: primed.adoptionPending === true,
         checkpointStale: read.checkpointStale === true
       });
     }
 
-    async function confirmBaselineAdoption(read) {
+    async function confirmBaselineAdoption(read, adopt = null) {
       const ctx = await ensureContext();
       if (!ctx) return { ok: false, reason: "not-eligible" };
       assertContextCurrent(ctx);
-      const result = await ctx.worker.confirmBaselineAdoption({ generation: read?.generation, checksum: read?.checksum });
+      const result = await ctx.worker.confirmBaselineAdoption({ generation: read?.generation, checksum: read?.checksum, adopt });
       assertContextCurrent(ctx);
       return result;
     }

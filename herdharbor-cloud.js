@@ -2779,17 +2779,18 @@
         }
         if (!stillCurrent()) return false;
 
-        if (setActiveUserData(userId, deviceCloudRaw, "normalized-cloud-state-replace") !== true) {
-          setSyncState("Normalized cloud refresh could not store the verified device copy.", "error");
-          return false;
-        }
-        if (result.baselineAdoptionPending) {
-          const adopted = await normalizedRollout.confirmBaselineAdoption(result);
+        const installVerifiedRefresh = () => stillCurrent() && !hasPendingCloudMutations(userId) &&
+          activeStateRaw() === activeRaw && setActiveUserData(userId, deviceCloudRaw, "normalized-cloud-state-replace") === true;
+        if (result.baselineAdoptionRequired || result.baselineAdoptionPending) {
+          const adopted = await normalizedRollout.confirmBaselineAdoption(result, installVerifiedRefresh);
           if (!stillCurrent()) return false;
           if (!adopted?.ok || hasPendingCloudMutations(userId)) {
-            setSyncState("Cloud records were loaded, but the synchronization baseline requires recovery. Pending local records remain protected.", "error");
+            setSyncState("Cloud refresh could not confirm the matching synchronization baseline. Pending local records remain protected.", "error");
             return false;
           }
+        } else if (!installVerifiedRefresh()) {
+          setSyncState("Normalized cloud refresh could not store the verified device copy.", "error");
+          return false;
         }
         safeStorageRemove(dirtyKey(userId));
         recordVerifiedNormalizedSync(userId);
@@ -4334,15 +4335,16 @@
       }
 
       if (!hydrationInputCurrent()) return deferHydrationForNewEdit();
-      if (setActiveUserData(userId, deviceCloudRaw, "normalized-authority-hydration") !== true) return deferHydrationForNewEdit();
-      if (rolloutDecision.baselineAdoptionPending) {
-        const adopted = await normalizedRollout.confirmBaselineAdoption(rolloutDecision);
+      const installVerifiedHydration = () => hydrationInputCurrent() &&
+        setActiveUserData(userId, deviceCloudRaw, "normalized-authority-hydration") === true;
+      if (rolloutDecision.baselineAdoptionRequired || rolloutDecision.baselineAdoptionPending) {
+        const adopted = await normalizedRollout.confirmBaselineAdoption(rolloutDecision, installVerifiedHydration);
         if (!isCurrentHydration()) return staleHydration();
         if (!adopted?.ok || canonicalStateStore.getOutbox(userId).length > 0) {
-          showAccountBoundaryRecovery("Cloud records were loaded but the synchronization baseline could not be confirmed. Local records remain protected; retry account recovery.");
+          showAccountBoundaryRecovery("Cloud records and the synchronization baseline could not be confirmed together. Local records remain protected; retry account recovery.");
           return Object.freeze({ ok: false, reason: "normalized-baseline-adoption-failed" });
         }
-      }
+      } else if (!installVerifiedHydration()) return deferHydrationForNewEdit();
       safeStorageRemove(dirtyKey(userId));
       recordVerifiedNormalizedSync(userId);
       pendingSync = null;

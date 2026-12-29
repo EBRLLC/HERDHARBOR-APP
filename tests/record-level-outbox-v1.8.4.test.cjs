@@ -1318,3 +1318,35 @@ test("Phase 04: remote generation change between read and baseline fetch blocks 
   assert.equal(prime.reason, "baseline-verified-read-changed");
   assert.equal((await h.baselineStore.getMeta(Normalizer.namespace)).generation, 0);
 });
+
+
+test("Phase 04: superseded staged candidate cannot install an older local snapshot", async () => {
+  const h = await createHarness(animalState());
+  h.recordStore.manifest.cutover_stage = "normalized";
+  const read = async () => ({ ...Normalizer.reassembleAuthoritativeSnapshotWithMetadata(await h.recordStore.list(Normalizer.namespace)), source: "normalized", generation: h.recordStore.manifest.sync_generation });
+  h.recordStore.remoteEdit("animals", "a1", payload => { payload.value.weight = 4.4; });
+  const older = await read();
+  assert.equal((await h.worker.primeBaseline({ force: true, verifiedRead: older })).adoptionPending, true);
+  h.recordStore.remoteEdit("animals", "a1", payload => { payload.value.weight = 5.1; });
+  const newer = await read();
+  assert.equal((await h.worker.primeBaseline({ force: true, verifiedRead: newer })).adoptionPending, true);
+  let installs = 0;
+  const install = candidate => () => { installs++; return h.stateStore.replaceRaw(JSON.stringify(candidate.snapshot)).ok; };
+  assert.equal((await h.worker.confirmBaselineAdoption({ ...older, adopt: install(older) })).ok, false);
+  assert.equal(installs, 0);
+  assert.equal((await h.worker.confirmBaselineAdoption({ ...newer, adopt: install(newer) })).ok, true);
+  assert.equal(installs, 1);
+  assert.equal(h.state().animals[0].weight, 5.1);
+  assert.equal((await h.worker.confirmBaselineAdoption({ ...older, adopt: install(older) })).ok, false);
+  assert.equal(installs, 1);
+  assert.equal(h.state().animals[0].weight, 5.1);
+});
+test("Phase 04: clean shadow initialization primes a matching baseline before subsequent edits", async () => {
+  const h = await createHarness(animalState(), { prime: false });
+  assert.equal((await h.worker.drain()).ok,true);
+  assert.equal((await h.baselineStore.getMeta(Normalizer.namespace)).primed,true);
+  const next=h.state();next.animals[0].weight=3.7;h.save(next);
+  const result=await h.worker.drain();
+  assert.equal(result.ok,true);assert.equal(h.outbox().length,0);
+  assert.equal(h.recordStore.rowForLogical("animals","a1").payload.value.weight,3.7);
+});
