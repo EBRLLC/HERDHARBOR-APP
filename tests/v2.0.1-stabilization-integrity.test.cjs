@@ -47,5 +47,7 @@ test("shared animal form applies mutation checks for Dog and non-Dog edits befor
  assert.match(source,/canineLineage\?\.validateMutation\?\.\(liveState\.animals/);
  assert.match(source,/canineLineage\?\.validateDeletion\?\.\(liveState\.animals/);
  assert.match(source,/if \(leavingDog\) delete nextAnimal\.canine/);
- assert.ok(source.indexOf("const mutationCheck")<source.indexOf("if (id) {\n          const currentAnimal"));
+ const check = source.indexOf("const mutationCheck");
+ const edit = source.search(/if \(id\) \{\s*const currentAnimal/);
+ assert.ok(check >= 0 && edit > check, "relationship validation precedes animal edit");
 });

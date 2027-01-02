@@ -245,6 +245,15 @@
         </form>
       `, "Animal record");
 
+      // The initiating editor owns its async work. Never rebind it to the
+      // workspace or form that happens to be active when preparation finishes.
+      const editorForm = $("#animal-form");
+      const dialogCurrent = deps.captureAnimalDialogContext?.() || (() => true);
+      const editorCurrent = () => Boolean(editorForm && editorForm.isConnected !== false &&
+        $("#animal-form") === editorForm && stateNow() === state && dialogCurrent());
+      let saveInFlight = false;
+      let saveCompleted = false;
+
       const photoInput = $("#animal-photo-file");
       const photoPreview = $("#animal-photo-preview");
       const photoStatus = $("#animal-photo-status");
@@ -313,6 +322,7 @@
       refreshBirthWeightFields();
 
       photoInput?.addEventListener("change", () => {
+        if (!editorCurrent() || saveCompleted) return;
         const file = photoInput.files?.[0];
         if (!file) return;
         const token = ++photoPreparationToken;
@@ -327,6 +337,7 @@
               background: "#ffffff"
             });
             if (token !== photoPreparationToken) return false;
+            if (!editorCurrent() || saveCompleted) return false;
             pendingPhotoData = prepared.dataUrl;
             pendingPhotoFileName = prepared.fileName;
             refreshPhotoPreview();
@@ -334,6 +345,7 @@
             return true;
           } catch (error) {
             if (token !== photoPreparationToken) return false;
+            if (!editorCurrent() || saveCompleted) return false;
             photoInput.value = "";
             if (photoStatus) photoStatus.textContent = error.message || "The photo could not be prepared.";
             deps.toast(photoStatus?.textContent || "The photo could not be prepared.", "error");
@@ -349,6 +361,7 @@
       });
 
       defaultButton?.addEventListener("click", () => {
+        if (!editorCurrent() || saveCompleted) return;
         photoPreparationToken += 1;
         photoPreparationPromise = null;
         pendingPhotoData = "";
@@ -361,141 +374,153 @@
       $("#animal-form")?.addEventListener("submit", async (event) => {
         event.preventDefault();
         const form = event.currentTarget;
+        if (saveInFlight || saveCompleted || !editorCurrent() || form !== editorForm) return;
+        saveInFlight = true;
+        const submitButton = form.querySelector?.('button[type="submit"]');
+        const wasDisabled = submitButton?.disabled;
+        if (submitButton) submitButton.disabled = true;
+        try {
+          const submittedPhotoToken = photoPreparationToken;
+          if (photoPreparationPromise) {
+            if (photoStatus) photoStatus.textContent = "Finishing photo preparation before saving…";
+            const prepared = await photoPreparationPromise;
+            if (!prepared) return;
+          }
+          if (!editorCurrent() || submittedPhotoToken !== photoPreparationToken) return;
 
-        if (photoPreparationPromise) {
-          if (photoStatus) photoStatus.textContent = "Finishing photo preparation before saving…";
-          const prepared = await photoPreparationPromise;
-          if (!prepared) return;
-        }
-
-        const liveState = stateNow();
-        const data = Object.fromEntries(new FormData(form));
-        data.breed = String(data.breed || "").trim();
-        if (globalThis.HerdHarborFelineIdentity203?.isCat(data.species)) {
-          const checked = globalThis.HerdHarborFelineIdentity203.readEditor(form, animal.feline);
-          if (!checked.valid) { deps.toast(checked.errors.join(" "), "error"); return; }
-          data.feline = checked.value;
-        }
-        if (globalThis.HerdHarborCavyIdentity203?.isCavy(data.species)) {
-          const checked = globalThis.HerdHarborCavyIdentity203.readEditor(form, animal.cavy);
-          if (!checked.valid) { deps.toast(checked.errors.join(" "), "error"); return; }
-          data.cavy = checked.value;
-        }
-        if (canineIdentity?.isDog(data.species)) {
-          const checked = canineIdentity.readEditor(form, animal.canine);
-          if (!checked?.valid) {
-            deps.toast((checked?.errors || ["Dog registration/title fields could not be validated."]).join(" "), "error");
+          const liveState = stateNow();
+          const data = Object.fromEntries(new FormData(form));
+          data.breed = String(data.breed || "").trim();
+          if (globalThis.HerdHarborFelineIdentity203?.isCat(data.species)) {
+            const checked = globalThis.HerdHarborFelineIdentity203.readEditor(form, animal.feline);
+            if (!checked.valid) { deps.toast(checked.errors.join(" "), "error"); return; }
+            data.feline = checked.value;
+          }
+          if (globalThis.HerdHarborCavyIdentity203?.isCavy(data.species)) {
+            const checked = globalThis.HerdHarborCavyIdentity203.readEditor(form, animal.cavy);
+            if (!checked.valid) { deps.toast(checked.errors.join(" "), "error"); return; }
+            data.cavy = checked.value;
+          }
+          if (canineIdentity?.isDog(data.species)) {
+            const checked = canineIdentity.readEditor(form, animal.canine);
+            if (!checked?.valid) {
+              deps.toast((checked?.errors || ["Dog registration/title fields could not be validated."]).join(" "), "error");
+              return;
+            }
+            data.canine = checked.value;
+            const candidate = { ...(id ? (liveState.animals || []).find(item => item.id === id) : {}), ...data, id: id || "__new_dog__" };
+          }
+          if (String(data.species || "").trim().toLowerCase() !== "cattle") {
+            data.earTagNumber = "";
+            data.earTagColor = "";
+          } else {
+            data.earTagNumber = String(data.earTagNumber || "").trim();
+            data.earTagColor = String(data.earTagColor || "").trim();
+          }
+          const askingPrice = data.askingPrice === "" ? NaN : Number(data.askingPrice);
+          if (data.askingPrice !== "" && (!Number.isFinite(askingPrice) || askingPrice < 0)) {
+            deps.toast("Asking price must be a valid amount of zero or more.", "error");
             return;
           }
-          data.canine = checked.value;
-          const candidate = { ...(id ? (liveState.animals || []).find(item => item.id === id) : {}), ...data, id: id || "__new_dog__" };
-        }
-        if (String(data.species || "").trim().toLowerCase() !== "cattle") {
-          data.earTagNumber = "";
-          data.earTagColor = "";
-        } else {
-          data.earTagNumber = String(data.earTagNumber || "").trim();
-          data.earTagColor = String(data.earTagColor || "").trim();
-        }
-        const askingPrice = data.askingPrice === "" ? NaN : Number(data.askingPrice);
-        if (data.askingPrice !== "" && (!Number.isFinite(askingPrice) || askingPrice < 0)) {
-          deps.toast("Asking price must be a valid amount of zero or more.", "error");
-          return;
-        }
-        data.askingPrice = Number.isFinite(askingPrice) ? askingPrice.toFixed(2) : "";
-        const birthWeight = data.birthWeight === "" ? NaN : Number(data.birthWeight);
-        const birthWeightOuncesValue = data.birthWeightOunces === "" ? 0 : Number(data.birthWeightOunces);
-        if (data.birthWeight !== "" && (!Number.isFinite(birthWeight) || birthWeight < 0)) {
-          deps.toast("Birth weight must be a valid amount of zero or more.", "error");
-          return;
-        }
-        if (data.birthWeightUnit === "lb+oz" && (!Number.isFinite(birthWeightOuncesValue) || birthWeightOuncesValue < 0 || birthWeightOuncesValue >= 16)) {
-          deps.toast("Birth weight ounces must be between 0 and less than 16.", "error");
-          return;
-        }
-        data.birthWeight = Number.isFinite(birthWeight) ? String(birthWeight) : "";
-        data.birthWeightUnit = ["lb", "lb+oz", "oz", "kg", "g"].includes(data.birthWeightUnit) ? data.birthWeightUnit : "lb";
-        data.birthWeightOunces = data.birthWeight && data.birthWeightUnit === "lb+oz" ? String(birthWeightOuncesValue) : "";
-        data.photoData = pendingPhotoData;
-        data.photoFileName = pendingPhotoFileName;
-
-        // Enforce child/parent integrity for every edit, not just Dog saves.
-        const previousAnimal = id ? (liveState.animals || []).find((record) => record.id === id) : null;
-        const proposedAnimal = { ...(previousAnimal || {}), ...data, id: id || "__new_dog__" };
-        const mutationCheck = canineLineage?.validateMutation?.(liveState.animals || [], proposedAnimal);
-        if (!mutationCheck?.valid) {
-          deps.toast((mutationCheck?.issues || ["Animal relationship validation is unavailable."]).join(" "), "error");
-          return;
-        }
-
-        const checkSharedIntegrity = nextAnimals => {
-          const integrity = root?.HerdHarborBreedingIntegrity203 ||
-            (typeof require === "function" ? require("./breeding-integrity-v2.0.3.js") : null);
-          const assessment = integrity?.validateMutation?.(liveState, { ...liveState, animals: nextAnimals });
-          if (assessment?.ok) return true;
-          deps.toast(assessment?.errors?.[0]?.detail || "Breeding integrity safeguards are unavailable.", "error");
-          return false;
-        };
-
-        // Breed suggestions and activity are also part of the attempted save.
-        // Restore both when persistence fails, not just the animal record.
-        const previousBreedMap = liveState.settings?.breedsBySpecies === undefined
-          ? undefined : { ...liveState.settings.breedsBySpecies };
-        const previousActivity = Array.isArray(liveState.activity)
-          ? liveState.activity.slice() : liveState.activity;
-        const rollbackAuxiliarySaveState = () => {
-          if (liveState.settings) {
-            if (previousBreedMap === undefined) delete liveState.settings.breedsBySpecies;
-            else liveState.settings.breedsBySpecies = previousBreedMap;
-          }
-          liveState.activity = previousActivity;
-        };
-
-        if (id) {
-          const currentAnimal = (liveState.animals || []).find((record) => record.id === id);
-          if (!currentAnimal) return;
-          const nextAnimal = { ...currentAnimal, ...data, updatedAt: new Date().toISOString() };
-          const leavingDog = canineIdentity?.isDog(currentAnimal) && !canineIdentity?.isDog(nextAnimal);
-          if (leavingDog) delete nextAnimal.canine;
-          if (globalThis.HerdHarborFelineIdentity203?.isCat(currentAnimal) &&
-              !globalThis.HerdHarborFelineIdentity203?.isCat(nextAnimal)) delete nextAnimal.feline;
-          if (globalThis.HerdHarborCavyIdentity203?.isCavy(currentAnimal) &&
-              !globalThis.HerdHarborCavyIdentity203?.isCavy(nextAnimal)) delete nextAnimal.cavy;
-          const nextAnimals = liveState.animals.map((item) => item.id === id ? nextAnimal : item);
-          if (!checkSharedIntegrity(nextAnimals) || !deps.allowsAnimalTransition(liveState.animals, nextAnimals)) return;
-          const original = { ...currentAnimal };
-          const originalAnimals = liveState.animals.slice();
-          if (leavingDog) delete currentAnimal.canine;
-          Object.assign(currentAnimal, nextAnimal);
-          const cavyRefresh = globalThis.HerdHarborCavyGenetics?.reconcile?.(liveState);
-          if (cavyRefresh?.state?.animals) liveState.animals = cavyRefresh.state.animals;
-          deps.rememberBreed(data.species, data.breed);
-          deps.recordActivity(`Updated ${data.name}.`, "animal");
-          if (!deps.saveState("Animal updated.")) {
-            Object.keys(currentAnimal).forEach((key) => delete currentAnimal[key]);
-            Object.assign(currentAnimal, original);
-            liveState.animals = originalAnimals;
-            rollbackAuxiliarySaveState();
+          data.askingPrice = Number.isFinite(askingPrice) ? askingPrice.toFixed(2) : "";
+          const birthWeight = data.birthWeight === "" ? NaN : Number(data.birthWeight);
+          const birthWeightOuncesValue = data.birthWeightOunces === "" ? 0 : Number(data.birthWeightOunces);
+          if (data.birthWeight !== "" && (!Number.isFinite(birthWeight) || birthWeight < 0)) {
+            deps.toast("Birth weight must be a valid amount of zero or more.", "error");
             return;
           }
-        } else {
-          const newAnimal = { id: deps.uid("animal"), ...data, createdAt: new Date().toISOString() };
-          const nextAnimals = [...(liveState.animals || []), newAnimal];
-          if (!checkSharedIntegrity(nextAnimals) || !deps.allowsAnimalTransition(liveState.animals || [], nextAnimals)) return;
-          const originalAnimals = liveState.animals.slice();
-          liveState.animals.push(newAnimal);
-          const cavyRefresh = globalThis.HerdHarborCavyGenetics?.reconcile?.(liveState);
-          if (cavyRefresh?.state?.animals) liveState.animals = cavyRefresh.state.animals;
-          deps.rememberBreed(data.species, data.breed);
-          deps.recordActivity(`Added ${data.name} to animal records.`, "animal");
-          if (!deps.saveState("Animal added.")) {
-            liveState.animals = originalAnimals;
-            rollbackAuxiliarySaveState();
+          if (data.birthWeightUnit === "lb+oz" && (!Number.isFinite(birthWeightOuncesValue) || birthWeightOuncesValue < 0 || birthWeightOuncesValue >= 16)) {
+            deps.toast("Birth weight ounces must be between 0 and less than 16.", "error");
             return;
           }
+          data.birthWeight = Number.isFinite(birthWeight) ? String(birthWeight) : "";
+          data.birthWeightUnit = ["lb", "lb+oz", "oz", "kg", "g"].includes(data.birthWeightUnit) ? data.birthWeightUnit : "lb";
+          data.birthWeightOunces = data.birthWeight && data.birthWeightUnit === "lb+oz" ? String(birthWeightOuncesValue) : "";
+          data.photoData = pendingPhotoData;
+          data.photoFileName = pendingPhotoFileName;
+
+          // Enforce child/parent integrity for every edit, not just Dog saves.
+          const previousAnimal = id ? (liveState.animals || []).find((record) => record.id === id) : null;
+          const proposedAnimal = { ...(previousAnimal || {}), ...data, id: id || "__new_dog__" };
+          const mutationCheck = canineLineage?.validateMutation?.(liveState.animals || [], proposedAnimal);
+          if (!mutationCheck?.valid) {
+            deps.toast((mutationCheck?.issues || ["Animal relationship validation is unavailable."]).join(" "), "error");
+            return;
+          }
+
+          const checkSharedIntegrity = nextAnimals => {
+            const integrity = root?.HerdHarborBreedingIntegrity203 ||
+              (typeof require === "function" ? require("./breeding-integrity-v2.0.3.js") : null);
+            const assessment = integrity?.validateMutation?.(liveState, { ...liveState, animals: nextAnimals });
+            if (assessment?.ok) return true;
+            deps.toast(assessment?.errors?.[0]?.detail || "Breeding integrity safeguards are unavailable.", "error");
+            return false;
+          };
+
+          // Breed suggestions and activity are also part of the attempted save.
+          // Restore both when persistence fails, not just the animal record.
+          const previousBreedMap = liveState.settings?.breedsBySpecies === undefined
+            ? undefined : { ...liveState.settings.breedsBySpecies };
+          const previousActivity = Array.isArray(liveState.activity)
+            ? liveState.activity.slice() : liveState.activity;
+          const rollbackAuxiliarySaveState = () => {
+            if (liveState.settings) {
+              if (previousBreedMap === undefined) delete liveState.settings.breedsBySpecies;
+              else liveState.settings.breedsBySpecies = previousBreedMap;
+            }
+            liveState.activity = previousActivity;
+          };
+
+          if (id) {
+            const currentAnimal = (liveState.animals || []).find((record) => record.id === id);
+            if (!currentAnimal) return;
+            const nextAnimal = { ...currentAnimal, ...data, updatedAt: new Date().toISOString() };
+            const leavingDog = canineIdentity?.isDog(currentAnimal) && !canineIdentity?.isDog(nextAnimal);
+            if (leavingDog) delete nextAnimal.canine;
+            if (globalThis.HerdHarborFelineIdentity203?.isCat(currentAnimal) &&
+                !globalThis.HerdHarborFelineIdentity203?.isCat(nextAnimal)) delete nextAnimal.feline;
+            if (globalThis.HerdHarborCavyIdentity203?.isCavy(currentAnimal) &&
+                !globalThis.HerdHarborCavyIdentity203?.isCavy(nextAnimal)) delete nextAnimal.cavy;
+            const nextAnimals = liveState.animals.map((item) => item.id === id ? nextAnimal : item);
+            if (!checkSharedIntegrity(nextAnimals) || !deps.allowsAnimalTransition(liveState.animals, nextAnimals)) return;
+            const original = { ...currentAnimal };
+            const originalAnimals = liveState.animals.slice();
+            if (leavingDog) delete currentAnimal.canine;
+            Object.assign(currentAnimal, nextAnimal);
+            const cavyRefresh = globalThis.HerdHarborCavyGenetics?.reconcile?.(liveState);
+            if (cavyRefresh?.state?.animals) liveState.animals = cavyRefresh.state.animals;
+            deps.rememberBreed(data.species, data.breed);
+            deps.recordActivity(`Updated ${data.name}.`, "animal");
+            if (!deps.saveState("Animal updated.")) {
+              Object.keys(currentAnimal).forEach((key) => delete currentAnimal[key]);
+              Object.assign(currentAnimal, original);
+              liveState.animals = originalAnimals;
+              rollbackAuxiliarySaveState();
+              return;
+            }
+          } else {
+            const newAnimal = { id: deps.uid("animal"), ...data, createdAt: new Date().toISOString() };
+            const nextAnimals = [...(liveState.animals || []), newAnimal];
+            if (!checkSharedIntegrity(nextAnimals) || !deps.allowsAnimalTransition(liveState.animals || [], nextAnimals)) return;
+            const originalAnimals = liveState.animals.slice();
+            liveState.animals.push(newAnimal);
+            const cavyRefresh = globalThis.HerdHarborCavyGenetics?.reconcile?.(liveState);
+            if (cavyRefresh?.state?.animals) liveState.animals = cavyRefresh.state.animals;
+            deps.rememberBreed(data.species, data.breed);
+            deps.recordActivity(`Added ${data.name} to animal records.`, "animal");
+            if (!deps.saveState("Animal added.")) {
+              liveState.animals = originalAnimals;
+              rollbackAuxiliarySaveState();
+              return;
+            }
+          }
+          saveCompleted = true;
+          deps.closeModal();
+          deps.renderCurrentView();
+        } finally {
+          saveInFlight = false;
+          if (submitButton && editorCurrent() && !saveCompleted) submitButton.disabled = wasDisabled;
         }
-        deps.closeModal();
-        deps.renderCurrentView();
       });
 
       $("#delete-animal")?.addEventListener("click", () => {
