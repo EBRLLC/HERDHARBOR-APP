@@ -32,13 +32,14 @@ function runAnimalSave(original,animalId,accepted){
    toast:()=>{}
  };
  const $$=()=>({addEventListener:(_event,fn)=>{handler=fn;}});
- const create=new Function("root","$","stateNow","FormData","id","deps","canineIdentity","canineLineage","photoPreparationPromise","photoStatus","animal","pendingPhotoData","pendingPhotoFileName",
-   profile.slice(start,end)+"return true;");
+ const form={fields:input};
+ const create=new Function("root","$","stateNow","FormData","id","deps","canineIdentity","canineLineage","photoPreparationPromise","photoStatus","animal","pendingPhotoData","pendingPhotoFileName","editorForm",
+   "let saveInFlight=false,saveCompleted=false,photoPreparationToken=0;const editorCurrent=()=>true;\n"+profile.slice(start,end)+"return true;");
  create({HerdHarborBreedingIntegrity203:integrity},$$,()=>state,FormDataStub,animalId,deps,
-   {isDog:()=>false},{validateMutation:()=>({valid:true})},null,null,{canine:{}}, "", "");
+   {isDog:()=>false},{validateMutation:()=>({valid:true})},null,null,{canine:{}}, "", "",form);
  const capture=handler;
  assert.equal(typeof capture,"function");
- return Promise.resolve(capture({preventDefault(){},currentTarget:{fields:input}}))
+ return Promise.resolve(capture({preventDefault(){},currentTarget:form}))
   .then(()=>({state,prior,closed,rendered}));
 }
 test("failed animal edit rolls back animal, breed suggestions, and activity",async()=>{

@@ -1691,6 +1691,18 @@
 
   let animalProfileRuntimeInstance = null;
 
+  // Capture the actual account and shared modal intent, not just the account ID.
+  // A sign-out/sign-in of the same account must invalidate pending work too.
+  function captureAnimalDialogContext() {
+    const openedState = state, epoch = accountEpoch, intent = dialogIntent;
+    const raw = lastSavedRaw, route = currentRoute;
+    const account = () => String(window.HerdHarborCloud?.getSession?.()?.user?.id || "");
+    const openedAccount = account();
+    return () => state === openedState && accountEpoch === epoch &&
+      dialogIntentCurrent(intent) && currentRoute === route &&
+      lastSavedRaw === raw && account() === openedAccount && modalVisible();
+  }
+
   function animalProfileRuntime() {
     if (animalProfileRuntimeInstance) return animalProfileRuntimeInstance;
     const create = window.HerdHarborAnimalProfileRuntime?.create;
@@ -1698,6 +1710,7 @@
       throw new Error("The Animals/Profile runtime module did not load.");
     }
     animalProfileRuntimeInstance = create({
+      captureAnimalDialogContext,
       getState: () => state,
       getCurrentRoute: () => currentRoute,
       scheduleUiWork,
